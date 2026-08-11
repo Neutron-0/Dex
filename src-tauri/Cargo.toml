@@ -1,0 +1,39 @@
+[package]
+name = "rust-desk-pet"
+version = "0.1.0"
+edition = "2021"
+description = "A local-first, always-on-top floating desktop companion for Windows."
+license = "MIT"
+
+[lib]
+name = "rust_desk_pet_lib"
+crate-type = ["lib", "cdylib", "staticlib"]
+
+[dependencies]
+# Tauri framework
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-dialog = "2"
+
+# Serialization & config
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+confy = "0.6"
+
+# Async & Networking (for cloud AI)
+reqwest = { version = "0.12", features = ["json", "stream"] }
+futures-util = "0.3"
+
+# OS Integration
+sysinfo = "0.30"
+windows = { version = "0.58", features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_Foundation",
+] }
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[features]
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]

@@ -1,0 +1,48 @@
+:root {
+  --pet-color: #ff6e5a;
+  --accent: #7c6aff;
+  --glass-bg: rgba(22, 26, 34, 0.92);
+  --glass-border: rgba(255, 255, 255, 0.08);
+  --text-primary: #e6f0ff;
+  --text-secondary: #8899aa;
+  --text-accent: #ff9060;
+}
+
+html, body, #root {
+  background: transparent !important;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  width: 100vw;
+  height: 100vh;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: var(--text-primary);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+.app-container {
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: visible;
+  border: 2px solid red;
+}
+
+.pet-wrapper {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 100, 80, 0.15);
+  cursor: grab;
+  flex-shrink: 0;
+}
+
+.pet-wrapper:active {
+  cursor: grabbing;
+}
