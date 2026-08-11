@@ -1,0 +1,56 @@
+# Rust (native app)
+/target
+native/target/
+
+# Node / Tauri legacy app (kept for reference only)
+node_modules/
+dist/
+src-tauri/target/
+
+# Orphaned dev artifacts
+.freebuff/
+
+# Vendored third-party reference material (MiniCPM etc.) — NEVER push to GitHub
+/refrences/
+
+# Internal dev-process notes (kept local, not part of the published repo)
+/implementation_plan.md
+/docs/phase-1-walkthrough.md
+/docs/phase-2-walkthrough.md
+/docs/phase-3-walkthrough.md
+/docs/phase-4-walkthrough.md
+/docs/RUST_ANALYSIS.md
+/docs/FEATURE_REPLICATION.md
+/docs/voice-tts-execution-report.md
+
+# OS / editor
+Thumbs.db
+.DS_Store
+*.swp
+.idea/
+.vscode/
+
+# Runtime logs & secrets
+*.log
+*.key
+
+# --- Secret hygiene: never commit credentials ---
+# Environment files (any prefix/location)
+.env
+.env.*
+!.env.example
+
+# Key/cert material
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# Local runtime configs that may hold API keys
+**/config/default-config.toml
+native/settings.toml
+src-tauri/config.toml
+.credentials.json
+secrets.json
+token.json
