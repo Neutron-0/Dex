@@ -1,0 +1,23 @@
+# cargo-audit ignore list — Dex (native app)
+#
+# These advisories are IGNORED deliberately. They apply ONLY to the Linux
+# accessibility dependency chain that exists in Cargo.lock for cross-platform
+# resolution but is NEVER compiled on Windows — the only supported target
+# (dex-pet is a Windows-only app using Win32/SAPI/WMI APIs).
+#
+# Chain: quick-xml 0.30.0 ─ zbus_xml ─ zbus-lockstep ─ atspi-common ─
+#        accesskit_atspi_common ─ accesskit_unix ─ accesskit_winit ─
+#        egui-winit ─ eframe
+#
+# Verified 2026-08-11: `cargo tree -i quick-xml@0.30.0` (Windows target)
+# prints "nothing to print" — the crate is not part of the Windows build graph.
+# No newer zbus_xml/quick-xml is available (cargo update locks 0 packages);
+# the fix (>=0.41.0) arrives when eframe/egui bump their accessibility stack.
+#
+# If the project ever adds Linux support, REMOVE these ignores and bump eframe.
+
+[advisories]
+ignore = [
+    "RUSTSEC-2026-0194", # quick-xml: quadratic run time on duplicate attrs (Linux-only chain)
+    "RUSTSEC-2026-0195", # quick-xml: namespace-declaration memory exhaustion (Linux-only chain)
+]
