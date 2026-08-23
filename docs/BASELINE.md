@@ -7,12 +7,12 @@
 
 ## 1. Build & Test Baseline
 
-| Metric | Pre-Phase 2 Baseline | Phase 2 Result | Phase 3 Result | Phase 4 Result | Phase 5 Result | Phase 6 Result |
-|---|---|---|---|---|---|---|
-| **`cargo check`** | Pass (1.76s) | Pass (1.80s) | Pass (1.82s) | Pass (1.90s) | Pass (1.70s) | **Pass (1.75s)** |
-| **`cargo test`** | 2 passed | 13 passed | 35 passed | 45 passed | 50 passed | **55 passed** (0.63s) |
-| **Frontend Build (`npm run build`)** | Pass (10.20s) | Pass (10.59s) | Pass (12.15s) | Pass (12.17s) | Pass (14.90s) | **Pass (14.96s)** |
-| **Compiler Warnings** | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | **0 warnings** |
+| Metric | Pre-Phase 2 Baseline | Phase 2 Result | Phase 3 Result | Phase 4 Result | Phase 5 Result | Phase 6 Result | Phase 7 Result |
+|---|---|---|---|---|---|---|---|
+| **`cargo check`** | Pass (1.76s) | Pass (1.80s) | Pass (1.82s) | Pass (1.90s) | Pass (1.70s) | Pass (1.75s) | **Pass (1.72s)** |
+| **`cargo test`** | 2 passed | 13 passed | 35 passed | 45 passed | 50 passed | 57 passed | **63 passed** (0.61s) |
+| **Frontend Build (`npm run build`)** | Pass (10.20s) | Pass (10.59s) | Pass (12.15s) | Pass (12.17s) | Pass (14.90s) | Pass (14.96s) | **Pass (13.04s)** |
+| **Compiler Warnings** | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | **0 warnings** |
 
 ---
 
@@ -21,9 +21,10 @@
 | Dimension | Measured Value | Target Target | Non-Regression Status |
 |---|---|---|---|
 | **Idle CPU Usage** | < 0.5% | < 0.5% | ✅ Passed (Workers parked, 3s poll) |
-| **Idle RAM Usage** | ~ 55-76 MB | < 120 MB | ✅ Passed |
+| **Idle RAM Usage** | ~ 55-78 MB | < 120 MB | ✅ Passed |
 | **Deterministic Command Latency** | 18-35 ms | < 200 ms | ✅ Passed (Zero regression) |
 | **Router Match Latency** | < 0.05 ms | < 200 ms | ✅ Passed (Instantaneous) |
+| **Privacy Gate Evaluation Latency** | < 0.01 ms | < 1 ms | ✅ Passed (Instantaneous RwLock) |
 | **Agent Evidence Resolution Latency** | < 0.1 ms | < 5 ms | ✅ Passed |
 | **Timeline Insertion Latency** | < 0.1 ms | < 10 ms | ✅ Passed |
 | **Attention Policy Evaluation** | < 0.05 ms | < 5 ms | ✅ Passed |
@@ -33,20 +34,19 @@
 
 ## 3. Current Functional Capabilities
 
-| Feature Area | Pre-Phase 2 | Phase 2 | Phase 3 | Phase 4 | Phase 5 | Phase 6 | Current Module Location |
-|---|---|---|---|---|---|---|---|
-| **Execution Engine** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src-tauri/src/engine/` |
-| **Visual Execution Graph** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src/features/graph/` |
-| **Chat & Step Accordion** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src/features/chat/` |
-| **Pet Presence** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src/features/pet/` |
-| **Native Win32 Tools** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src-tauri/src/tools/` |
-| **Voice / Audio Capture** | Not Implemented | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src-tauri/src/voice/` |
-| **Dictation Formatter** | Not Implemented | Not Implemented | Fully Working | Fully Working | Fully Working | Fully Working | `src-tauri/src/voice/formatter.rs` |
-| **Deterministic Router** | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | Fully Working | `src-tauri/src/voice/router.rs` |
-| **Activity Timeline** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | `src-tauri/src/activity/` |
-| **Attention Subsystem** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | `src-tauri/src/attention/` |
-| **Cursor Awareness** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | **Fully Working** | `src-tauri/src/agents/cursor.rs` |
-| **Claude Code Awareness** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | **Fully Working** | `src-tauri/src/agents/claude.rs` |
-| **Incremental Log Tailer** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | **Fully Working** | `src-tauri/src/agents/tailer.rs` |
-| **Confidence Resolver** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | **Fully Working** | `src-tauri/src/agents/resolver.rs` |
-| **Privacy Gate & Onboarding** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Planned for Phase 7 |
+| Feature Area | Pre-Phase 2 | Phase 2 | Phase 3 | Phase 4 | Phase 5 | Phase 6 | Phase 7 | Current Module Location |
+|---|---|---|---|---|---|---|---|---|
+| **Execution Engine** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src-tauri/src/engine/` |
+| **Visual Execution Graph** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src/features/graph/` |
+| **Chat & Step Accordion** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src/features/chat/` |
+| **Pet Presence** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src/features/pet/` |
+| **Native Win32 Tools** | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src-tauri/src/tools/` |
+| **Voice / Audio Capture** | Not Implemented | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src-tauri/src/voice/` |
+| **Dictation Formatter** | Not Implemented | Not Implemented | Fully Working | Fully Working | Fully Working | Fully Working | Fully Working | `src-tauri/src/voice/formatter.rs` |
+| **Deterministic Router** | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | Fully Working | Fully Working | `src-tauri/src/voice/router.rs` |
+| **Activity Timeline** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | Fully Working | `src-tauri/src/activity/` |
+| **Attention Subsystem** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | Fully Working | `src-tauri/src/attention/` |
+| **Cursor Awareness** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | `src-tauri/src/agents/cursor.rs` |
+| **Claude Code Awareness** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | `src-tauri/src/agents/claude.rs` |
+| **Privacy Gate & Permissions** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | **Fully Working** | `src-tauri/src/privacy/` |
+| **Onboarding & Diagnostics** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | **Fully Working** | `src-tauri/src/onboarding/` |

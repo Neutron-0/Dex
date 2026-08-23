@@ -6,6 +6,8 @@ pub mod attention;
 pub mod commands;
 pub mod engine;
 pub mod native;
+pub mod onboarding;
+pub mod privacy;
 pub mod state;
 pub mod tools;
 pub mod voice;
@@ -15,6 +17,8 @@ use agents::AgentMonitor;
 use attention::{AttentionDecision, AttentionDiagnostics, AttentionPolicy};
 use commands::voice::VoicePipelineHandle;
 use engine::ExecutionRuntime;
+use onboarding::OnboardingManager;
+use privacy::PrivacyGate;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -26,6 +30,10 @@ use voice::VoicePipeline;
 pub fn run() {
     let runtime = ExecutionRuntime::new();
     let runtime_arc = Arc::new(runtime.clone());
+
+    // Privacy & Onboarding Subsystems
+    let privacy_gate = Arc::new(PrivacyGate::new());
+    let onboarding_manager = Arc::new(OnboardingManager::new());
 
     // Activity & Attention Subsystems
     let activity_bus = Arc::new(ActivityBus::new(256));
@@ -49,6 +57,8 @@ pub fn run() {
     let timeline_state = timeline_store.clone();
     let diagnostics_state = diagnostics.clone();
     let agent_monitor_state = agent_monitor.clone();
+    let privacy_state = privacy_gate.clone();
+    let onboarding_state = onboarding_manager.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -57,6 +67,8 @@ pub fn run() {
         .manage(timeline_state)
         .manage(diagnostics_state)
         .manage(agent_monitor_state)
+        .manage(privacy_state)
+        .manage(onboarding_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let runtime_state = app.state::<ExecutionRuntime>();
@@ -187,6 +199,13 @@ pub fn run() {
             commands::attention::set_attention_mode,
             commands::agents::get_agent_sessions,
             commands::agents::detect_agent_installations,
+            commands::privacy::get_privacy_policy,
+            commands::privacy::update_privacy_policy,
+            commands::privacy::check_signal_access,
+            commands::onboarding::get_onboarding_status,
+            commands::onboarding::complete_onboarding,
+            commands::onboarding::get_environment_report,
+            commands::onboarding::reset_onboarding,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dex application");

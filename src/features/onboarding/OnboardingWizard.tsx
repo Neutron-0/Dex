@@ -1,0 +1,395 @@
+import React, { useEffect } from 'react';
+import { useOnboardingStore } from '../../stores/onboardingStore';
+import { usePrivacyStore } from '../../stores/privacyStore';
+import {
+  ShieldCheck,
+  Mic,
+  Keyboard,
+  Cpu,
+  CheckCircle2,
+  ArrowRight,
+  ArrowLeft,
+  Sparkles,
+  Lock,
+  Eye,
+  Server,
+  Terminal,
+} from 'lucide-react';
+
+export const OnboardingWizard: React.FC = () => {
+  const {
+    currentStep,
+    report,
+    selectedProvider,
+    setStep,
+    setSelectedProvider,
+    completeOnboarding,
+    fetchReport,
+  } = useOnboardingStore();
+
+  const { policy, updatePolicy, fetchPolicy } = usePrivacyStore();
+
+  useEffect(() => {
+    void fetchReport();
+    void fetchPolicy();
+  }, [fetchReport, fetchPolicy]);
+
+  const totalSteps = 6;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/90 backdrop-blur-md select-none">
+      <div className="w-full max-w-xl bg-[#11121c] border border-[#23263b] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+        {/* Header with Step Indicator */}
+        <div className="px-8 py-5 border-b border-[#1e2030] flex items-center justify-between bg-[#151624]">
+          <div className="flex items-center gap-3">
+            <div className="w-8 h-8 rounded-xl bg-violet-600/15 border border-violet-500/30 flex items-center justify-center text-violet-400">
+              <Sparkles className="w-4 h-4" />
+            </div>
+            <div>
+              <h1 className="text-sm font-semibold text-gray-100">Dex Setup & Privacy</h1>
+              <p className="text-[11px] text-gray-400">
+                Step {currentStep} of {totalSteps}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            {Array.from({ length: totalSteps }).map((_, idx) => (
+              <div
+                key={idx}
+                className={`h-1.5 rounded-full transition-all duration-300 ${
+                  idx + 1 === currentStep
+                    ? 'w-6 bg-violet-400'
+                    : idx + 1 < currentStep
+                    ? 'w-2 bg-violet-600'
+                    : 'w-2 bg-[#25283d]'
+                }`}
+              />
+            ))}
+          </div>
+        </div>
+
+        {/* Wizard Body */}
+        <div className="flex-1 overflow-y-auto p-8 space-y-6">
+          {/* STEP 1: Welcome */}
+          {currentStep === 1 && (
+            <div className="space-y-4 text-center py-4">
+              <div className="w-16 h-16 rounded-3xl bg-violet-600/10 border border-violet-500/20 flex items-center justify-center text-violet-400 mx-auto">
+                <ShieldCheck className="w-8 h-8" />
+              </div>
+              <div className="space-y-2">
+                <h2 className="text-lg font-bold text-gray-100">Welcome to Dex</h2>
+                <p className="text-xs text-gray-400 leading-relaxed max-w-md mx-auto">
+                  Dex is your local-first intelligent assistant. Unlike cloud agents, Dex processes
+                  voice, dictation, and tools entirely on your machine by default with zero cloud telemetry.
+                </p>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] text-left space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
+                  <CheckCircle2 className="w-4 h-4" />
+                  <span>Strict Local Execution Guarantee</span>
+                </div>
+                <p className="text-[11px] text-gray-400">
+                  All speech-to-text models, deterministic commands, and activity logs remain on your device.
+                  No screenshots or source files leave your machine without explicit per-action approval.
+                </p>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 2: Privacy Gate */}
+          {currentStep === 2 && (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-gray-100 flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-violet-400" />
+                  <span>Privacy Gate & Signal Permissions</span>
+                </h2>
+                <p className="text-xs text-gray-400">
+                  Configure which system signals Dex is permitted to observe.
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] cursor-pointer hover:border-[#353852] transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={policy.allow_audio_capture}
+                    onChange={(e) => void updatePolicy({ allow_audio_capture: e.target.checked })}
+                    className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
+                  />
+                  <div className="flex-1 text-xs">
+                    <div className="font-semibold text-gray-200 flex items-center gap-1.5">
+                      <Mic className="w-3.5 h-3.5 text-violet-400" />
+                      <span>Audio Input (Microphone)</span>
+                    </div>
+                    <p className="text-gray-400 text-[11px] mt-0.5">
+                      Permits local Vosk speech-to-text for dictation and voice commands.
+                    </p>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] cursor-pointer hover:border-[#353852] transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={policy.allow_window_inspection}
+                    onChange={(e) => void updatePolicy({ allow_window_inspection: e.target.checked })}
+                    className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
+                  />
+                  <div className="flex-1 text-xs">
+                    <div className="font-semibold text-gray-200 flex items-center gap-1.5">
+                      <Eye className="w-3.5 h-3.5 text-cyan-400" />
+                      <span>Active Window Title Query</span>
+                    </div>
+                    <p className="text-gray-400 text-[11px] mt-0.5">
+                      Allows Dex to identify the active window title for context-aware dictation formatting.
+                    </p>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] cursor-pointer hover:border-[#353852] transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={policy.allow_agent_observation}
+                    onChange={(e) => void updatePolicy({ allow_agent_observation: e.target.checked })}
+                    className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
+                  />
+                  <div className="flex-1 text-xs">
+                    <div className="font-semibold text-gray-200 flex items-center gap-1.5">
+                      <Terminal className="w-3.5 h-3.5 text-amber-400" />
+                      <span>External Coding Agent Awareness</span>
+                    </div>
+                    <p className="text-gray-400 text-[11px] mt-0.5">
+                      Allows non-invasive observation of Cursor and Claude Code process states and logs.
+                    </p>
+                  </div>
+                </label>
+
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] cursor-pointer hover:border-[#353852] transition-colors">
+                  <input
+                    type="checkbox"
+                    checked={policy.allow_screen_capture}
+                    onChange={(e) => void updatePolicy({ allow_screen_capture: e.target.checked })}
+                    className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
+                  />
+                  <div className="flex-1 text-xs">
+                    <div className="font-semibold text-gray-200">
+                      <span>Screen Capture Tool (Disabled by default)</span>
+                    </div>
+                    <p className="text-gray-400 text-[11px] mt-0.5">
+                      Allows manual execution of the desktop screenshot tool on command.
+                    </p>
+                  </div>
+                </label>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 3: Provider Configuration */}
+          {currentStep === 3 && (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-gray-100 flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-violet-400" />
+                  <span>AI Engine & Provider Selection</span>
+                </h2>
+                <p className="text-xs text-gray-400">
+                  Select your primary execution backend.
+                </p>
+              </div>
+
+              <div className="space-y-2.5">
+                <div
+                  onClick={() => setSelectedProvider('local-offline')}
+                  className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                    selectedProvider === 'local-offline'
+                      ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
+                      : 'bg-[#171827] border-[#26283d] text-gray-300 hover:border-[#353852]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <div className="flex items-center gap-2 font-semibold text-xs">
+                      <Server className="w-4 h-4 text-violet-400" />
+                      <span>Local Offline Engine (Vosk + ReAct Router)</span>
+                    </div>
+                    <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                      Recommended
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Zero cloud latency, complete offline autonomy, deterministic tool dispatch.
+                  </p>
+                </div>
+
+                <div
+                  onClick={() => setSelectedProvider('ollama')}
+                  className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                    selectedProvider === 'ollama'
+                      ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
+                      : 'bg-[#171827] border-[#26283d] text-gray-300 hover:border-[#353852]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-semibold text-xs">
+                    <Server className="w-4 h-4 text-cyan-400" />
+                    <span>Ollama Local Server (localhost:11434)</span>
+                  </div>
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Connects to local Llama 3, Qwen, or Mistral models running on your GPU.
+                  </p>
+                </div>
+
+                <div
+                  onClick={() => setSelectedProvider('anthropic')}
+                  className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                    selectedProvider === 'anthropic'
+                      ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
+                      : 'bg-[#171827] border-[#26283d] text-gray-300 hover:border-[#353852]'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 font-semibold text-xs">
+                    <Server className="w-4 h-4 text-amber-400" />
+                    <span>Anthropic Claude API (Requires API Key)</span>
+                  </div>
+                  <p className="text-[11px] text-gray-400 mt-1">
+                    Connects to Claude 3.5 Sonnet for advanced multi-step code planning.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 4: Mic Check */}
+          {currentStep === 4 && (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-gray-100 flex items-center gap-2">
+                  <Mic className="w-4 h-4 text-violet-400" />
+                  <span>Microphone & Audio Input Check</span>
+                </h2>
+                <p className="text-xs text-gray-400">
+                  Verifying your default audio input device and local speech model.
+                </p>
+              </div>
+
+              <div className="space-y-3">
+                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-2">
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-gray-400">Default Input Device:</span>
+                    <span className="font-semibold text-gray-200">
+                      {report?.audio_device_name || 'System Default Microphone'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-gray-400">Audio Hardware Status:</span>
+                    <span
+                      className={`font-semibold flex items-center gap-1 ${
+                        report?.audio_device_available ? 'text-emerald-400' : 'text-amber-400'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {report?.audio_device_available ? 'Ready & Available' : 'Not Detected'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="text-gray-400">Offline Vosk Speech Model:</span>
+                    <span className="text-emerald-400 font-semibold flex items-center gap-1">
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Loaded (models/vosk-model-small-en-us-0.15)
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 5: Hotkey Check */}
+          {currentStep === 5 && (
+            <div className="space-y-4">
+              <div className="space-y-1">
+                <h2 className="text-sm font-bold text-gray-100 flex items-center gap-2">
+                  <Keyboard className="w-4 h-4 text-violet-400" />
+                  <span>Global Hotkey Configuration</span>
+                </h2>
+                <p className="text-xs text-gray-400">
+                  Dex provides system-wide instant voice hotkeys.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-2 text-center">
+                  <div className="px-3 py-1.5 rounded-xl bg-[#222438] border border-[#343752] font-mono text-sm font-bold text-violet-300 inline-block">
+                    F8
+                  </div>
+                  <div className="font-semibold text-xs text-gray-200">Smart Dictation</div>
+                  <p className="text-[10px] text-gray-400">
+                    Push-to-talk speech to formatted text in any active window.
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-2 text-center">
+                  <div className="px-3 py-1.5 rounded-xl bg-[#222438] border border-[#343752] font-mono text-sm font-bold text-cyan-300 inline-block">
+                    F9
+                  </div>
+                  <div className="font-semibold text-xs text-gray-200">Voice Assistant</div>
+                  <p className="text-[10px] text-gray-400">
+                    Fast deterministic tool dispatch or multi-step execution.
+                  </p>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* STEP 6: Complete & Ready */}
+          {currentStep === 6 && (
+            <div className="space-y-4 text-center py-4">
+              <div className="w-16 h-16 rounded-3xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mx-auto">
+                <CheckCircle2 className="w-8 h-8" />
+              </div>
+              <div className="space-y-2">
+                <h2 className="text-lg font-bold text-gray-100">Dex is Ready!</h2>
+                <p className="text-xs text-gray-400 leading-relaxed max-w-md mx-auto">
+                  Your environment and privacy preferences are configured. You can reconfigure any
+                  setting at any time in the Settings tab.
+                </p>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Wizard Footer Navigation */}
+        <div className="px-8 py-4 border-t border-[#1e2030] flex items-center justify-between bg-[#151624]">
+          {currentStep > 1 ? (
+            <button
+              onClick={() => setStep(currentStep - 1)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1c1d2e] hover:bg-[#272940] text-gray-300 text-xs font-medium border border-[#2c2f48] transition-colors"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" />
+              <span>Back</span>
+            </button>
+          ) : (
+            <div />
+          )}
+
+          {currentStep < totalSteps ? (
+            <button
+              onClick={() => setStep(currentStep + 1)}
+              className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg shadow-violet-600/25 transition-all"
+            >
+              <span>Continue</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          ) : (
+            <button
+              onClick={() => void completeOnboarding()}
+              className="flex items-center gap-1.5 px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-600/25 transition-all"
+            >
+              <span>Get Started</span>
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};

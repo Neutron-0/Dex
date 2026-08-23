@@ -1,6 +1,6 @@
 // Master Application Layout with Split View Support
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Sidebar, TabType } from './Sidebar';
 import { ChatView } from '../features/chat/ChatView';
 import { ExecutionGraph } from '../features/graph/ExecutionGraph';
@@ -9,16 +9,26 @@ import { AgentMonitorView } from '../features/agents/AgentMonitorView';
 import { MemoryView } from '../features/memory/MemoryView';
 import { AttentionDiagnostics } from '../features/attention/AttentionDiagnostics';
 import { SettingsView } from '../features/settings/SettingsView';
+import { OnboardingWizard } from '../features/onboarding/OnboardingWizard';
 import { useExecutionStore } from '../stores/executionStore';
+import { useOnboardingStore } from '../stores/onboardingStore';
 import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
 
 export const AppLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
   const [splitView, setSplitView] = useState<boolean>(true);
   const { currentExecution, status } = useExecutionStore();
+  const { status: onboardingStatus, fetchStatus } = useOnboardingStore();
+
+  useEffect(() => {
+    void fetchStatus();
+  }, [fetchStatus]);
 
   return (
-    <div className="flex h-screen w-screen bg-[#0b0c10] text-[#c5c6c7] overflow-hidden">
+    <div className="flex h-screen w-screen bg-[#0b0c10] text-[#c5c6c7] overflow-hidden relative">
+      {/* Onboarding Wizard Overlay (First-run) */}
+      {!onboardingStatus.is_completed && <OnboardingWizard />}
+
       {/* Left Sidebar */}
       <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
 
@@ -39,7 +49,7 @@ export const AppLayout: React.FC = () => {
 
             {/* Active Execution Banner */}
             {currentExecution && (
-              <div className="flex items-center gap-2 px-2.5 py-1 rounded-full bg-[#181926] border border-[#2b2d42] text-[11px] max-w-md truncate">
+              <div className="flex items-center gap-2.5 px-2.5 py-1 rounded-full bg-[#181926] border border-[#2b2d42] text-[11px] max-w-md truncate">
                 {status === 'executing' || status === 'planning' ? (
                   <Loader2 className="w-3 h-3 text-violet-400 animate-spin shrink-0" />
                 ) : status === 'completed' ? (
