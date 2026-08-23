@@ -3,9 +3,10 @@
 use chrono::{Duration as ChronoDuration, Utc};
 use dex_lib::activity::ActivityBus;
 use dex_lib::agents::{
-    AgentAdapter, AgentMonitor, AgentState, AgentStateResolver, CursorAdapter, Evidence,
+    AgentAdapter, AgentMonitor, AgentState, AgentStateResolver, CursorAdapter, ClaudeCodeAdapter, Evidence,
     EvidenceSource, LogTailer,
 };
+use dex_lib::engine::ExecutionRuntime;
 use std::fs::{self, File};
 use std::io::Write;
 use std::sync::Arc;
@@ -60,6 +61,16 @@ fn test_cursor_adapter_contract() {
     assert!(contract.prohibited_data.contains(&"source_code".to_string()));
     assert!(contract.prohibited_data.contains(&"clipboard".to_string()));
     assert!(contract.prohibited_data.contains(&"screenshot".to_string()));
+}
+
+#[test]
+fn test_claude_adapter_contract() {
+    let adapter = ClaudeCodeAdapter::new();
+    let contract = adapter.data_contract();
+
+    assert!(contract.allowed_process_sources.contains(&"claude.exe".to_string()));
+    assert!(contract.prohibited_data.contains(&"source_code".to_string()));
+    assert!(contract.prohibited_data.contains(&"clipboard".to_string()));
 }
 
 #[test]
@@ -153,4 +164,18 @@ fn test_agent_monitor_session_tracking() {
     let sessions = monitor.get_sessions();
     // Sessions exist for registered adapters (Cursor & ClaudeCode)
     assert!(sessions.len() <= 2);
+}
+
+#[tokio::test]
+async fn test_execution_engine_strict_isolation() {
+    let runtime = ExecutionRuntime::new();
+    let bus = Arc::new(ActivityBus::new(64));
+    let mut monitor = AgentMonitor::new(bus.clone());
+
+    // Poll external agent monitor
+    monitor.poll_once();
+
+    // Verify ExecutionRuntime remains completely untouched
+    let hist = runtime.get_history(10).await;
+    assert_eq!(hist.len(), 0, "External agent observation must never create Dex execution records");
 }

@@ -33,16 +33,34 @@ impl CursorAdapter {
         if let Some(appdata) = dirs::data_dir() {
             let cursor_logs = appdata.join("Cursor").join("logs");
             if cursor_logs.exists() {
-                // Find most recent log file
                 if let Ok(entries) = std::fs::read_dir(&cursor_logs) {
-                    let mut files: Vec<PathBuf> = entries
+                    let mut session_dirs: Vec<PathBuf> = entries
                         .filter_map(|e| e.ok().map(|de| de.path()))
-                        .filter(|p| p.is_file())
+                        .filter(|p| p.is_dir())
                         .collect();
-                    files.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
-                    if let Some(latest) = files.last() {
-                        self.log_tailer = Some(LogTailer::new(latest));
-                        self.log_path = Some(latest.clone());
+                    session_dirs.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+
+                    if let Some(latest_dir) = session_dirs.last() {
+                        let candidate_main = latest_dir.join("main.log");
+                        let candidate_renderer = latest_dir.join("window1").join("renderer.log");
+
+                        let target = if candidate_main.exists() {
+                            Some(candidate_main)
+                        } else if candidate_renderer.exists() {
+                            Some(candidate_renderer)
+                        } else {
+                            // Find any .log file in the directory
+                            std::fs::read_dir(latest_dir).ok().and_then(|files| {
+                                files
+                                    .filter_map(|f| f.ok().map(|de| de.path()))
+                                    .find(|p| p.extension().map_or(false, |ext| ext == "log"))
+                            })
+                        };
+
+                        if let Some(log_file) = target {
+                            self.log_tailer = Some(LogTailer::new(&log_file));
+                            self.log_path = Some(log_file);
+                        }
                     }
                 }
             }
@@ -116,6 +134,16 @@ impl AgentAdapter for CursorAdapter {
             }
         }
 
+        // If Cursor AppData exists, it was installed on this machine
+        if !is_installed {
+            if let Some(appdata) = dirs::data_dir() {
+                if appdata.join("Cursor").exists() {
+                    is_installed = true;
+                    exe_path = Some("Cursor (User Profile)".to_string());
+                }
+            }
+        }
+
         Ok(Some(AgentInstallation {
             agent_type: AgentType::Cursor,
             is_installed,
@@ -143,7 +171,12 @@ impl AgentAdapter for CursorAdapter {
             return Ok(evidence);
         }
 
-        // 2. Log Marker Evidence
+        // 2. Refresh log path if not yet discovered
+        if self.log_tailer.is_none() {
+            self.init_log_path();
+        }
+
+        // 3. Log Marker Evidence
         if let Some(ref mut tailer) = self.log_tailer {
             if let Ok(lines) = tailer.read_new_lines() {
                 for line in lines {

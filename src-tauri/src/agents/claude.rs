@@ -30,18 +30,33 @@ impl ClaudeCodeAdapter {
 
     fn init_log_path(&mut self) {
         if let Some(home) = dirs::home_dir() {
-            let claude_logs = home.join(".claude").join("logs");
-            if claude_logs.exists() {
-                if let Ok(entries) = std::fs::read_dir(&claude_logs) {
-                    let mut files: Vec<PathBuf> = entries
-                        .filter_map(|e| e.ok().map(|de| de.path()))
-                        .filter(|p| p.is_file())
-                        .collect();
-                    files.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
-                    if let Some(latest) = files.last() {
-                        self.log_tailer = Some(LogTailer::new(latest));
-                        self.log_path = Some(latest.clone());
-                    }
+            let claude_dir = home.join(".claude");
+            if claude_dir.exists() {
+                // Check daemon.log, history.jsonl, or logs/ directory
+                let daemon_log = claude_dir.join("daemon.log");
+                let history_log = claude_dir.join("history.jsonl");
+                let logs_dir = claude_dir.join("logs");
+
+                let target = if daemon_log.exists() {
+                    Some(daemon_log)
+                } else if history_log.exists() {
+                    Some(history_log)
+                } else if logs_dir.exists() {
+                    std::fs::read_dir(&logs_dir).ok().and_then(|entries| {
+                        let mut files: Vec<PathBuf> = entries
+                            .filter_map(|e| e.ok().map(|de| de.path()))
+                            .filter(|p| p.is_file())
+                            .collect();
+                        files.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+                        files.pop()
+                    })
+                } else {
+                    None
+                };
+
+                if let Some(log_file) = target {
+                    self.log_tailer = Some(LogTailer::new(&log_file));
+                    self.log_path = Some(log_file);
                 }
             }
         }
@@ -56,7 +71,7 @@ impl ClaudeCodeAdapter {
             }
             // Check cmdline if node was spawned as claude
             let cmdline = proc.cmd().join(" ").to_lowercase();
-            if cmdline.contains("@anthropic-ai/claude-code") || cmdline.contains("claude-code") {
+            if cmdline.contains("@anthropic-ai/claude-code") || cmdline.contains("claude-code") || cmdline.contains("claude.js") {
                 return true;
             }
         }
@@ -77,7 +92,7 @@ impl AgentAdapter for ClaudeCodeAdapter {
 
     fn data_contract(&self) -> AdapterDataContract {
         let allowed_log_locations = dirs::home_dir()
-            .map(|p| vec![p.join(".claude").join("logs")])
+            .map(|p| vec![p.join(".claude").join("daemon.log"), p.join(".claude").join("history.jsonl")])
             .unwrap_or_default();
 
         AdapterDataContract {
@@ -102,11 +117,27 @@ impl AgentAdapter for ClaudeCodeAdapter {
         let mut is_installed = false;
         let mut exe_path = None;
 
-        if let Some(home) = dirs::home_dir() {
-            let claude_dir = home.join(".claude");
-            if claude_dir.exists() {
+        // 1. Check npm global install on Windows
+        if let Some(appdata) = dirs::data_dir() {
+            let npm_claude = appdata.join("npm").join("claude.ps1");
+            let npm_claude_cmd = appdata.join("npm").join("claude.cmd");
+            if npm_claude.exists() {
                 is_installed = true;
-                exe_path = Some("claude".to_string());
+                exe_path = Some(npm_claude.to_string_lossy().to_string());
+            } else if npm_claude_cmd.exists() {
+                is_installed = true;
+                exe_path = Some(npm_claude_cmd.to_string_lossy().to_string());
+            }
+        }
+
+        // 2. Check ~/.claude configuration presence
+        if !is_installed {
+            if let Some(home) = dirs::home_dir() {
+                let claude_dir = home.join(".claude");
+                if claude_dir.exists() {
+                    is_installed = true;
+                    exe_path = Some("~/.claude (CLI Configuration)".to_string());
+                }
             }
         }
 
@@ -137,7 +168,12 @@ impl AgentAdapter for ClaudeCodeAdapter {
             return Ok(evidence);
         }
 
-        // 2. Log Marker Evidence
+        // 2. Refresh log path if needed
+        if self.log_tailer.is_none() {
+            self.init_log_path();
+        }
+
+        // 3. Log Marker Evidence
         if let Some(ref mut tailer) = self.log_tailer {
             if let Ok(lines) = tailer.read_new_lines() {
                 for line in lines {
