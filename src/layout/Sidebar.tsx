@@ -1,0 +1,99 @@
+// Sidebar Navigation Component
+
+import React from 'react';
+import { MessageSquare, Network, Cpu, Settings, Database, Mic } from 'lucide-react';
+import { PetCanvas } from '../features/pet/PetCanvas';
+import { usePetStore } from '../stores/petStore';
+
+export type TabType = 'chat' | 'graph' | 'memory' | 'settings';
+
+interface SidebarProps {
+  activeTab: TabType;
+  setActiveTab: (tab: TabType) => void;
+}
+
+export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
+  const mood = usePetStore((s) => s.mood);
+
+  return (
+    <div className="w-64 bg-[#11121c] border-r border-[#1e2030] flex flex-col justify-between p-3 select-none">
+      {/* Header & Character Presence */}
+      <div className="space-y-4">
+        {/* Character Card */}
+        <div className="p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] flex flex-col items-center justify-center text-center shadow-lg relative overflow-hidden">
+          <div className="absolute -top-6 -right-6 w-24 h-24 bg-violet-600/10 rounded-full blur-xl pointer-events-none" />
+          <PetCanvas size={110} />
+          <div className="mt-1">
+            <h2 className="text-sm font-bold text-gray-100 flex items-center justify-center gap-1.5">
+              <span>Dex</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
+            </h2>
+            <p className="text-[10px] text-violet-300/80 capitalize font-mono tracking-wider">
+              {mood}
+            </p>
+          </div>
+        </div>
+
+        {/* Navigation Tabs */}
+        <nav className="space-y-1">
+          <button
+            onClick={() => setActiveTab('chat')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+              activeTab === 'chat'
+                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
+                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
+            }`}
+          >
+            <MessageSquare className="w-4 h-4" />
+            <span>Chat & Execution</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('graph')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+              activeTab === 'graph'
+                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
+                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
+            }`}
+          >
+            <Network className="w-4 h-4" />
+            <span>Visual Execution Graph</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('memory')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+              activeTab === 'memory'
+                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
+                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
+            }`}
+          >
+            <Database className="w-4 h-4" />
+            <span>Semantic Memory</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('settings')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-xs font-medium transition-colors ${
+              activeTab === 'settings'
+                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
+                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
+            }`}
+          >
+            <Settings className="w-4 h-4" />
+            <span>Settings & Models</span>
+          </button>
+        </nav>
+      </div>
+
+      {/* Footer Info */}
+      <div className="p-2.5 rounded-xl bg-[#151624] border border-[#202235] text-[10px] text-gray-500 flex items-center justify-between">
+        <span className="font-mono">v0.2.0 (Tauri 2)</span>
+        <span className="text-emerald-400 flex items-center gap-1">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+          Engine Live
+        </span>
+      </div>
+    </div>
+  );
+};

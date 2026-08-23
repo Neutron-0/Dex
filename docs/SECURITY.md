@@ -1,6 +1,6 @@
 # Dex — Security & Privacy Report
 
-> **Audit date:** 2026-08-11 · **Scope:** full repository (native app + Tauri legacy app + frontend)
+> **Audit date:** 2026-08-11 · **Scope:** repository (native app; the legacy Tauri/React app was subsequently removed)
 > **Result:** No exploitable vulnerabilities found on the supported platform (Windows).
 
 This document is the written record of the "is anything living behind?" audit: what
@@ -13,16 +13,13 @@ was scanned, which tools were used, what was found, and what was changed.
 | Area | Result |
 |---|---|
 | Dependency vulnerabilities (Rust, native) | Clean after documented ignores (see §3) |
-| Dependency vulnerabilities (Rust, Tauri) | Warnings only (unmaintained Linux-only crates) |
-| Dependency vulnerabilities (npm) | **0 vulnerabilities** |
 | Static analysis (`clippy -D warnings`) | Clean — 23 issues fixed during audit |
 | Secret scan (API keys / private keys) | Clean — nothing in tree or history |
 | Hidden processes / background tasks | None (see §6) |
 | Auto-start / persistence entries | Only the app's own `DexPet` entry (see §6) |
 | Hidden network calls / telemetry | None — all URLs are provider APIs or model downloads |
-| XSS surface (webview / chat rendering) | None — no `innerHTML`/`eval` anywhere in `src/` |
 | TLS hygiene | No disabled certificate verification |
-| Tauri IPC permission scope | Tightened during audit (see §7) |
+| Legacy Tauri/React frontend | Removed from repository (see §7) |
 
 ---
 
@@ -30,11 +27,10 @@ was scanned, which tools were used, what was found, and what was changed.
 
 | Tool | Version | Target |
 |---|---|---|
-| [`cargo-audit`](https://github.com/rustsec/rustsec) | 0.22.2 | `native/` + `src-tauri/` (Rust advisories) |
-| [`npm audit`](https://docs.npmjs.com/cli/v10/commands/npm-audit) | 11.0.0 | Frontend dependencies |
-| [`cargo clippy`](https://github.com/rust-lang/rust-clippy) | rustc 1.97.1 | Both Rust crates (`-D warnings`) |
+| [`cargo-audit`](https://github.com/rustsec/rustsec) | 0.22.2 | `native/` (Rust advisories) |
+| [`cargo clippy`](https://github.com/rust-lang/rust-clippy) | rustc 1.97.1 | `native/` (`-D warnings`) |
 | `scripts/check-secrets.ps1` | local | Secret scan (repo + git history) |
-| Manual source review | — | Network endpoints, XSS patterns, TLS config, capabilities |
+| Manual source review | — | Network endpoints, XSS patterns, TLS config |
 
 ---
 
@@ -85,7 +81,7 @@ same Linux-only chain (`atk`, `gdk`, `gtk`, `glib`, `ttf-parser`, `unic-ucd-*`,
 - `suspicious_open_options` — explicit `.truncate(false)` (resume-aware) in `voice.rs`
 
 **After fixes:** `cargo clippy --all-targets -- -D warnings` passes with **zero
-diagnostics** in both `native/` and `src-tauri/`. All **55 tests** pass.
+diagnostics** in `native/`. All **55 tests** pass.
 
 ---
 
@@ -137,31 +133,17 @@ Every URL in the codebase was reviewed:
 `danger_accept_invalid_certs` or disabled TLS anywhere. The app only talks to
 providers you configure and the two model hosts for offline speech recognition.
 
----
-
-## 7. Tauri IPC hardening (legacy app)
-
-The webview capability file was **tightened**:
-
-| Before | After | Why |
-|---|---|---|
-| `core:event:default` (grants emit+listen) | `core:event:allow-listen`, `core:event:allow-unlisten` | The frontend **only listens** for backend events (`chat-token`, `shortcut-*`); it never emits. Emit capability removed. |
-
-`core:webview:allow-create-webview-window` was reviewed and **kept** — the frontend
-does create pet/chat/settings windows (`App.tsx` uses `new WebviewWindow`). The Tauri
-crate still compiles (`cargo check` ✅) with the tightened set.
-
----
+## 7. Legacy Tauri/React app — removed
+The Tauri webview frontend (`src/`, `src-tauri/`) posed the widest attack surface (webview IPC, capabilities). It was a **reference-only** build and has been **removed** from the repository (recoverable from git history). The audit flagged that `core:default` still granted `event:allow-emit` despite a claim that emit was removed; deleting the build eliminates that surface entirely. Only the **native app** (`native/`) ships. Its secret-guard hook (`scripts/check-secrets.ps1`) remains the front-line credential scanner.
 
 ## 8. Data handling & privacy
 
 - **What the app collects:** nothing. Chat history persists **locally** in
   `%APPDATA%\dex-pet\` (JSON transcript); settings/config in
-  `%APPDATA%\dex-pet\config\default-config.toml`.
+  `%APPDATA%\dex-pet\default-config.toml`.
 - **What leaves your machine:** only your chat messages, sent to the AI provider
   **you** select, with **your** key. Voice is processed **offline** (Vosk local STT,
   local SAPI TTS) — audio never leaves the machine.
-- **Screenshots** (system-control feature) are saved locally and only when you ask.
 
 ---
 

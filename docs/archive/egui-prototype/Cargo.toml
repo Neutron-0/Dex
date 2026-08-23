@@ -1,0 +1,75 @@
+[package]
+name = "dex-pet"
+version = "0.1.3"
+edition = "2021"
+description = "Self-contained native desktop pet (animated purple Null Wisp)."
+license = "MIT"
+
+[[bin]]
+name = "dex-pet"
+path = "src/main.rs"
+
+[dependencies]
+# Core UI framework
+eframe = "0.31"
+egui = "0.31"
+
+# Serialization & config
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+confy = "0.6"
+dirs = "5"
+
+# Async & networking (cloud AI)
+reqwest = { version = "0.12", features = ["json", "stream"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+futures-util = "0.3"
+
+# OS integration
+sysinfo = "0.30"
+arboard = "3"
+enigo = "0.6.1"
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+base64 = "0.22"
+windows = { version = "0.58", features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Com",
+    "Win32_System_SystemInformation",
+    "Win32_System_Power",
+    "Win32_Media_Speech",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Security",
+] }
+
+# Voice: mic capture + offline speech-to-text + model zip extraction
+cpal = "0.15"
+vosk = "0.3"
+zip = "2"
+
+# System tray & global hotkey
+global-hotkey = "0.6"
+muda = "0.15"
+tray-icon = "0.19"
+
+# Utilities
+rand = "0.8"
+
+[dev-dependencies]
+# Config round-trip / backward-compat tests (matches confy's toml 0.8)
+toml = "0.8"
+
+[build-dependencies]
+winres = "0.1"
+
+[profile.release]
+opt-level = 2
+lto = true
+codegen-units = 1

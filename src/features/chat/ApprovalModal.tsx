@@ -1,0 +1,64 @@
+// Approval Modal for Security & Human-in-the-loop Gates
+
+import React from 'react';
+import { useChatStore } from '../../stores/chatStore';
+import { useExecutionStore } from '../../stores/executionStore';
+import { ShieldAlert, Check, X, Terminal } from 'lucide-react';
+
+export const ApprovalModal: React.FC = () => {
+  const { approvalDialog, setApprovalDialog } = useChatStore();
+  const { approveStep } = useExecutionStore();
+
+  if (!approvalDialog || !approvalDialog.isOpen) return null;
+
+  const handleResolve = async (approved: boolean) => {
+    await approveStep(approvalDialog.stepId, approved);
+    setApprovalDialog(null);
+  };
+
+  return (
+    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
+      <div className="w-full max-w-md bg-[#13141f] border border-amber-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/30 text-amber-400">
+            <ShieldAlert className="w-6 h-6" />
+          </div>
+          <div>
+            <h3 className="text-sm font-semibold text-gray-100">Permission Approval Required</h3>
+            <p className="text-xs text-gray-400">Dex is requesting authorization to execute an action.</p>
+          </div>
+        </div>
+
+        <div className="p-3.5 bg-[#1a1b2b] rounded-xl border border-[#2b2d44] space-y-2 text-xs">
+          <div className="flex items-center gap-2 text-violet-300 font-mono font-medium">
+            <Terminal className="w-3.5 h-3.5" />
+            <span>{approvalDialog.toolName}</span>
+          </div>
+          <p className="text-gray-300">{approvalDialog.description}</p>
+          {approvalDialog.argsJson && (
+            <pre className="p-2 bg-[#0e0f18] rounded-lg text-[11px] text-gray-300 font-mono max-h-32 overflow-y-auto">
+              {approvalDialog.argsJson}
+            </pre>
+          )}
+        </div>
+
+        <div className="flex items-center justify-end gap-2 pt-2">
+          <button
+            onClick={() => handleResolve(false)}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-gray-300 bg-[#202234] hover:bg-[#2b2e45] transition-colors"
+          >
+            <X className="w-3.5 h-3.5" />
+            Reject
+          </button>
+          <button
+            onClick={() => handleResolve(true)}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-white bg-amber-600 hover:bg-amber-500 transition-colors shadow-lg shadow-amber-600/30"
+          >
+            <Check className="w-3.5 h-3.5" />
+            Authorize Action
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+};

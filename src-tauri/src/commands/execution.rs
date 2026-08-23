@@ -1,0 +1,59 @@
+//! Execution IPC Commands
+
+use tauri::State;
+use crate::engine::{Execution, ExecutionRuntime, ExecutionSummary};
+
+#[tauri::command]
+pub async fn start_execution(
+    goal: String,
+    runtime: State<'_, ExecutionRuntime>,
+) -> Result<String, String> {
+    runtime.start_execution(goal).await
+}
+
+#[tauri::command]
+pub async fn cancel_execution(
+    execution_id: String,
+    runtime: State<'_, ExecutionRuntime>,
+) -> Result<(), String> {
+    runtime.cancel_execution(&execution_id).await
+}
+
+#[tauri::command]
+pub async fn approve_step(
+    execution_id: String,
+    step_id: String,
+    approved: bool,
+    runtime: State<'_, ExecutionRuntime>,
+) -> Result<(), String> {
+    runtime.approve_step(&execution_id, &step_id, approved).await
+}
+
+#[tauri::command]
+pub async fn get_execution(
+    execution_id: String,
+    runtime: State<'_, ExecutionRuntime>,
+) -> Result<Option<Execution>, String> {
+    Ok(runtime.get_execution(&execution_id).await)
+}
+
+#[tauri::command]
+pub async fn get_execution_history(
+    limit: Option<usize>,
+    runtime: State<'_, ExecutionRuntime>,
+) -> Result<Vec<ExecutionSummary>, String> {
+    Ok(runtime.get_history(limit.unwrap_or(20)).await)
+}
+
+#[tauri::command]
+pub async fn get_payload(
+    execution_id: String,
+    payload_key: String,
+    runtime: State<'_, ExecutionRuntime>,
+) -> Result<Option<serde_json::Value>, String> {
+    if let Some(exec) = runtime.get_execution(&execution_id).await {
+        Ok(exec.get_payload(&payload_key).cloned())
+    } else {
+        Ok(None)
+    }
+}

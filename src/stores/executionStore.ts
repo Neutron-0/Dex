@@ -1,0 +1,264 @@
+// Execution Store — Authoritative Cache of Execution State
+
+import { create } from 'zustand';
+import { Execution, ExecutionEvent, ExecutionPlan, ExecutionStatus, ExecutionStep, StepStatus } from '../types/execution';
+import { tauriService } from '../services/tauri';
+
+interface ExecutionStoreState {
+  currentExecution: Execution | null;
+  activeStepId: string | null;
+  status: ExecutionStatus;
+  isExecuting: boolean;
+  
+  // Actions
+  startExecution: (goal: string) => Promise<string>;
+  cancelExecution: () => Promise<void>;
+  approveStep: (stepId: string, approved: boolean) => Promise<void>;
+  processEvent: (event: ExecutionEvent) => void;
+  loadExecution: (executionId: string) => Promise<void>;
+}
+
+export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
+  currentExecution: null,
+  activeStepId: null,
+  status: 'idle',
+  isExecuting: false,
+
+  startExecution: async (goal: string) => {
+    try {
+      set({ status: 'received', isExecuting: true });
+      const executionId = await tauriService.startExecution(goal);
+      set((_state) => ({
+        currentExecution: {
+          id: executionId,
+          goal,
+          created_at_ms: Date.now(),
+          updated_at_ms: Date.now(),
+          status: 'received',
+          plan_history: [],
+          steps: [],
+        },
+      }));
+      return executionId;
+    } catch (e: any) {
+      set({ status: 'failed', isExecuting: false });
+      throw e;
+    }
+  },
+
+  cancelExecution: async () => {
+    const current = get().currentExecution;
+    if (current) {
+      await tauriService.cancelExecution(current.id);
+      set({ status: 'cancelled', isExecuting: false });
+    }
+  },
+
+  approveStep: async (stepId: string, approved: boolean) => {
+    const current = get().currentExecution;
+    if (current) {
+      await tauriService.approveStep(current.id, stepId, approved);
+    }
+  },
+
+  loadExecution: async (executionId: string) => {
+    const exec = await tauriService.getExecution(executionId);
+    if (exec) {
+      set({
+        currentExecution: exec,
+        status: exec.status,
+        activeStepId: exec.active_step_id || null,
+        isExecuting: exec.status === 'executing' || exec.status === 'planning',
+      });
+    }
+  },
+
+  processEvent: (event: ExecutionEvent) => {
+    const { type, payload } = event;
+    const current = get().currentExecution;
+
+    switch (type) {
+      case 'ExecutionStarted':
+        set({
+          status: 'received',
+          isExecuting: true,
+          currentExecution: {
+            id: payload.execution_id,
+            goal: payload.goal,
+            created_at_ms: payload.timestamp_ms,
+            updated_at_ms: payload.timestamp_ms,
+            status: 'received',
+            plan_history: [],
+            steps: [],
+          },
+        });
+        break;
+
+      case 'PlanCreated':
+        if (current && current.id === payload.execution_id) {
+          set({
+            status: 'planning',
+            currentExecution: {
+              ...current,
+              current_plan: payload.plan,
+              plan_history: [...current.plan_history, payload.plan],
+              steps: payload.plan.steps,
+              updated_at_ms: payload.timestamp_ms,
+            },
+          });
+        }
+        break;
+
+      case 'PlanUpdated':
+        if (current && current.id === payload.execution_id) {
+          set({
+            status: 'replanning',
+            currentExecution: {
+              ...current,
+              current_plan: payload.plan,
+              plan_history: [...current.plan_history, payload.plan],
+              steps: payload.plan.steps,
+              updated_at_ms: payload.timestamp_ms,
+            },
+          });
+        }
+        break;
+
+      case 'StepStarted':
+        if (current && current.id === payload.execution_id) {
+          const updatedSteps = current.steps.map((s) =>
+            s.id === payload.step_id
+              ? { ...s, status: 'executing' as StepStatus, started_at_ms: payload.timestamp_ms }
+              : s
+          );
+          set({
+            status: 'executing',
+            activeStepId: payload.step_id,
+            currentExecution: {
+              ...current,
+              status: 'executing',
+              steps: updatedSteps,
+              active_step_id: payload.step_id,
+              updated_at_ms: payload.timestamp_ms,
+            },
+          });
+        }
+        break;
+
+      case 'ToolCompleted':
+        if (current && current.id === payload.execution_id) {
+          const updatedSteps = current.steps.map((s) =>
+            s.id === payload.step_id
+              ? {
+                  ...s,
+                  status: 'success' as StepStatus,
+                  observation_summary: payload.observation_summary,
+                  payload_ref: payload.payload_ref,
+                  completed_at_ms: payload.timestamp_ms,
+                }
+              : s
+          );
+          set({
+            currentExecution: {
+              ...current,
+              steps: updatedSteps,
+              updated_at_ms: payload.timestamp_ms,
+            },
+          });
+        }
+        break;
+
+      case 'StepCompleted':
+        if (current && current.id === payload.execution_id) {
+          const updatedSteps = current.steps.map((s) =>
+            s.id === payload.step_id
+              ? {
+                  ...s,
+                  status: 'success' as StepStatus,
+                  observation_summary: payload.observation_summary || s.observation_summary,
+                  completed_at_ms: payload.timestamp_ms,
+                }
+              : s
+          );
+          set({
+            currentExecution: {
+              ...current,
+              steps: updatedSteps,
+              active_step_id: null,
+              updated_at_ms: payload.timestamp_ms,
+            },
+            activeStepId: null,
+          });
+        }
+        break;
+
+      case 'StepFailed':
+        if (current && current.id === payload.execution_id) {
+          const updatedSteps = current.steps.map((s) =>
+            s.id === payload.step_id
+              ? {
+                  ...s,
+                  status: 'failed' as StepStatus,
+                  error: payload.error,
+                  completed_at_ms: payload.timestamp_ms,
+                }
+              : s
+          );
+          set({
+            currentExecution: {
+              ...current,
+              steps: updatedSteps,
+              active_step_id: null,
+              updated_at_ms: payload.timestamp_ms,
+            },
+            activeStepId: null,
+          });
+        }
+        break;
+
+      case 'ApprovalRequested':
+        set({ status: 'waiting_approval' });
+        break;
+
+      case 'ApprovalResolved':
+        set({ status: 'executing' });
+        break;
+
+      case 'ExecutionCompleted':
+        if (current && current.id === payload.execution_id) {
+          set({
+            status: 'completed',
+            isExecuting: false,
+            activeStepId: null,
+            currentExecution: {
+              ...current,
+              status: 'completed',
+              final_answer: payload.final_answer,
+              updated_at_ms: payload.timestamp_ms,
+            },
+          });
+        }
+        break;
+
+      case 'ExecutionFailed':
+        if (current && current.id === payload.execution_id) {
+          set({
+            status: 'failed',
+            isExecuting: false,
+            activeStepId: null,
+            currentExecution: {
+              ...current,
+              status: 'failed',
+              error: payload.error,
+              updated_at_ms: payload.timestamp_ms,
+            },
+          });
+        }
+        break;
+
+      case 'ExecutionCancelled':
+        set({ status: 'cancelled', isExecuting: false, activeStepId: null });
+        break;
+    }
+  },
+}));

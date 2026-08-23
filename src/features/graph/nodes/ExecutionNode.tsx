@@ -1,0 +1,109 @@
+// React Flow Custom Node for Execution Topology
+
+import React, { memo } from 'react';
+import { Handle, Position, NodeProps } from '@xyflow/react';
+import { ExecutionNodeItem, useGraphStore } from '../../../stores/graphStore';
+import { CheckCircle2, Clock, AlertCircle, Loader2, Sparkles, Terminal, Globe, HardDrive, Eye, Database } from 'lucide-react';
+
+export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ data, selected }) => {
+  const selectNode = useGraphStore((s) => s.selectNode);
+
+  const getIcon = () => {
+    switch (data.kind) {
+      case 'input':
+        return <Sparkles className="w-3.5 h-3.5 text-violet-400" />;
+      case 'tool':
+        if (data.toolName?.includes('screen')) return <Eye className="w-3.5 h-3.5 text-amber-400" />;
+        if (data.toolName?.includes('file') || data.toolName?.includes('dir')) return <HardDrive className="w-3.5 h-3.5 text-blue-400" />;
+        if (data.toolName?.includes('web') || data.toolName?.includes('url')) return <Globe className="w-3.5 h-3.5 text-cyan-400" />;
+        if (data.toolName?.includes('mem')) return <Database className="w-3.5 h-3.5 text-emerald-400" />;
+        return <Terminal className="w-3.5 h-3.5 text-purple-400" />;
+      case 'result':
+        return <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />;
+      case 'error':
+        return <AlertCircle className="w-3.5 h-3.5 text-rose-400" />;
+      default:
+        return <Clock className="w-3.5 h-3.5 text-gray-400" />;
+    }
+  };
+
+  const getStatusBadge = () => {
+    switch (data.status) {
+      case 'executing':
+        return (
+          <span className="flex items-center gap-1 text-[10px] text-violet-300 bg-violet-950/70 px-1.5 py-0.5 rounded-full border border-violet-500/50 animate-pulse">
+            <Loader2 className="w-2.5 h-2.5 animate-spin text-violet-400" />
+            running
+          </span>
+        );
+      case 'success':
+        return (
+          <span className="flex items-center gap-1 text-[10px] text-emerald-300 bg-emerald-950/60 px-1.5 py-0.5 rounded-full border border-emerald-500/40">
+            <CheckCircle2 className="w-2.5 h-2.5 text-emerald-400" />
+            success
+          </span>
+        );
+      case 'failed':
+        return (
+          <span className="flex items-center gap-1 text-[10px] text-rose-300 bg-rose-950/60 px-1.5 py-0.5 rounded-full border border-rose-500/40">
+            <AlertCircle className="w-2.5 h-2.5 text-rose-400" />
+            failed
+          </span>
+        );
+      case 'waiting_approval':
+        return (
+          <span className="flex items-center gap-1 text-[10px] text-amber-300 bg-amber-950/60 px-1.5 py-0.5 rounded-full border border-amber-500/40">
+            approval required
+          </span>
+        );
+      default:
+        return (
+          <span className="text-[10px] text-gray-400 bg-gray-900/60 px-1.5 py-0.5 rounded-full border border-gray-700/40">
+            pending
+          </span>
+        );
+    }
+  };
+
+  const isSelected = selected;
+  const isExecuting = data.status === 'executing';
+
+  return (
+    <div
+      onClick={() => selectNode(data.id)}
+      className={`relative min-w-[240px] max-w-[280px] rounded-xl p-3 bg-[#13141c]/90 backdrop-blur-md border transition-all duration-200 cursor-pointer shadow-xl ${
+        isExecuting
+          ? 'border-violet-500 shadow-violet-500/20 ring-1 ring-violet-500/50'
+          : isSelected
+          ? 'border-violet-400 ring-2 ring-violet-400/40'
+          : 'border-[#262838] hover:border-[#3d405b]'
+      }`}
+    >
+      <Handle type="target" position={Position.Top} className="!w-2 !h-2 !bg-violet-400 !border-[#13141c]" />
+
+      {/* Header */}
+      <div className="flex items-center justify-between gap-2 mb-1.5">
+        <div className="flex items-center gap-1.5 overflow-hidden">
+          <div className="p-1 rounded-md bg-[#1c1e2d] border border-[#2b2e44]">{getIcon()}</div>
+          <span className="text-xs font-semibold text-gray-200 truncate">
+            {data.toolName ? data.toolName : data.kind.toUpperCase()}
+          </span>
+        </div>
+        {getStatusBadge()}
+      </div>
+
+      {/* Body / Intent */}
+      <p className="text-xs text-gray-300 line-clamp-2 leading-relaxed">{data.intent || data.label}</p>
+
+      {/* Footer / Duration */}
+      {data.durationMs && (
+        <div className="mt-2 pt-1.5 border-t border-[#262838] flex items-center justify-between text-[10px] text-gray-400">
+          <span>Duration</span>
+          <span className="font-mono">{data.durationMs}ms</span>
+        </div>
+      )}
+
+      <Handle type="source" position={Position.Bottom} className="!w-2 !h-2 !bg-violet-400 !border-[#13141c]" />
+    </div>
+  );
+});

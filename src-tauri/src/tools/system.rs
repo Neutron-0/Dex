@@ -1,0 +1,88 @@
+//! System & Win32 Tools
+
+use async_trait::async_trait;
+use serde_json::json;
+use crate::native::win32;
+use super::registry::{Tool, ToolCategory, ToolError, ToolOutput};
+
+pub struct SystemStatsTool;
+#[async_trait]
+impl Tool for SystemStatsTool {
+    fn id(&self) -> &'static str { "get_system_stats" }
+    fn name(&self) -> &'static str { "Get System Stats" }
+    fn description(&self) -> &'static str { "Inspect CPU usage, memory utilization, and battery status." }
+    fn category(&self) -> ToolCategory { ToolCategory::System }
+    fn input_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "properties": {}
+        })
+    }
+    async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let stats = win32::get_system_stats();
+        let battery_str = stats.battery_pct.map(|p| format!(", Battery: {p}%")).unwrap_or_default();
+        let summary = format!(
+            "CPU: {:.1}%, Memory: {}MB / {}MB{}",
+            stats.cpu_usage_pct, stats.memory_used_mb, stats.memory_total_mb, battery_str
+        );
+        Ok(ToolOutput::with_data(summary, serde_json::to_value(&stats).unwrap_or_default()))
+    }
+}
+
+pub struct ListWindowsTool;
+#[async_trait]
+impl Tool for ListWindowsTool {
+    fn id(&self) -> &'static str { "list_windows" }
+    fn name(&self) -> &'static str { "List Desktop Windows" }
+    fn description(&self) -> &'static str { "List visible top-level application windows on the desktop." }
+    fn category(&self) -> ToolCategory { ToolCategory::Windows }
+    fn input_schema(&self) -> serde_json::Value { json!({ "type": "object", "properties": {} }) }
+    async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let windows = win32::list_windows();
+        let summary = format!("Found {} active windows:\n{}", windows.len(), windows.iter().take(15).map(|w| format!("- {}", w.title)).collect::<Vec<_>>().join("\n"));
+        Ok(ToolOutput::with_data(summary, serde_json::to_value(&windows).unwrap_or_default()))
+    }
+}
+
+pub struct FocusWindowTool;
+#[async_trait]
+impl Tool for FocusWindowTool {
+    fn id(&self) -> &'static str { "focus_window" }
+    fn name(&self) -> &'static str { "Focus Window" }
+    fn description(&self) -> &'static str { "Bring an application window to the foreground by its title." }
+    fn category(&self) -> ToolCategory { ToolCategory::Windows }
+    fn input_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "required": ["title"],
+            "properties": { "title": { "type": "string", "description": "Title query of the window" } }
+        })
+    }
+    async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let title = args.get("title").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'title'".into()))?;
+        win32::focus_window(title).map_err(ToolError::ExecutionFailed)?;
+        Ok(ToolOutput::text(format!("Brought window '{title}' to foreground")))
+    }
+}
+
+pub struct TypeTextTool;
+#[async_trait]
+impl Tool for TypeTextTool {
+    fn id(&self) -> &'static str { "type_text" }
+    fn name(&self) -> &'static str { "Type Text" }
+    fn description(&self) -> &'static str { "Simulate typing text into the currently active application." }
+    fn category(&self) -> ToolCategory { ToolCategory::System }
+    fn input_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "required": ["text"],
+            "properties": { "text": { "type": "string", "description": "Text to type" } }
+        })
+    }
+    fn requires_approval(&self, _args: &serde_json::Value) -> bool { true }
+    async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let text = args.get("text").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'text'".into()))?;
+        win32::type_text(text).map_err(ToolError::ExecutionFailed)?;
+        Ok(ToolOutput::text(format!("Typed {} characters into active window", text.len())))
+    }
+}

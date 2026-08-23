@@ -1,0 +1,84 @@
+//! Win32 GDI Screen Capture
+
+use base64::Engine;
+use image::{ImageBuffer, Rgba};
+use std::io::Cursor;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Gdi::{
+    BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+    GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS,
+    HBITMAP, HDC, SRCCOPY,
+};
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+
+pub fn capture_screen_base64() -> Result<(String, usize), String> {
+    let width = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let height = unsafe { GetSystemMetrics(SM_CYSCREEN) };
+    capture_region_base64(0, 0, width, height)
+}
+
+pub fn capture_region_base64(x: i32, y: i32, width: i32, height: i32) -> Result<(String, usize), String> {
+    if width <= 0 || height <= 0 {
+        return Err("Invalid screenshot dimensions".into());
+    }
+
+    unsafe {
+        let hdc_screen: HDC = GetDC(HWND(std::ptr::null_mut()));
+        let hdc_mem: HDC = CreateCompatibleDC(hdc_screen);
+        let hbm: HBITMAP = CreateCompatibleBitmap(hdc_screen, width, height);
+        let old_bmp = SelectObject(hdc_mem, hbm);
+
+        let _ = BitBlt(hdc_mem, 0, 0, width, height, hdc_screen, x, y, SRCCOPY);
+
+        let mut bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER {
+                biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                biWidth: width,
+                biHeight: -height, // top-down
+                biPlanes: 1,
+                biBitCount: 32,
+                biCompression: BI_RGB.0,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let mut raw_bytes = vec![0u8; (width * height * 4) as usize];
+        let lines = GetDIBits(
+            hdc_mem,
+            hbm,
+            0,
+            height as u32,
+            Some(raw_bytes.as_mut_ptr() as *mut _),
+            &mut bi,
+            DIB_RGB_COLORS,
+        );
+
+        SelectObject(hdc_mem, old_bmp);
+        let _ = DeleteObject(hbm);
+        let _ = DeleteDC(hdc_mem);
+        ReleaseDC(HWND(std::ptr::null_mut()), hdc_screen);
+
+        if lines == 0 {
+            return Err("Failed to copy bitmap bits from GDI".into());
+        }
+
+        // Convert BGRA to RGBA
+        for chunk in raw_bytes.chunks_exact_mut(4) {
+            chunk.swap(0, 2);
+            chunk[3] = 255;
+        }
+
+        let img: ImageBuffer<Rgba<u8>, Vec<u8>> =
+            ImageBuffer::from_raw(width as u32, height as u32, raw_bytes)
+                .ok_or_else(|| "Failed to construct ImageBuffer from raw bytes".to_string())?;
+
+        let mut png_bytes: Vec<u8> = Vec::new();
+        img.write_to(&mut Cursor::new(&mut png_bytes), image::ImageFormat::Png)
+            .map_err(|e| format!("Failed to encode PNG: {e}"))?;
+
+        let len = png_bytes.len();
+        let b64 = base64::engine::general_purpose::STANDARD.encode(&png_bytes);
+        Ok((b64, len))
+    }
+}

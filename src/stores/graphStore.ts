@@ -1,0 +1,282 @@
+// Graph Store — Visual Topology & Presentation State
+
+import { create } from 'zustand';
+import { Node, Edge, applyNodeChanges, applyEdgeChanges, NodeChange, EdgeChange } from '@xyflow/react';
+import dagre from 'dagre';
+import { ExecutionEvent, ExecutionPlan } from '../types/execution';
+
+export interface GraphNodeData extends Record<string, unknown> {
+  id: string;
+  label: string;
+  kind: 'input' | 'plan' | 'tool' | 'observation' | 'result' | 'error';
+  stepNumber?: number;
+  intent?: string;
+  toolName?: string | null;
+  thought?: string;
+  status: 'pending' | 'executing' | 'success' | 'failed' | 'waiting_approval';
+  observationSummary?: string | null;
+  payloadRef?: string | null;
+  durationMs?: number | null;
+  isActive?: boolean;
+}
+
+export type ExecutionNodeItem = Node<GraphNodeData, 'executionNode'>;
+
+interface GraphStoreState {
+  nodes: ExecutionNodeItem[];
+  edges: Edge[];
+  selectedNodeId: string | null;
+  isInspectorOpen: boolean;
+
+  onNodesChange: (changes: NodeChange<ExecutionNodeItem>[]) => void;
+  onEdgesChange: (changes: EdgeChange[]) => void;
+  selectNode: (nodeId: string | null) => void;
+  setInspectorOpen: (open: boolean) => void;
+  setGraphFromPlan: (goal: string, plan: ExecutionPlan) => void;
+  processEvent: (event: ExecutionEvent) => void;
+}
+
+const nodeWidth = 260;
+const nodeHeight = 90;
+
+export function getLayoutedElements(nodes: ExecutionNodeItem[], edges: Edge[]) {
+  const dagreGraph = new dagre.graphlib.Graph();
+  dagreGraph.setDefaultEdgeLabel(() => ({}));
+  dagreGraph.setGraph({ rankdir: 'TB', nodesep: 35, ranksep: 50 });
+
+  nodes.forEach((node) => {
+    dagreGraph.setNode(node.id, { width: nodeWidth, height: nodeHeight });
+  });
+
+  edges.forEach((edge) => {
+    dagreGraph.setEdge(edge.source, edge.target);
+  });
+
+  dagre.layout(dagreGraph);
+
+  const layoutedNodes: ExecutionNodeItem[] = nodes.map((node) => {
+    const nodeWithPosition = dagreGraph.node(node.id);
+    return {
+      ...node,
+      position: {
+        x: nodeWithPosition.x - nodeWidth / 2,
+        y: nodeWithPosition.y - nodeHeight / 2,
+      },
+    };
+  });
+
+  return { nodes: layoutedNodes, edges };
+}
+
+export const useGraphStore = create<GraphStoreState>((set, get) => ({
+  nodes: [],
+  edges: [],
+  selectedNodeId: null,
+  isInspectorOpen: false,
+
+  onNodesChange: (changes) => {
+    set({
+      nodes: applyNodeChanges(changes, get().nodes),
+    });
+  },
+
+  onEdgesChange: (changes) => {
+    set({
+      edges: applyEdgeChanges(changes, get().edges),
+    });
+  },
+
+  selectNode: (nodeId) => {
+    set({
+      selectedNodeId: nodeId,
+      isInspectorOpen: nodeId !== null,
+    });
+  },
+
+  setInspectorOpen: (open) => set({ isInspectorOpen: open }),
+
+  setGraphFromPlan: (goal: string, plan: ExecutionPlan) => {
+    const rawNodes: ExecutionNodeItem[] = [];
+    const rawEdges: Edge[] = [];
+
+    // 1. Input Node (Goal)
+    const inputNodeId = 'input-node';
+    rawNodes.push({
+      id: inputNodeId,
+      type: 'executionNode',
+      position: { x: 0, y: 0 },
+      data: {
+        id: inputNodeId,
+        label: goal,
+        kind: 'input',
+        intent: goal,
+        status: 'success',
+      },
+    });
+
+    let prevNodeId = inputNodeId;
+
+    // 2. Step Nodes
+    plan.steps.forEach((step, idx) => {
+      const stepNodeId = `step-${step.id}`;
+      const kind = step.tool_name ? 'tool' : 'plan';
+
+      rawNodes.push({
+        id: stepNodeId,
+        type: 'executionNode',
+        position: { x: 0, y: (idx + 1) * 110 },
+        data: {
+          id: stepNodeId,
+          label: step.intent,
+          kind,
+          stepNumber: step.step_number,
+          intent: step.intent,
+          toolName: step.tool_name,
+          thought: step.thought,
+          status: step.status as any,
+          observationSummary: step.observation_summary,
+          payloadRef: step.payload_ref,
+        },
+      });
+
+      rawEdges.push({
+        id: `edge-${prevNodeId}-${stepNodeId}`,
+        source: prevNodeId,
+        target: stepNodeId,
+        type: 'smoothstep',
+        animated: step.status === 'executing',
+        style: { stroke: '#8b5cf6', strokeWidth: 2 },
+      });
+
+      prevNodeId = stepNodeId;
+    });
+
+    const { nodes, edges } = getLayoutedElements(rawNodes, rawEdges);
+    set({ nodes, edges });
+  },
+
+  processEvent: (event: ExecutionEvent) => {
+    const { type, payload } = event;
+    const { nodes, edges } = get();
+
+    switch (type) {
+      case 'ExecutionStarted':
+        get().setGraphFromPlan(payload.goal, {
+          version: 1,
+          goal: payload.goal,
+          steps: [],
+          created_at_ms: payload.timestamp_ms,
+        });
+        break;
+
+      case 'PlanCreated':
+      case 'PlanUpdated':
+        get().setGraphFromPlan(payload.plan.goal, payload.plan);
+        break;
+
+      case 'StepStarted': {
+        const stepNodeId = `step-${payload.step_id}`;
+        set({
+          nodes: nodes.map((n) =>
+            n.id === stepNodeId
+              ? {
+                  ...n,
+                  data: { ...n.data, status: 'executing', isActive: true },
+                }
+              : { ...n, data: { ...n.data, isActive: false } }
+          ),
+          edges: edges.map((e) => ({
+            ...e,
+            animated: e.target === stepNodeId,
+          })),
+        });
+        break;
+      }
+
+      case 'ToolCompleted':
+      case 'StepCompleted': {
+        const stepNodeId = `step-${payload.step_id}`;
+        set({
+          nodes: nodes.map((n) =>
+            n.id === stepNodeId
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    status: 'success',
+                    isActive: false,
+                    observationSummary: payload.observation_summary,
+                    durationMs: (payload as any).duration_ms || null,
+                  },
+                }
+              : n
+          ),
+          edges: edges.map((e) =>
+            e.target === stepNodeId ? { ...e, animated: false } : e
+          ),
+        });
+        break;
+      }
+
+      case 'StepFailed': {
+        const stepNodeId = `step-${payload.step_id}`;
+        set({
+          nodes: nodes.map((n) =>
+            n.id === stepNodeId
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    status: 'failed',
+                    isActive: false,
+                    observationSummary: payload.error,
+                  },
+                }
+              : n
+          ),
+          edges: edges.map((e) =>
+            e.target === stepNodeId ? { ...e, animated: false } : e
+          ),
+        });
+        break;
+      }
+
+      case 'ExecutionCompleted': {
+        const resultNodeId = 'result-node';
+        if (!nodes.some((n) => n.id === resultNodeId)) {
+          const lastNode = nodes[nodes.length - 1];
+          const newNodes: ExecutionNodeItem[] = [
+            ...nodes,
+            {
+              id: resultNodeId,
+              type: 'executionNode',
+              position: { x: 0, y: 0 },
+              data: {
+                id: resultNodeId,
+                label: 'Result Completed',
+                kind: 'result' as const,
+                intent: payload.final_answer,
+                observationSummary: payload.final_answer,
+                status: 'success' as const,
+                durationMs: payload.total_duration_ms,
+              },
+            },
+          ];
+          const newEdges = [
+            ...edges,
+            {
+              id: `edge-${lastNode?.id || 'input-node'}-${resultNodeId}`,
+              source: lastNode?.id || 'input-node',
+              target: resultNodeId,
+              type: 'smoothstep',
+              style: { stroke: '#10b981', strokeWidth: 2 },
+            },
+          ];
+          const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(newNodes, newEdges);
+          set({ nodes: layoutedNodes, edges: layoutedEdges });
+        }
+        break;
+      }
+    }
+  },
+}));

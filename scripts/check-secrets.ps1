@@ -2,33 +2,16 @@
 #
 # Scans tracked source files for API-key-shaped strings and exits non-zero if
 # any real-looking credential is found, so keys can never be committed/pushed.
-#
-# Usage:
-#   powershell -ExecutionPolicy Bypass -File scripts/check-secrets.ps1
-#
-# Wired into package.json as `npm run check:secrets` and into
-# .git/hooks/pre-commit (local install via scripts/install-git-hooks.ps1).
 
 $ErrorActionPreference = "Stop"
 
-# Directories that are build output / vendored / not ours to police.
-$ExcludedDirs = @(
-    ".git",
-    "node_modules",
-    "dist",
-    "target",
-    "native\target",
-    "src-tauri\target",
-    ".freebuff"
-)
-
 # Known-fake test values that are allowed to appear (documented, not secrets).
 $Allowlist = @(
-    "sk-abcdefghijklmnopqrstuvwxyz",           # vendored reference test dummy
-    "ghp_abcdefghijklmnopqrstuvwxyz123456",    # refrences/.../clawd-hook.test.js:479
-    "ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ",# refrences/.../doctor-report.test.js:31
-    "xoxb-123-secret",                          # refrences/.../doctor-report.test.js:30
-    "AKIA1234567890ABCDEF"                      # refrences/.../doctor-report.test.js:33
+    "sk-abcdefghijklmnopqrstuvwxyz",
+    "ghp_abcdefghijklmnopqrstuvwxyz123456",
+    "ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ",
+    "xoxb-123-secret",
+    "AKIA1234567890ABCDEF"
 )
 
 # High-signal credential patterns (regex, case-sensitive where it matters).
@@ -47,27 +30,28 @@ $Patterns = @(
 
 $Root = Split-Path -Parent $PSScriptRoot
 
-# Walk files, skipping excluded dirs and binary blobs.
-$files = Get-ChildItem -Path $Root -Recurse -File -ErrorAction SilentlyContinue |
-    Where-Object {
-        $rel = $_.FullName.Substring($Root.Length).TrimStart('\', '/')
-        $parts = $rel -split '[\\/]'
-        $skip = $false
-        foreach ($ex in $ExcludedDirs) {
-            if ($rel.StartsWith($ex, [System.StringComparison]::OrdinalIgnoreCase)) { $skip = $true; break }
-            if ($parts -contains $ex) { $skip = $true; break }
-        }
-        -not $skip
-    }
+# Tracked and staged files from git
+$tracked = git ls-files
+$staged = git diff --name-only --cached
+
+$allFiles = ($tracked + $staged) | Select-Object -Unique
 
 $violations = @()
-foreach ($f in $files) {
-    # Only scan text-ish files; skip large/binary files by size and extension.
-    if ($f.Length -gt 2MB) { continue }
-    $ext = $f.Extension.ToLowerInvariant()
+foreach ($rel in $allFiles) {
+    if (-not $rel) { continue }
+    # Clean possible arrow notation from renames
+    if ($rel -match '->') {
+        $rel = ($rel -split '->')[-1].Trim()
+    }
+    $fullPath = Join-Path $Root $rel
+    if (-not (Test-Path -LiteralPath $fullPath -PathType Leaf)) { continue }
+
+    $item = Get-Item -LiteralPath $fullPath
+    if ($item.Length -gt 2MB) { continue }
+    $ext = $item.Extension.ToLowerInvariant()
     if ($ext -in @(".png", ".jpg", ".jpeg", ".gif", ".ico", ".icns", ".woff", ".woff2", ".ttf", ".exe", ".dll", ".bin", ".lock")) { continue }
 
-    $content = Get-Content -LiteralPath $f.FullName -Raw -ErrorAction SilentlyContinue
+    $content = Get-Content -LiteralPath $fullPath -Raw -ErrorAction SilentlyContinue
     if (-not $content) { continue }
 
     foreach ($p in $Patterns) {
@@ -78,7 +62,7 @@ foreach ($f in $files) {
                 $short = if ($value.Length -gt 12) { $value.Substring(0, 6) + ".." + $value.Substring($value.Length - 4) } else { $value }
                 if ($Allowlist -contains $value) { continue }
                 $violations += [PSCustomObject]@{
-                    File  = $f.FullName.Substring($Root.Length).TrimStart('\', '/')
+                    File  = $rel
                     Match = $short
                 }
             }

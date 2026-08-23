@@ -1,0 +1,60 @@
+// Visual Execution Graph Canvas
+
+import React, { useMemo } from 'react';
+import {
+  ReactFlow,
+  Background,
+  Controls,
+  BackgroundVariant,
+  NodeTypes,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { useGraphStore } from '../../stores/graphStore';
+import { ExecutionNode } from './nodes/ExecutionNode';
+import { InspectorDrawer } from './InspectorDrawer';
+import { Network } from 'lucide-react';
+
+export const ExecutionGraph: React.FC = () => {
+  const { nodes, edges, onNodesChange, onEdgesChange } = useGraphStore();
+
+  const nodeTypes: NodeTypes = useMemo(
+    () => ({
+      executionNode: ExecutionNode,
+    }),
+    []
+  );
+
+  return (
+    <div className="relative w-full h-full bg-[#0b0c12] select-none overflow-hidden">
+      {nodes.length === 0 ? (
+        <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 text-gray-500 pointer-events-none">
+          <div className="p-4 rounded-2xl bg-[#13141f] border border-[#23253a] mb-3 text-violet-400/60 shadow-xl">
+            <Network className="w-8 h-8" />
+          </div>
+          <h3 className="text-sm font-semibold text-gray-400">Execution Graph Awaiting Intent</h3>
+          <p className="text-xs text-gray-600 max-w-sm mt-1">
+            Submit a prompt in Chat to watch the execution topology dynamically form and progress.
+          </p>
+        </div>
+      ) : null}
+
+      <ReactFlow
+        nodes={nodes}
+        edges={edges}
+        onNodesChange={onNodesChange}
+        onEdgesChange={onEdgesChange}
+        nodeTypes={nodeTypes}
+        fitView
+        fitViewOptions={{ padding: 0.2 }}
+        minZoom={0.2}
+        maxZoom={1.8}
+        proOptions={{ hideAttribution: true }}
+      >
+        <Background variant={BackgroundVariant.Dots} gap={20} size={1} color="#202235" />
+        <Controls className="!bg-[#151624]/90 !border-[#2c2f47] !fill-gray-300 !rounded-xl !shadow-2xl overflow-hidden" />
+      </ReactFlow>
+
+      <InspectorDrawer />
+    </div>
+  );
+};

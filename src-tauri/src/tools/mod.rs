@@ -1,0 +1,41 @@
+//! Tools module and default registry constructor
+
+pub mod files;
+pub mod memory;
+pub mod registry;
+pub mod screen;
+pub mod system;
+pub mod web;
+
+use std::sync::Arc;
+pub use registry::{Tool, ToolCategory, ToolDefinition, ToolError, ToolOutput, ToolRegistry};
+
+pub fn create_default_tool_registry() -> ToolRegistry {
+    let mut reg = ToolRegistry::new();
+
+    // System
+    reg.register(Arc::new(system::SystemStatsTool));
+    reg.register(Arc::new(system::ListWindowsTool));
+    reg.register(Arc::new(system::FocusWindowTool));
+    reg.register(Arc::new(system::TypeTextTool));
+
+    // Screen
+    reg.register(Arc::new(screen::TakeScreenshotTool));
+
+    // Files
+    reg.register(Arc::new(files::ReadFileTool));
+    reg.register(Arc::new(files::WriteFileTool));
+    reg.register(Arc::new(files::ListDirectoryTool));
+    reg.register(Arc::new(files::SearchFilesTool));
+
+    // Web
+    reg.register(Arc::new(web::WebSearchTool));
+    reg.register(Arc::new(web::FetchUrlTool));
+
+    // Memory
+    reg.register(Arc::new(memory::RememberTool));
+    reg.register(Arc::new(memory::RecallTool));
+    reg.register(Arc::new(memory::ListMemoriesTool));
+
+    reg
+}

@@ -1,39 +1,70 @@
 [package]
-name = "rust-desk-pet"
-version = "0.1.0"
+name = "dex"
+version = "0.2.0"
+description = "Dex — Ambient AI Assistant with Visual Execution Engine"
+authors = ["Dex Team"]
 edition = "2021"
-description = "A local-first, always-on-top floating desktop companion for Windows."
-license = "MIT"
 
 [lib]
-name = "rust_desk_pet_lib"
-crate-type = ["lib", "cdylib", "staticlib"]
-
-[dependencies]
-# Tauri framework
-tauri = { version = "2", features = ["tray-icon"] }
-tauri-plugin-global-shortcut = "2"
-tauri-plugin-dialog = "2"
-
-# Serialization & config
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-confy = "0.6"
-
-# Async & Networking (for cloud AI)
-reqwest = { version = "0.12", features = ["json", "stream"] }
-futures-util = "0.3"
-
-# OS Integration
-sysinfo = "0.30"
-windows = { version = "0.58", features = [
-    "Win32_UI_WindowsAndMessaging",
-    "Win32_Foundation",
-] }
+name = "dex_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
-[features]
-default = ["custom-protocol"]
-custom-protocol = ["tauri/custom-protocol"]
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-shell = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["full"] }
+futures-util = "0.3"
+reqwest = { version = "0.12", features = ["json", "stream"] }
+async-trait = "0.1"
+chrono = { version = "0.4", features = ["serde"] }
+uuid = { version = "1", features = ["v4", "serde"] }
+
+# OS & System Integration
+windows = { version = "0.58", features = [
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Shell",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Dwm",
+    "Win32_Foundation",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_System_Com",
+    "Win32_System_SystemInformation",
+    "Win32_System_Power",
+    "Win32_Media_Speech",
+    "Win32_Media_Audio",
+    "Win32_Media_Audio_Endpoints",
+    "Win32_Security",
+] }
+sysinfo = "0.30"
+arboard = "3"
+enigo = "0.6.1"
+image = { version = "0.25", default-features = false, features = ["png", "gif"] }
+base64 = "0.22"
+dirs = "5"
+rand = "0.8"
+
+# Voice / Audio / Hotkey
+cpal = "0.15"
+vosk = "0.3"
+zip = "2"
+global-hotkey = "0.6"
+muda = "0.15"
+tray-icon = "0.19"
+confy = "0.6"
+
+[profile.dev]
+incremental = true
+
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true
