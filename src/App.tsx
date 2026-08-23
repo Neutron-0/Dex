@@ -2,11 +2,13 @@
 
 import React, { useEffect } from 'react';
 import { AppLayout } from './layout/AppLayout';
+import { DictationHUD } from './features/voice/DictationHUD';
 import { tauriService } from './services/tauri';
 import { useExecutionStore } from './stores/executionStore';
 import { useChatStore } from './stores/chatStore';
 import { useGraphStore } from './stores/graphStore';
 import { usePetStore } from './stores/petStore';
+import { useVoiceStore } from './stores/voiceStore';
 import { ExecutionEvent } from './types/execution';
 
 export const App: React.FC = () => {
@@ -14,6 +16,7 @@ export const App: React.FC = () => {
   const processChatEvent = useChatStore((s) => s.processEvent);
   const processGraphEvent = useGraphStore((s) => s.processEvent);
   const processPetEvent = usePetStore((s) => s.processEvent);
+  const { state: voiceState, startDictation, stopDictation, cancelDictation } = useVoiceStore();
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -39,7 +42,32 @@ export const App: React.FC = () => {
     };
   }, [processExecutionEvent, processChatEvent, processGraphEvent, processPetEvent]);
 
-  return <AppLayout />;
+  // Global Keyboard Shortcuts for Voice Dictation (F8 or Alt+V to toggle, Escape to cancel)
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'F8' || (e.altKey && e.key.toLowerCase() === 'v')) {
+        e.preventDefault();
+        if (voiceState === 'listening') {
+          void stopDictation();
+        } else {
+          void startDictation('toggle');
+        }
+      } else if (e.key === 'Escape' && (voiceState === 'listening' || voiceState === 'transcribing')) {
+        e.preventDefault();
+        void cancelDictation();
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [voiceState, startDictation, stopDictation, cancelDictation]);
+
+  return (
+    <>
+      <AppLayout />
+      <DictationHUD />
+    </>
+  );
 };
 
 export default App;

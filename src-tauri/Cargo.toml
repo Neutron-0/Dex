@@ -53,11 +53,16 @@ rand = "0.8"
 # Voice / Audio / Hotkey
 cpal = "0.15"
 vosk = "0.3"
+whisper-rs = { version = "0.16", optional = true }
 zip = "2"
 global-hotkey = "0.6"
 muda = "0.15"
 tray-icon = "0.19"
 confy = "0.6"
+
+[features]
+default = []
+whisper = ["dep:whisper-rs"]
 
 [profile.dev]
 incremental = true

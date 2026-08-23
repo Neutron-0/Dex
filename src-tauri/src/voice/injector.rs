@@ -1,0 +1,158 @@
+//! Text Injection Subsystem
+//!
+//! Provides dual-mode text insertion into active Windows applications:
+//! 1. `Type` mode: Synthetic Unicode keystroke streaming via Win32 `SendInput`.
+//! 2. `Paste` mode: Clipboard injection with automatic backup and restoration of prior clipboard content.
+
+use arboard::Clipboard;
+use std::time::Duration;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, KEYEVENTF_UNICODE,
+    VK_CONTROL, VK_V, VIRTUAL_KEY,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InjectionMode {
+    Type,
+    Paste,
+}
+
+pub struct TextInjector {
+    mode: InjectionMode,
+    restore_grace_ms: u64,
+}
+
+impl Default for TextInjector {
+    fn default() -> Self {
+        Self {
+            mode: InjectionMode::Type,
+            restore_grace_ms: 75,
+        }
+    }
+}
+
+impl TextInjector {
+    pub fn new(mode: InjectionMode) -> Self {
+        Self {
+            mode,
+            restore_grace_ms: 75,
+        }
+    }
+
+    /// Inject text into the active foreground window.
+    pub fn inject(&self, text: &str) -> Result<(), String> {
+        if text.is_empty() {
+            return Ok(());
+        }
+
+        match self.mode {
+            InjectionMode::Type => self.inject_keystrokes(text),
+            InjectionMode::Paste => self.inject_clipboard_paste(text),
+        }
+    }
+
+    /// Synthetic Unicode keystroke injection via Win32 `SendInput`.
+    pub fn inject_keystrokes(&self, text: &str) -> Result<(), String> {
+        for c in text.encode_utf16() {
+            let mut input = INPUT {
+                r#type: INPUT_KEYBOARD,
+                Anonymous: INPUT_0 {
+                    ki: KEYBDINPUT {
+                        wVk: VIRTUAL_KEY(0),
+                        wScan: c,
+                        dwFlags: KEYEVENTF_UNICODE,
+                        time: 0,
+                        dwExtraInfo: 0,
+                    },
+                },
+            };
+            unsafe {
+                let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                input.Anonymous.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
+                let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+            }
+        }
+        Ok(())
+    }
+
+    /// Clipboard injection: backup clipboard, write new text, trigger Ctrl+V, restore clipboard.
+    pub fn inject_clipboard_paste(&self, text: &str) -> Result<(), String> {
+        let mut clipboard = Clipboard::new().map_err(|e| format!("Clipboard open error: {e}"))?;
+        let previous_text = clipboard.get_text().ok();
+
+        // 1. Copy text to clipboard
+        clipboard
+            .set_text(text)
+            .map_err(|e| format!("Clipboard set error: {e}"))?;
+
+        // 2. Synthesize Ctrl + V keydown & keyup
+        unsafe {
+            let inputs = [
+                // Ctrl down
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_CONTROL,
+                            wScan: 0,
+                            dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+                // V down
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_V,
+                            wScan: 0,
+                            dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+                // V up
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_V,
+                            wScan: 0,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+                // Ctrl up
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_CONTROL,
+                            wScan: 0,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+            ];
+
+            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+
+        // 3. Grace delay to allow target application to process paste message
+        std::thread::sleep(Duration::from_millis(self.restore_grace_ms));
+
+        // 4. Restore original clipboard content if available
+        if let Some(prev) = previous_text {
+            let _ = clipboard.set_text(prev);
+        }
+
+        Ok(())
+    }
+}

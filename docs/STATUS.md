@@ -1,7 +1,18 @@
 # DEX — Current Implementation Status & Roadmap
 
+> **Specification**: Revision 3.8 (True Assistant Expansion)
+
+---
+
 ## 1. What is Fully Working & Verified
 
+* **Voice Foundation Subsystem (`src-tauri/src/voice/`) [Phase 2 Complete]**:
+  - `AudioCaptureHandle`: Resilient `cpal` 16kHz mono audio worker thread with native `StreamResampler`.
+  - `VAD / SilenceDetector`: Energy-based RMS 30ms framing with silence trimming and toggle hangover.
+  - `AsrEngine` Trait & Architecture: Pluggable STT contract with `VoskEngine`, `WhisperEngine` (`whisper-rs`), and `benchmark` suite.
+  - `TextInjector`: High-speed `SendInput` Unicode typing and clipboard paste with prior clipboard backup & restoration.
+  - `VoicePipeline`: Authoritative state machine supporting Push-to-Talk, Toggle, and clean Cancellation.
+  - `DictationHUD` & `useVoiceStore`: React floating HUD with real-time waveform visualizer, mode badge, and status telemetry.
 * **Authoritative Rust Execution Engine (`src-tauri/src/engine/`)**:
   - State machine lifecycle (`Received`, `Planning`, `Executing`, `Observing`, `Deciding`, `Completed`, `Failed`, `Replanning`).
   - Dynamic multi-step intent decomposition.
@@ -18,31 +29,35 @@
   - Interactive canvas with zoom, pan, and minimap.
   - Deterministic Dagre DAG layout (Top-to-Bottom, collision-free).
   - Custom `ExecutionNode` with status badges, tool icons, and duration chips.
-  - Step Inspector Drawer displaying raw thoughts, tool arguments, and observations.
 * **Chat Interface (`src/features/chat/`)**:
   - Live execution step accordions (`StepCard.tsx`).
-  - Quick action chips for instant system queries.
+  - Integrated Voice Dictation toggle & visual recording pulse.
   - Security & approval dialogs (`ApprovalModal.tsx`).
 * **Living Pet Presence (`src/features/pet/`)**:
   - HTML5 Canvas vector renderer for the Null Wisp character.
   - State-driven expressions (`Idle`, `Thinking`, `Working`, `Happy`, `Error`).
-* **Split View Master Layout (`src/layout/AppLayout.tsx`)**:
-  - Side-by-side Chat and Graph workspaces with active execution status bar.
 
 ---
 
-## 2. What is Partially Implemented / Next Steps
+## 2. Next Implementation Phases
 
-* **Offline Voice Recognition (Vosk)**:
-  - Vosk CPAL audio capture exists in native reference; dedicated Tauri IPC streaming toggle can be wired to global hotkeys.
-* **Multi-Monitor Screen Capture**:
-  - Screen capture currently captures primary display metrics; multi-monitor selection can be added.
-* **Cloud LLM Streaming Expansion**:
-  - Multi-provider settings exist; streaming token SSE bridge can be expanded for custom remote endpoints.
+* **Phase 3 (Smart Dictation — P0-B)**:
+  - Natural speech cleanup (filler removal, verbal backspacing: "scratch that", "actually...").
+  - Formatting profiles (code/developer cases: camelCase, snake_case, bullet lists).
+  - Personal custom dictionary & voice expansion snippets.
+* **Phase 4 (Voice Assistant — P0-C)**:
+  - Fast deterministic voice command router ("open Chrome", "screenshot", "mute").
+  - ReAct Execution Engine fallback for complex requests.
+* **Phase 5 (Attention & Activity Timeline — P0-D)**:
+  - `ActivityNormalizer`, `ActivityDeduplicator`, `ActivityBus`.
+  - Explainable `AttentionPolicy`, notification cooldowns, and Timeline Drawer.
+* **Phase 6 (External Agent Awareness — P0-E)**:
+  - Non-invasive detection and log tailing for Cursor, Claude Code, Codex.
+* **Phase 7 (Privacy, Onboarding & Security Hardening — P0-F)**.
 
 ---
 
-## 3. Known Limitations
+## 3. Known Limitations & Operating Notes
 
-* **Operating System**: Native Win32 window automation, GDI screen capture, and SAPI TTS are designed exclusively for **Windows 10 / 11**.
-* **Large Payloads**: Screenshot Base64 payloads are stored in memory and referenced by ID to prevent IPC event saturation.
+* **Operating System**: Native Win32 window automation, GDI screen capture, and audio capture are designed for **Windows 10 / 11**.
+* **Vosk Model**: The default offline model is loaded from `models/vosk-model-small-en-us-0.15/`.
