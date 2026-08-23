@@ -5,6 +5,7 @@ import { Sidebar, TabType } from './Sidebar';
 import { ChatView } from '../features/chat/ChatView';
 import { ExecutionGraph } from '../features/graph/ExecutionGraph';
 import { ActivityTimeline } from '../features/timeline/ActivityTimeline';
+import { AgentMonitorView } from '../features/agents/AgentMonitorView';
 import { MemoryView } from '../features/memory/MemoryView';
 import { AttentionDiagnostics } from '../features/attention/AttentionDiagnostics';
 import { SettingsView } from '../features/settings/SettingsView';
@@ -27,7 +28,13 @@ export const AppLayout: React.FC = () => {
         <header className="h-12 border-b border-[#1e2030] bg-[#11121c] px-4 flex items-center justify-between select-none shrink-0">
           <div className="flex items-center gap-3 overflow-hidden">
             <span className="text-xs font-semibold text-gray-200 capitalize">
-              {activeTab === 'diagnostics' ? 'Attention Diagnostics' : activeTab === 'timeline' ? 'Activity Timeline' : activeTab}
+              {activeTab === 'diagnostics'
+                ? 'Attention Diagnostics'
+                : activeTab === 'timeline'
+                ? 'Activity Timeline'
+                : activeTab === 'agents'
+                ? 'Coding Agent Observation'
+                : activeTab}
             </span>
 
             {/* Active Execution Banner */}
@@ -90,6 +97,8 @@ export const AppLayout: React.FC = () => {
             <ExecutionGraph />
           ) : activeTab === 'timeline' ? (
             <ActivityTimeline />
+          ) : activeTab === 'agents' ? (
+            <AgentMonitorView />
           ) : activeTab === 'memory' ? (
             <MemoryView />
           ) : activeTab === 'diagnostics' ? (

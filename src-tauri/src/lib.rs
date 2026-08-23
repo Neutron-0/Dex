@@ -1,6 +1,7 @@
 //! Dex Desktop Application Library Entrypoint
 
 pub mod activity;
+pub mod agents;
 pub mod attention;
 pub mod commands;
 pub mod engine;
@@ -10,6 +11,7 @@ pub mod tools;
 pub mod voice;
 
 use activity::{ActivityBus, ActivityDeduplicator, ActivityNormalizer, TimelineStore};
+use agents::AgentMonitor;
 use attention::{AttentionDecision, AttentionDiagnostics, AttentionPolicy};
 use commands::voice::VoicePipelineHandle;
 use engine::ExecutionRuntime;
@@ -32,6 +34,9 @@ pub fn run() {
     let attention_policy = Arc::new(AttentionPolicy::new(5000));
     let diagnostics = Arc::new(AttentionDiagnostics::new(50));
 
+    // External Agent Monitor Subsystem
+    let agent_monitor = Arc::new(Mutex::new(AgentMonitor::new(activity_bus.clone())));
+
     // Default Vosk offline ASR engine
     let model_dir = PathBuf::from("models/vosk-model-small-en-us-0.15");
     let vosk_engine = Arc::new(VoskEngine::new(model_dir));
@@ -43,6 +48,7 @@ pub fn run() {
 
     let timeline_state = timeline_store.clone();
     let diagnostics_state = diagnostics.clone();
+    let agent_monitor_state = agent_monitor.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -50,6 +56,7 @@ pub fn run() {
         .manage(voice_state)
         .manage(timeline_state)
         .manage(diagnostics_state)
+        .manage(agent_monitor_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let runtime_state = app.state::<ExecutionRuntime>();
@@ -91,6 +98,39 @@ pub fn run() {
                             let _ = app_handle.emit("attention:decision", &decision);
                         }
                     }
+                }
+            });
+
+            // Bridge activities published from external agent monitor or other subsystems
+            let app_handle_act = app.handle().clone();
+            let mut bus_rx = activity_bus.subscribe();
+            let bus_timeline = timeline_store.clone();
+            let bus_policy = attention_policy.clone();
+            let bus_diag = diagnostics.clone();
+            tauri::async_runtime::spawn(async move {
+                while let Ok(item) = bus_rx.recv().await {
+                    bus_timeline.record(item.clone());
+                    let snap = bus_diag.get_snapshot();
+                    let (decision, explanation) = bus_policy.evaluate(
+                        &item,
+                        snap.current_mode,
+                        snap.current_state,
+                    );
+                    let was_suppressed = matches!(decision, AttentionDecision::ActivityOnly);
+                    bus_diag.record_decision(explanation, was_suppressed);
+                    let _ = app_handle_act.emit("activity:event", &item);
+                    let _ = app_handle_act.emit("attention:decision", &decision);
+                }
+            });
+
+            // Background ticker for External Agent Observation (every 3 seconds)
+            let monitor_handle = agent_monitor.clone();
+            tauri::async_runtime::spawn(async move {
+                let mut interval = tokio::time::interval(std::time::Duration::from_secs(3));
+                loop {
+                    interval.tick().await;
+                    let mut guard = monitor_handle.lock().await;
+                    guard.poll_once();
                 }
             });
 
@@ -145,6 +185,8 @@ pub fn run() {
             commands::activity::clear_timeline,
             commands::attention::get_attention_diagnostics,
             commands::attention::set_attention_mode,
+            commands::agents::get_agent_sessions,
+            commands::agents::detect_agent_installations,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dex application");
