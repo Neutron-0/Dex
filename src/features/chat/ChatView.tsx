@@ -6,22 +6,22 @@ import { useExecutionStore } from '../../stores/executionStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { StepCard } from './StepCard';
 import { ApprovalModal } from './ApprovalModal';
-import { Send, Sparkles, Terminal, HardDrive, Eye, Activity, Mic, MicOff } from 'lucide-react';
+import { Send, Sparkles, Terminal, HardDrive, Eye, Activity, Mic, MicOff, Bot } from 'lucide-react';
 
 export const ChatView: React.FC = () => {
   const { messages, inputValue, setInputValue, addMessage } = useChatStore();
   const { startExecution, isExecuting } = useExecutionStore();
-  const { state: voiceState, startDictation, stopDictation, lastTranscript } = useVoiceStore();
+  const {
+    state: voiceState,
+    sessionType,
+    startDictation,
+    startAssistant,
+    stopDictation,
+  } = useVoiceStore();
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
-  const isVoiceActive = voiceState === 'listening';
-
-  // Sync voice transcript to chat input if dictation finished while chat is open
-  useEffect(() => {
-    if (lastTranscript && voiceState === 'idle') {
-      // Optional: if user dictated while focusing chat
-    }
-  }, [lastTranscript, voiceState]);
+  const isDictationActive = voiceState === 'listening' && sessionType === 'dictation';
+  const isAssistantActive = voiceState === 'listening' && sessionType === 'assistant';
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -58,11 +58,19 @@ export const ChatView: React.FC = () => {
     setInputValue(prompt);
   };
 
-  const handleVoiceToggle = () => {
-    if (isVoiceActive) {
+  const handleDictationToggle = () => {
+    if (isDictationActive) {
       void stopDictation();
     } else {
       void startDictation('toggle');
+    }
+  };
+
+  const handleAssistantToggle = () => {
+    if (isAssistantActive) {
+      void stopDictation();
+    } else {
+      void startAssistant('toggle');
     }
   };
 
@@ -159,23 +167,47 @@ export const ChatView: React.FC = () => {
             type="text"
             value={inputValue}
             onChange={(e) => setInputValue(e.target.value)}
-            placeholder={isExecuting ? 'Dex is executing plan...' : isVoiceActive ? 'Listening to voice...' : 'Ask Dex to analyze, plan, or control Windows (or press Mic / F8)...'}
+            placeholder={
+              isExecuting
+                ? 'Dex is executing plan...'
+                : isAssistantActive
+                ? 'Voice Assistant listening (F9)...'
+                : isDictationActive
+                ? 'Dictation active (F8)...'
+                : 'Ask Dex to analyze, plan, or control Windows (F9 for voice)...'
+            }
             disabled={isExecuting}
             className="flex-1 px-4 py-2.5 rounded-xl bg-[#181928] border border-[#2c2f48] focus:border-violet-500 focus:outline-none text-xs text-gray-100 placeholder-gray-500 transition-colors disabled:opacity-50"
           />
-          {/* Voice Dictation Toggle Button */}
+
+          {/* Voice Assistant Toggle Button (F9) */}
           <button
             type="button"
-            onClick={handleVoiceToggle}
+            onClick={handleAssistantToggle}
             className={`p-2.5 rounded-xl border transition-all flex items-center justify-center shrink-0 ${
-              isVoiceActive
+              isAssistantActive
+                ? 'bg-violet-600 text-white border-violet-400 shadow-lg shadow-violet-600/40 animate-pulse'
+                : 'bg-[#181928] hover:bg-[#23263b] text-gray-400 hover:text-violet-300 border-[#2c2f48]'
+            }`}
+            title={isAssistantActive ? 'Stop voice assistant' : 'Start Voice Assistant (F9)'}
+          >
+            <Bot className="w-4 h-4" />
+          </button>
+
+          {/* Universal Dictation Toggle Button (F8) */}
+          <button
+            type="button"
+            onClick={handleDictationToggle}
+            className={`p-2.5 rounded-xl border transition-all flex items-center justify-center shrink-0 ${
+              isDictationActive
                 ? 'bg-cyan-500 text-white border-cyan-400 shadow-lg shadow-cyan-500/30 animate-pulse'
                 : 'bg-[#181928] hover:bg-[#23263b] text-gray-400 hover:text-cyan-300 border-[#2c2f48]'
             }`}
-            title={isVoiceActive ? 'Stop dictation' : 'Start voice dictation (or press F8)'}
+            title={isDictationActive ? 'Stop dictation' : 'Start Universal Dictation (F8)'}
           >
-            {isVoiceActive ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+            {isDictationActive ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
           </button>
+
           <button
             type="submit"
             disabled={!inputValue.trim() || isExecuting}

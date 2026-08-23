@@ -43,6 +43,10 @@ impl ExecutionRuntime {
         self.event_tx.clone()
     }
 
+    pub fn get_tool_registry(&self) -> Arc<ToolRegistry> {
+        self.tools.clone()
+    }
+
     /// Start a new autonomous execution run for a goal.
     pub async fn start_execution(&self, goal: String) -> Result<String, String> {
         let execution_id = uuid::Uuid::new_v4().to_string();

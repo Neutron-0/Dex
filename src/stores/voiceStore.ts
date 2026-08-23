@@ -8,16 +8,19 @@ import type {
   LanguageProfile,
   VoiceEvent,
   VoiceLatencyMetrics,
+  VoiceSessionType,
   VoiceState,
 } from '../types/voice';
 
 interface VoiceStoreState {
   state: VoiceState;
   mode: DictationMode | null;
+  sessionType: VoiceSessionType;
   sessionId: string | null;
   audioLevel: number;
   db: number;
   lastTranscript: string | null;
+  assistantFeedback: string | null;
   lastMetrics: VoiceLatencyMetrics | null;
   error: string | null;
   dictionary: string[];
@@ -25,6 +28,7 @@ interface VoiceStoreState {
 
   // Actions
   startDictation: (mode?: DictationMode) => Promise<void>;
+  startAssistant: (mode?: DictationMode) => Promise<void>;
   stopDictation: () => Promise<void>;
   cancelDictation: () => Promise<void>;
   handleVoiceEvent: (event: VoiceEvent) => void;
@@ -47,10 +51,12 @@ const defaultProfile: LanguageProfile = {
 export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   state: 'idle',
   mode: null,
+  sessionType: 'dictation',
   sessionId: null,
   audioLevel: 0,
   db: -100,
   lastTranscript: null,
+  assistantFeedback: null,
   lastMetrics: null,
   error: null,
   dictionary: [],
@@ -58,8 +64,18 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
 
   startDictation: async (mode = 'push_to_talk') => {
     try {
-      set({ error: null, mode });
+      set({ error: null, mode, sessionType: 'dictation', assistantFeedback: null });
       const sessionId = await invoke<string>('start_dictation', { mode });
+      set({ state: 'listening', sessionId });
+    } catch (err: unknown) {
+      set({ state: 'error', error: String(err) });
+    }
+  },
+
+  startAssistant: async (mode = 'toggle') => {
+    try {
+      set({ error: null, mode, sessionType: 'assistant', assistantFeedback: null });
+      const sessionId = await invoke<string>('start_assistant', { mode });
       set({ state: 'listening', sessionId });
     } catch (err: unknown) {
       set({ state: 'error', error: String(err) });
@@ -139,6 +155,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
           state: 'listening',
           sessionId: event.payload.session_id,
           mode: event.payload.mode,
+          sessionType: event.payload.session_type,
           error: null,
         });
         break;
@@ -158,7 +175,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
 
       case 'TranscriptionReady':
         set({
-          state: 'transcribing',
+          state: 'routing',
           lastTranscript: event.payload.transcript,
         });
         break;
@@ -173,15 +190,36 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
         });
         break;
 
+      case 'AssistantActionStarted':
+        set({
+          state: 'routing',
+          assistantFeedback: event.payload.action_text,
+        });
+        break;
+
+      case 'AssistantActionCompleted':
+        set({
+          assistantFeedback: event.payload.action_text,
+          audioLevel: 0,
+          mode: null,
+        });
+        setTimeout(() => {
+          if (get().state === 'routing' || get().state === 'listening') {
+            set({ state: 'idle', assistantFeedback: null });
+          }
+        }, 2000);
+        break;
+
       case 'Cancelled':
         set({
           state: 'cancelled',
           audioLevel: 0,
           mode: null,
+          assistantFeedback: 'Cancelled.',
         });
         setTimeout(() => {
           if (get().state === 'cancelled') {
-            set({ state: 'idle' });
+            set({ state: 'idle', assistantFeedback: null });
           }
         }, 1500);
         break;
@@ -200,9 +238,11 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
     set({
       state: 'idle',
       mode: null,
+      sessionType: 'dictation',
       sessionId: null,
       audioLevel: 0,
       db: -100,
+      assistantFeedback: null,
       error: null,
     }),
 }));

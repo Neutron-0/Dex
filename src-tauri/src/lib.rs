@@ -19,11 +19,14 @@ use voice::VoicePipeline;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let runtime = ExecutionRuntime::new();
+    let runtime_arc = Arc::new(runtime.clone());
 
     // Default Vosk offline ASR engine
     let model_dir = PathBuf::from("models/vosk-model-small-en-us-0.15");
     let vosk_engine = Arc::new(VoskEngine::new(model_dir));
-    let (voice_pipeline, mut voice_rx) = VoicePipeline::new(vosk_engine, -45.0, 600);
+    let (mut voice_pipeline, mut voice_rx) = VoicePipeline::new(vosk_engine, -45.0, 600);
+    voice_pipeline.set_runtime(runtime_arc);
+
     let voice_handle = Arc::new(Mutex::new(voice_pipeline));
     let voice_state = VoicePipelineHandle(voice_handle.clone());
 
@@ -81,6 +84,7 @@ pub fn run() {
             commands::system::get_system_stats,
             commands::system::list_desktop_windows,
             commands::voice::start_dictation,
+            commands::voice::start_assistant,
             commands::voice::stop_dictation,
             commands::voice::cancel_dictation,
             commands::voice::get_voice_state,

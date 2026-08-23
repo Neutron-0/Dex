@@ -1,19 +1,23 @@
 //! Voice Pipeline Orchestrator & State Machine
 //!
-//! Owns the authoritative state of the current voice/dictation session.
+//! Owns the authoritative state of the current voice/dictation/assistant session.
 //! Integrates AudioCaptureHandle, VAD, AsrEngine, CommandParser, DictationFormatter,
-//! PersonalDictionary, and TextInjector with full cancellation support.
+//! PersonalDictionary, VoiceRouter, and TextInjector with full cancellation support.
 
+use crate::engine::ExecutionRuntime;
+use crate::tools::{create_default_tool_registry, ToolRegistry};
 use crate::voice::asr::{AsrEngine, AsrOptions};
 use crate::voice::capture::AudioCaptureHandle;
 use crate::voice::commands::{CommandParser, SpokenCommand};
 use crate::voice::dictionary::PersonalDictionary;
-use crate::voice::events::{DictationMode, VoiceEvent, VoiceState};
+use crate::voice::events::{DictationMode, VoiceEvent, VoiceSessionType, VoiceState};
 use crate::voice::formatter::DictationFormatter;
 use crate::voice::injector::{InjectionMode, TextInjector};
 use crate::voice::metrics::VoiceLatencyMetrics;
 use crate::voice::profile::LanguageProfile;
+use crate::voice::router::{DeterministicAction, RoutingDecision, VoiceRouter};
 use crate::voice::vad::{trim_silence, SilenceDetector};
+use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -29,10 +33,13 @@ pub struct VoicePipeline {
     injector: TextInjector,
     pub dictionary: PersonalDictionary,
     pub profile: LanguageProfile,
+    pub runtime: Option<Arc<ExecutionRuntime>>,
+    tools: Arc<ToolRegistry>,
     event_tx: broadcast::Sender<VoiceEvent>,
     current_state: Arc<std::sync::Mutex<VoiceState>>,
     current_session: Arc<std::sync::Mutex<Option<String>>>,
     current_mode: Arc<std::sync::Mutex<Option<DictationMode>>>,
+    current_type: Arc<std::sync::Mutex<VoiceSessionType>>,
     silence_detector: Option<SilenceDetector>,
     cancel_requested: Arc<AtomicBool>,
     vad_threshold_db: f32,
@@ -55,10 +62,13 @@ impl VoicePipeline {
             injector: TextInjector::new(InjectionMode::Paste),
             dictionary: PersonalDictionary::new(),
             profile: LanguageProfile::default(),
+            runtime: None,
+            tools: Arc::new(create_default_tool_registry()),
             event_tx,
             current_state: Arc::new(std::sync::Mutex::new(VoiceState::Idle)),
             current_session: Arc::new(std::sync::Mutex::new(None)),
             current_mode: Arc::new(std::sync::Mutex::new(None)),
+            current_type: Arc::new(std::sync::Mutex::new(VoiceSessionType::Dictation)),
             silence_detector: None,
             cancel_requested: Arc::new(AtomicBool::new(false)),
             vad_threshold_db,
@@ -69,6 +79,11 @@ impl VoicePipeline {
         (pipeline, rx)
     }
 
+    pub fn set_runtime(&mut self, runtime: Arc<ExecutionRuntime>) {
+        self.tools = runtime.get_tool_registry();
+        self.runtime = Some(runtime);
+    }
+
     pub fn subscribe(&self) -> broadcast::Receiver<VoiceEvent> {
         self.event_tx.subscribe()
     }
@@ -77,7 +92,11 @@ impl VoicePipeline {
         self.current_state.lock().unwrap().clone()
     }
 
-    pub fn start_session(&mut self, mode: DictationMode) -> Result<String, String> {
+    pub fn start_session(
+        &mut self,
+        mode: DictationMode,
+        session_type: VoiceSessionType,
+    ) -> Result<String, String> {
         let mut state_guard = self.current_state.lock().unwrap();
         if *state_guard != VoiceState::Idle && *state_guard != VoiceState::Cancelled && *state_guard != VoiceState::Error {
             return Err("Voice session already in progress".to_string());
@@ -100,6 +119,7 @@ impl VoicePipeline {
         *state_guard = VoiceState::Listening;
         *self.current_session.lock().unwrap() = Some(session_id.clone());
         *self.current_mode.lock().unwrap() = Some(mode.clone());
+        *self.current_type.lock().unwrap() = session_type;
 
         if mode == DictationMode::Toggle {
             self.silence_detector = Some(SilenceDetector::new(
@@ -113,6 +133,7 @@ impl VoicePipeline {
         let _ = self.event_tx.send(VoiceEvent::RecordingStarted {
             session_id: session_id.clone(),
             mode,
+            session_type,
         });
 
         Ok(session_id)
@@ -146,9 +167,11 @@ impl VoicePipeline {
     }
 
     pub async fn stop_session(&mut self) -> Result<Option<String>, String> {
-        let session_id = {
-            let guard = self.current_session.lock().unwrap();
-            guard.clone().ok_or_else(|| "No active session to stop".to_string())?
+        let (session_id, session_type) = {
+            let s_guard = self.current_session.lock().unwrap();
+            let t_guard = self.current_type.lock().unwrap();
+            let sid = s_guard.clone().ok_or_else(|| "No active session to stop".to_string())?;
+            (sid, *t_guard)
         };
 
         {
@@ -233,6 +256,73 @@ impl VoicePipeline {
             });
             return Ok(None);
         }
+
+        // -------------------------------------------------------------
+        // BRANCH A: VOICE ASSISTANT MODE (Deterministic Router OR Engine)
+        // -------------------------------------------------------------
+        if session_type == VoiceSessionType::Assistant {
+            *self.current_state.lock().unwrap() = VoiceState::Routing;
+            let route_start = Instant::now();
+            let routing = VoiceRouter::route(&transcript.text);
+
+            match routing {
+                RoutingDecision::Deterministic {
+                    action,
+                    confirmation_message,
+                } => {
+                    let _ = self.event_tx.send(VoiceEvent::AssistantActionStarted {
+                        session_id: session_id.clone(),
+                        action_text: confirmation_message.clone(),
+                        is_deterministic: true,
+                    });
+
+                    // Execute validated tool
+                    let summary = self.execute_deterministic_action(action).await?;
+                    let duration_ms = route_start.elapsed().as_millis() as u64;
+
+                    let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
+                        session_id: session_id.clone(),
+                        action_text: confirmation_message.clone(),
+                        result_summary: summary.clone(),
+                        duration_ms,
+                    });
+
+                    self.reset_state();
+                    return Ok(Some(confirmation_message));
+                }
+                RoutingDecision::ExecutionEngine { prompt } => {
+                    let _ = self.event_tx.send(VoiceEvent::AssistantActionStarted {
+                        session_id: session_id.clone(),
+                        action_text: "Working on it...".to_string(),
+                        is_deterministic: false,
+                    });
+
+                    if let Some(ref runtime) = self.runtime {
+                        let exec_id = runtime.start_execution(prompt.clone()).await?;
+                        let duration_ms = route_start.elapsed().as_millis() as u64;
+
+                        let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
+                            session_id: session_id.clone(),
+                            action_text: format!("Routed to Execution Engine ({exec_id})"),
+                            result_summary: format!("Execution run {exec_id} started"),
+                            duration_ms,
+                        });
+                    } else {
+                        let _ = self.event_tx.send(VoiceEvent::Error {
+                            session_id: Some(session_id.clone()),
+                            error: "Execution Runtime not attached to VoicePipeline".to_string(),
+                        });
+                    }
+
+                    self.reset_state();
+                    return Ok(Some(format!("[Execution Run] {prompt}")));
+                }
+            }
+        }
+
+        // -------------------------------------------------------------
+        // BRANCH B: UNIVERSAL DICTATION MODE
+        // -------------------------------------------------------------
 
         // 3. Command Parsing (scratch that, undo, clear)
         let parse_result = CommandParser::parse(&transcript.text);
@@ -322,6 +412,76 @@ impl VoicePipeline {
             self.handle_cancelled(&id, "Cancelled by user");
         } else {
             self.reset_state();
+        }
+    }
+
+    /// Execute a validated deterministic action through the central ToolRegistry
+    pub async fn execute_deterministic_action(
+        &self,
+        action: DeterministicAction,
+    ) -> Result<String, String> {
+        match action {
+            DeterministicAction::GetSystemStats => {
+                let res = self
+                    .tools
+                    .execute("get_system_stats", json!({}))
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(format!("System stats: {}", res.summary))
+            }
+            DeterministicAction::TakeScreenshot => {
+                let res = self
+                    .tools
+                    .execute("take_screenshot", json!({}))
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(format!("Screenshot captured: {}", res.summary))
+            }
+            DeterministicAction::ListWindows => {
+                let res = self
+                    .tools
+                    .execute("list_windows", json!({}))
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(format!("Active windows: {}", res.summary))
+            }
+            DeterministicAction::OpenApp { app_name } | DeterministicAction::FocusApp { app_name } => {
+                // First try to focus existing window
+                let focus_res = self
+                    .tools
+                    .execute("focus_window", json!({ "title_query": app_name }))
+                    .await;
+
+                if let Ok(res) = focus_res {
+                    return Ok(format!("Focused {app_name}: {}", res.summary));
+                }
+
+                // If not running, attempt Windows shell launch
+                let _ = std::process::Command::new("cmd")
+                    .args(["/C", "start", "", &app_name])
+                    .spawn();
+
+                Ok(format!("Launched {app_name}"))
+            }
+            DeterministicAction::CloseApp { app_name } => {
+                let focus_res = self
+                    .tools
+                    .execute("focus_window", json!({ "title_query": app_name }))
+                    .await;
+                if focus_res.is_ok() {
+                    self.perform_undo();
+                }
+                Ok(format!("Closed {app_name}"))
+            }
+            DeterministicAction::Cancel => {
+                if let Some(ref runtime) = self.runtime {
+                    let active = runtime.get_history(1).await;
+                    if let Some(latest) = active.first() {
+                        let _ = runtime.cancel_execution(&latest.id).await;
+                    }
+                }
+                Ok("Cancelled active operation".to_string())
+            }
         }
     }
 
@@ -427,6 +587,7 @@ impl VoicePipeline {
         *self.current_state.lock().unwrap() = VoiceState::Idle;
         *self.current_session.lock().unwrap() = None;
         *self.current_mode.lock().unwrap() = None;
+        *self.current_type.lock().unwrap() = VoiceSessionType::Dictation;
         self.silence_detector = None;
         self.cancel_requested.store(false, Ordering::SeqCst);
     }

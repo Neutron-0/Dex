@@ -1,9 +1,19 @@
 import React from 'react';
 import { useVoiceStore } from '../../stores/voiceStore';
-import { Mic, MicOff, X, Sparkles, AlertCircle } from 'lucide-react';
+import { Mic, MicOff, X, Sparkles, AlertCircle, Bot } from 'lucide-react';
 
 export const DictationHUD: React.FC = () => {
-  const { state, mode, audioLevel, lastTranscript, error, stopDictation, cancelDictation } = useVoiceStore();
+  const {
+    state,
+    mode,
+    sessionType,
+    audioLevel,
+    lastTranscript,
+    assistantFeedback,
+    error,
+    stopDictation,
+    cancelDictation,
+  } = useVoiceStore();
 
   if (state === 'idle') {
     return null;
@@ -11,34 +21,46 @@ export const DictationHUD: React.FC = () => {
 
   const isListening = state === 'listening';
   const isTranscribing = state === 'transcribing';
+  const isRouting = state === 'routing';
   const isCancelled = state === 'cancelled';
   const isError = state === 'error';
+  const isAssistant = sessionType === 'assistant';
 
   return (
     <div className="fixed bottom-8 left-1/2 -translate-x-1/2 z-50 animate-in fade-in slide-in-from-bottom-4 duration-200">
-      <div className="flex items-center gap-3.5 px-4 py-2.5 rounded-2xl bg-neutral-900/90 border border-neutral-700/60 shadow-2xl backdrop-blur-xl text-neutral-100 min-w-[280px] max-w-[480px]">
+      <div
+        className={`flex items-center gap-3.5 px-4 py-2.5 rounded-2xl bg-neutral-900/95 border shadow-2xl backdrop-blur-xl text-neutral-100 min-w-[280px] max-w-[520px] ${
+          isAssistant ? 'border-violet-500/40 shadow-violet-900/20' : 'border-neutral-700/60'
+        }`}
+      >
         {/* State Icon Indicator */}
         <div className="relative flex items-center justify-center">
           {isListening && (
             <div
-              className="absolute inset-0 rounded-full bg-cyan-500/20 animate-ping"
+              className={`absolute inset-0 rounded-full animate-ping ${
+                isAssistant ? 'bg-violet-500/20' : 'bg-cyan-500/20'
+              }`}
               style={{ transform: `scale(${1 + audioLevel * 1.5})` }}
             />
           )}
           <div
             className={`w-9 h-9 rounded-xl flex items-center justify-center transition-colors ${
               isListening
-                ? 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
-                : isTranscribing
+                ? isAssistant
+                  ? 'bg-violet-500/20 text-violet-400 border border-violet-500/40'
+                  : 'bg-cyan-500/20 text-cyan-400 border border-cyan-500/40'
+                : isTranscribing || isRouting
                 ? 'bg-amber-500/20 text-amber-400 border border-amber-500/40 animate-pulse'
                 : isError
                 ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40'
                 : 'bg-neutral-800 text-neutral-400 border border-neutral-700'
             }`}
           >
-            {isListening ? (
+            {isAssistant ? (
+              <Bot className="w-4 h-4" />
+            ) : isListening ? (
               <Mic className="w-4 h-4" />
-            ) : isTranscribing ? (
+            ) : isTranscribing || isRouting ? (
               <Sparkles className="w-4 h-4" />
             ) : isError ? (
               <AlertCircle className="w-4 h-4" />
@@ -51,10 +73,20 @@ export const DictationHUD: React.FC = () => {
         {/* Content / Waveform */}
         <div className="flex-1 min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-xs font-semibold tracking-wide uppercase text-neutral-300">
-              {isListening
+            <span
+              className={`text-xs font-semibold tracking-wide uppercase ${
+                isAssistant ? 'text-violet-300' : 'text-neutral-300'
+              }`}
+            >
+              {isAssistant
+                ? isListening
+                  ? 'Dex Voice Assistant'
+                  : isRouting
+                  ? 'Executing Command...'
+                  : 'Assistant Listening'
+                : isListening
                 ? mode === 'toggle'
-                  ? 'Listening (Toggle)'
+                  ? 'Dictation (Toggle)'
                   : 'Push-to-Talk'
                 : isTranscribing
                 ? 'Transcribing...'
@@ -65,7 +97,11 @@ export const DictationHUD: React.FC = () => {
                 : 'Voice Ready'}
             </span>
             {isListening && (
-              <span className="text-[10px] text-cyan-400/80 font-mono">
+              <span
+                className={`text-[10px] font-mono ${
+                  isAssistant ? 'text-violet-400/80' : 'text-cyan-400/80'
+                }`}
+              >
                 {Math.round(audioLevel * 100)}%
               </span>
             )}
@@ -75,14 +111,23 @@ export const DictationHUD: React.FC = () => {
           {isListening && (
             <div className="w-full bg-neutral-800 rounded-full h-1.5 mt-1.5 overflow-hidden">
               <div
-                className="h-full bg-gradient-to-r from-cyan-500 to-teal-400 transition-all duration-75"
+                className={`h-full transition-all duration-75 ${
+                  isAssistant
+                    ? 'bg-gradient-to-r from-violet-500 to-fuchsia-400'
+                    : 'bg-gradient-to-r from-cyan-500 to-teal-400'
+                }`}
                 style={{ width: `${Math.max(4, audioLevel * 100)}%` }}
               />
             </div>
           )}
 
-          {/* Transcript / Error Preview */}
-          {lastTranscript && isTranscribing && (
+          {/* Assistant Feedback / Transcript Preview */}
+          {assistantFeedback && (
+            <p className="text-xs text-violet-300 font-medium truncate mt-1">
+              {assistantFeedback}
+            </p>
+          )}
+          {!assistantFeedback && lastTranscript && (isTranscribing || isRouting) && (
             <p className="text-xs text-neutral-300 truncate mt-1 italic">"{lastTranscript}"</p>
           )}
           {error && <p className="text-xs text-rose-400 truncate mt-0.5">{error}</p>}
@@ -93,7 +138,11 @@ export const DictationHUD: React.FC = () => {
           {isListening && mode === 'toggle' && (
             <button
               onClick={() => void stopDictation()}
-              className="px-2.5 py-1 text-xs font-medium rounded-lg bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border border-cyan-500/30 transition-colors"
+              className={`px-2.5 py-1 text-xs font-medium rounded-lg transition-colors border ${
+                isAssistant
+                  ? 'bg-violet-500/20 text-violet-300 hover:bg-violet-500/30 border-violet-500/30'
+                  : 'bg-cyan-500/20 text-cyan-300 hover:bg-cyan-500/30 border-cyan-500/30'
+              }`}
             >
               Done
             </button>
@@ -101,7 +150,7 @@ export const DictationHUD: React.FC = () => {
           <button
             onClick={() => void cancelDictation()}
             className="p-1 rounded-lg text-neutral-400 hover:text-neutral-200 hover:bg-neutral-800 transition-colors"
-            title="Cancel dictation"
+            title="Cancel"
           >
             <X className="w-4 h-4" />
           </button>

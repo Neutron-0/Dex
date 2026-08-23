@@ -1,6 +1,6 @@
-//! Tauri IPC Command Handlers for Voice & Smart Dictation
+//! Tauri IPC Command Handlers for Voice & Smart Dictation & Voice Assistant
 
-use crate::voice::events::{DictationMode, VoiceState};
+use crate::voice::events::{DictationMode, VoiceSessionType, VoiceState};
 use crate::voice::profile::LanguageProfile;
 use crate::voice::VoicePipeline;
 use std::sync::Arc;
@@ -20,7 +20,20 @@ pub async fn start_dictation(
         _ => DictationMode::PushToTalk,
     };
     let mut pipeline = voice.0.lock().await;
-    pipeline.start_session(dictation_mode)
+    pipeline.start_session(dictation_mode, VoiceSessionType::Dictation)
+}
+
+#[tauri::command]
+pub async fn start_assistant(
+    mode: String,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<String, String> {
+    let dictation_mode = match mode.to_lowercase().as_str() {
+        "toggle" => DictationMode::Toggle,
+        _ => DictationMode::PushToTalk,
+    };
+    let mut pipeline = voice.0.lock().await;
+    pipeline.start_session(dictation_mode, VoiceSessionType::Assistant)
 }
 
 #[tauri::command]

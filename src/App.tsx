@@ -16,7 +16,14 @@ export const App: React.FC = () => {
   const processChatEvent = useChatStore((s) => s.processEvent);
   const processGraphEvent = useGraphStore((s) => s.processEvent);
   const processPetEvent = usePetStore((s) => s.processEvent);
-  const { state: voiceState, startDictation, stopDictation, cancelDictation } = useVoiceStore();
+  const {
+    state: voiceState,
+    sessionType,
+    startDictation,
+    startAssistant,
+    stopDictation,
+    cancelDictation,
+  } = useVoiceStore();
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -42,17 +49,27 @@ export const App: React.FC = () => {
     };
   }, [processExecutionEvent, processChatEvent, processGraphEvent, processPetEvent]);
 
-  // Global Keyboard Shortcuts for Voice Dictation (F8 or Alt+V to toggle, Escape to cancel)
+  // Global Keyboard Shortcuts
+  // F8 / Alt+V: Dictation Toggle
+  // F9 / Ctrl+Shift+A: Voice Assistant Toggle
+  // Escape: Cancel active voice/execution
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F8' || (e.altKey && e.key.toLowerCase() === 'v')) {
         e.preventDefault();
-        if (voiceState === 'listening') {
+        if (voiceState === 'listening' && sessionType === 'dictation') {
           void stopDictation();
         } else {
           void startDictation('toggle');
         }
-      } else if (e.key === 'Escape' && (voiceState === 'listening' || voiceState === 'transcribing')) {
+      } else if (e.key === 'F9' || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a')) {
+        e.preventDefault();
+        if (voiceState === 'listening' && sessionType === 'assistant') {
+          void stopDictation();
+        } else {
+          void startAssistant('toggle');
+        }
+      } else if (e.key === 'Escape' && (voiceState === 'listening' || voiceState === 'transcribing' || voiceState === 'routing')) {
         e.preventDefault();
         void cancelDictation();
       }
@@ -60,7 +77,7 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [voiceState, startDictation, stopDictation, cancelDictation]);
+  }, [voiceState, sessionType, startDictation, startAssistant, stopDictation, cancelDictation]);
 
   return (
     <>

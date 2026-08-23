@@ -2,6 +2,8 @@
 
 export type DictationMode = 'push_to_talk' | 'toggle';
 
+export type VoiceSessionType = 'dictation' | 'assistant';
+
 export type DevCaseMode = 'normal' | 'camel_case' | 'snake_case' | 'kebab_case' | 'pascal_case';
 
 export interface LanguageProfile {
@@ -16,6 +18,7 @@ export type VoiceState =
   | 'idle'
   | 'listening'
   | 'transcribing'
+  | 'routing'
   | 'cancellation_requested'
   | 'stopping'
   | 'cancelled'
@@ -37,6 +40,7 @@ export type VoiceEvent =
       payload: {
         session_id: string;
         mode: DictationMode;
+        session_type: VoiceSessionType;
       };
     }
   | {
@@ -70,6 +74,23 @@ export type VoiceEvent =
         inserted_text: string;
         method: string;
         metrics: VoiceLatencyMetrics;
+      };
+    }
+  | {
+      type: 'AssistantActionStarted';
+      payload: {
+        session_id: string;
+        action_text: string;
+        is_deterministic: boolean;
+      };
+    }
+  | {
+      type: 'AssistantActionCompleted';
+      payload: {
+        session_id: string;
+        action_text: string;
+        result_summary: string;
+        duration_ms: number;
       };
     }
   | {
