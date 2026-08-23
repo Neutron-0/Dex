@@ -1,5 +1,7 @@
 //! Dex Desktop Application Library Entrypoint
 
+pub mod activity;
+pub mod attention;
 pub mod commands;
 pub mod engine;
 pub mod native;
@@ -7,6 +9,8 @@ pub mod state;
 pub mod tools;
 pub mod voice;
 
+use activity::{ActivityBus, ActivityDeduplicator, ActivityNormalizer, TimelineStore};
+use attention::{AttentionDecision, AttentionDiagnostics, AttentionPolicy};
 use commands::voice::VoicePipelineHandle;
 use engine::ExecutionRuntime;
 use std::path::PathBuf;
@@ -21,6 +25,13 @@ pub fn run() {
     let runtime = ExecutionRuntime::new();
     let runtime_arc = Arc::new(runtime.clone());
 
+    // Activity & Attention Subsystems
+    let activity_bus = Arc::new(ActivityBus::new(256));
+    let timeline_store = Arc::new(TimelineStore::new(500));
+    let deduplicator = Arc::new(ActivityDeduplicator::new(3000));
+    let attention_policy = Arc::new(AttentionPolicy::new(5000));
+    let diagnostics = Arc::new(AttentionDiagnostics::new(50));
+
     // Default Vosk offline ASR engine
     let model_dir = PathBuf::from("models/vosk-model-small-en-us-0.15");
     let vosk_engine = Arc::new(VoskEngine::new(model_dir));
@@ -30,19 +41,56 @@ pub fn run() {
     let voice_handle = Arc::new(Mutex::new(voice_pipeline));
     let voice_state = VoicePipelineHandle(voice_handle.clone());
 
+    let timeline_state = timeline_store.clone();
+    let diagnostics_state = diagnostics.clone();
+
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .manage(runtime)
         .manage(voice_state)
+        .manage(timeline_state)
+        .manage(diagnostics_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let runtime_state = app.state::<ExecutionRuntime>();
             let mut exec_rx = runtime_state.subscribe();
 
+            let app_bus = activity_bus.clone();
+            let app_timeline = timeline_store.clone();
+            let app_dedup = deduplicator.clone();
+            let app_policy = attention_policy.clone();
+            let app_diag = diagnostics.clone();
+
             // Background event bridge: Rust broadcast channels -> Tauri webview event streams
             tauri::async_runtime::spawn(async move {
                 while let Ok(event) = exec_rx.recv().await {
+                    // 1. Emit direct execution event to Graph and Chat
                     let _ = app_handle.emit("execution:event", &event);
+
+                    // 2. Normalize to user-facing milestone Activity
+                    if let Some(item) = ActivityNormalizer::normalize_execution_event(&event) {
+                        // 3. Deduplicate rapid identical events
+                        if let Some(deduped) = app_dedup.process(item) {
+                            // 4. Record to Bounded Timeline Store
+                            app_timeline.record(deduped.clone());
+                            app_bus.publish(deduped.clone());
+
+                            // 5. Evaluate Attention Policy
+                            let snap = app_diag.get_snapshot();
+                            let (decision, explanation) = app_policy.evaluate(
+                                &deduped,
+                                snap.current_mode,
+                                snap.current_state,
+                            );
+
+                            let was_suppressed = matches!(decision, AttentionDecision::ActivityOnly);
+                            app_diag.record_decision(explanation, was_suppressed);
+
+                            // 6. Emit Activity and Attention IPC events
+                            let _ = app_handle.emit("activity:event", &deduped);
+                            let _ = app_handle.emit("attention:decision", &decision);
+                        }
+                    }
                 }
             });
 
@@ -93,6 +141,10 @@ pub fn run() {
             commands::voice::remove_dictionary_term,
             commands::voice::get_language_profile,
             commands::voice::update_language_profile,
+            commands::activity::get_timeline_snapshot,
+            commands::activity::clear_timeline,
+            commands::attention::get_attention_diagnostics,
+            commands::attention::set_attention_mode,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dex application");

@@ -4,15 +4,17 @@ import React, { useState } from 'react';
 import { Sidebar, TabType } from './Sidebar';
 import { ChatView } from '../features/chat/ChatView';
 import { ExecutionGraph } from '../features/graph/ExecutionGraph';
+import { ActivityTimeline } from '../features/timeline/ActivityTimeline';
 import { MemoryView } from '../features/memory/MemoryView';
+import { AttentionDiagnostics } from '../features/attention/AttentionDiagnostics';
 import { SettingsView } from '../features/settings/SettingsView';
 import { useExecutionStore } from '../stores/executionStore';
-import { Columns, Layout, Activity, AlertCircle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
 
 export const AppLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
   const [splitView, setSplitView] = useState<boolean>(true);
-  const { currentExecution, status, isExecuting } = useExecutionStore();
+  const { currentExecution, status } = useExecutionStore();
 
   return (
     <div className="flex h-screen w-screen bg-[#0b0c10] text-[#c5c6c7] overflow-hidden">
@@ -25,7 +27,7 @@ export const AppLayout: React.FC = () => {
         <header className="h-12 border-b border-[#1e2030] bg-[#11121c] px-4 flex items-center justify-between select-none shrink-0">
           <div className="flex items-center gap-3 overflow-hidden">
             <span className="text-xs font-semibold text-gray-200 capitalize">
-              {activeTab}
+              {activeTab === 'diagnostics' ? 'Attention Diagnostics' : activeTab === 'timeline' ? 'Activity Timeline' : activeTab}
             </span>
 
             {/* Active Execution Banner */}
@@ -86,8 +88,12 @@ export const AppLayout: React.FC = () => {
             )
           ) : activeTab === 'graph' ? (
             <ExecutionGraph />
+          ) : activeTab === 'timeline' ? (
+            <ActivityTimeline />
           ) : activeTab === 'memory' ? (
             <MemoryView />
+          ) : activeTab === 'diagnostics' ? (
+            <AttentionDiagnostics />
           ) : (
             <SettingsView />
           )}
