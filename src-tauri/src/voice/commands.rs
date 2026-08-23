@@ -1,0 +1,130 @@
+//! Spoken Command Parser for Dictation
+//!
+//! Recognizes voice editing actions (e.g. "scratch that", "undo that") with strict confidence thresholding
+//! so normal prose containing these words (e.g. "please scratch that off") passes through as plain text.
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpokenCommand {
+    /// Delete the last dictated phrase or emit backspaces
+    ScratchThat,
+    /// Clear entire current field / input
+    ClearAll,
+    /// Undo last action
+    Undo,
+    /// Regular text (no command matched)
+    None,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandParseResult {
+    pub command: SpokenCommand,
+    pub remaining_text: String,
+}
+
+pub struct CommandParser;
+
+impl CommandParser {
+    /// Parse spoken utterance for voice editing commands.
+    /// Returns the command and any remaining clean text to inject.
+    pub fn parse(text: &str) -> CommandParseResult {
+        let trimmed = text.trim();
+        let lower = trimmed.to_lowercase();
+
+        // 1. Exact / standalone command phrases (with optional trailing punctuation)
+        let exact_phrases = [
+            "scratch that",
+            "scratch that.",
+            "scratch that!",
+            "delete that",
+            "delete that.",
+            "delete that!",
+        ];
+
+        if exact_phrases.contains(&lower.as_str()) {
+            return CommandParseResult {
+                command: SpokenCommand::ScratchThat,
+                remaining_text: String::new(),
+            };
+        }
+
+        if lower == "clear all" || lower == "clear field" || lower == "clear text" {
+            return CommandParseResult {
+                command: SpokenCommand::ClearAll,
+                remaining_text: String::new(),
+            };
+        }
+
+        if lower == "undo that" || lower == "undo" {
+            return CommandParseResult {
+                command: SpokenCommand::Undo,
+                remaining_text: String::new(),
+            };
+        }
+
+        // 2. Trailing "scratch that": e.g. "meeting at noon, scratch that"
+        if lower.ends_with(", scratch that")
+            || lower.ends_with(". scratch that")
+            || lower.ends_with(" scratch that")
+        {
+            // Only trigger if it's explicitly separated or standalone
+            if lower.ends_with(", scratch that") || lower.ends_with(". scratch that") {
+                return CommandParseResult {
+                    command: SpokenCommand::ScratchThat,
+                    remaining_text: String::new(),
+                };
+            }
+        }
+
+        // 3. Inline correction with explicit punctuation: e.g. "... scratch that, <correction>"
+        if let Some(pos) = lower.find(", scratch that,") {
+            let after = trimmed[pos + ", scratch that,".len()..].trim();
+            if !after.is_empty() {
+                return CommandParseResult {
+                    command: SpokenCommand::None,
+                    remaining_text: after.to_string(),
+                };
+            }
+        }
+
+        // 4. Default: preserve user intent and pass through as text
+        CommandParseResult {
+            command: SpokenCommand::None,
+            remaining_text: trimmed.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_exact_scratch_that() {
+        let res = CommandParser::parse("scratch that");
+        assert_eq!(res.command, SpokenCommand::ScratchThat);
+        assert!(res.remaining_text.is_empty());
+
+        let res2 = CommandParser::parse("Scratch that.");
+        assert_eq!(res2.command, SpokenCommand::ScratchThat);
+    }
+
+    #[test]
+    fn test_trailing_scratch_that() {
+        let res = CommandParser::parse("hello world, scratch that");
+        assert_eq!(res.command, SpokenCommand::ScratchThat);
+    }
+
+    #[test]
+    fn test_inline_correction() {
+        let res = CommandParser::parse("we meet on Tuesday, scratch that, Wednesday");
+        assert_eq!(res.command, SpokenCommand::None);
+        assert_eq!(res.remaining_text, "Wednesday");
+    }
+
+    #[test]
+    fn test_natural_speech_passthrough() {
+        let res = CommandParser::parse("please scratch that item off the list");
+        assert_eq!(res.command, SpokenCommand::None);
+        assert_eq!(res.remaining_text, "please scratch that item off the list");
+    }
+}

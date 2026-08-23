@@ -6,7 +6,14 @@
 
 ## 1. What is Fully Working & Verified
 
-* **Voice Foundation Subsystem (`src-tauri/src/voice/`) [Phase 2 Complete]**:
+* **Smart Dictation Pipeline (`src-tauri/src/voice/formatter.rs`, `commands.rs`, `dictionary.rs`) [Phase 3 Complete & Verified]**:
+  - `DictationFormatter`: Vocal filler removal (`um`, `uh`, `er`), spoken punctuation conversion, sentence capitalization, and spacing normalization.
+  - Word Collision Protection: Preserves words with punctuation roots (`periodically`, `questionable`, `pointing`, `colonel`, `summary`).
+  - Developer Casing Modes: Deterministic transformations for `camelCase`, `snake_case`, `PascalCase`, and `kebab-case`.
+  - `CommandParser`: Strict recognition of voice editing commands (`scratch that` backspacing, `undo that`, `clear all`, inline corrections) with conversation passthrough protection.
+  - `PersonalDictionary`: Local-first custom domain vocabulary and multi-word phrase replacement with zero cloud egress.
+  - Settings UI: React frontend controls for Smart Dictation formatting rules and Personal Dictionary management.
+* **Voice Foundation Subsystem (`src-tauri/src/voice/`) [Phase 2 Complete & Verified]**:
   - `AudioCaptureHandle`: Resilient `cpal` 16kHz mono audio worker thread with native `StreamResampler`.
   - `VAD / SilenceDetector`: Energy-based RMS 30ms framing with silence trimming and toggle hangover.
   - `AsrEngine` Trait & Architecture: Pluggable STT contract with `VoskEngine`, `WhisperEngine` (`whisper-rs`), and `benchmark` suite.
@@ -41,13 +48,9 @@
 
 ## 2. Next Implementation Phases
 
-* **Phase 3 (Smart Dictation — P0-B)**:
-  - Natural speech cleanup (filler removal, verbal backspacing: "scratch that", "actually...").
-  - Formatting profiles (code/developer cases: camelCase, snake_case, bullet lists).
-  - Personal custom dictionary & voice expansion snippets.
 * **Phase 4 (Voice Assistant — P0-C)**:
   - Fast deterministic voice command router ("open Chrome", "screenshot", "mute").
-  - ReAct Execution Engine fallback for complex requests.
+  - ReAct Execution Engine fallback for complex multi-step requests.
 * **Phase 5 (Attention & Activity Timeline — P0-D)**:
   - `ActivityNormalizer`, `ActivityDeduplicator`, `ActivityBus`.
   - Explainable `AttentionPolicy`, notification cooldowns, and Timeline Drawer.

@@ -1,4 +1,4 @@
-# DEX — Voice Subsystem & Universal Dictation (Phase 2 Foundation)
+# DEX — Voice Subsystem & Universal Dictation (Phase 2 Foundation & Phase 3 Smart Dictation)
 
 > **Module Location**: `src-tauri/src/voice/`
 > **Authoritative Specification**: Revision 3.8
@@ -7,7 +7,7 @@
 
 ## 1. Overview & Architecture
 
-The Voice Subsystem provides system-wide speech-to-text dictation and voice assistant capabilities across all active Windows applications.
+The Voice Subsystem provides system-wide speech-to-text dictation, natural speech cleanup, spoken punctuation, and voice assistant capabilities across all active Windows applications.
 
 ```
 [ Microphone (Hardware) ]
@@ -30,6 +30,18 @@ The Voice Subsystem provides system-wide speech-to-text dictation and voice assi
            ▼                               ▼
 [ AsrEngine Trait (Vosk / Whisper) ]  [ React Dictation HUD ]
  (Offline Acoustic Decode)
+           │
+           ▼
+[ CommandParser (Spoken Commands) ] ──► "scratch that" (Synthesizes backspaces)
+           │ (Plain text)
+           ▼
+[ DictationFormatter (Speech Cleanup) ]
+ ├── Vocal Filler Removal ("um", "uh", "er", "ah")
+ ├── Spoken Punctuation ("comma" -> ",", "period" -> ".")
+ ├── Word Collision Protection ("periodically", "questionable" preserved)
+ ├── Sentence Capitalization & Spacing Polish
+ ├── Developer Casing (camelCase, snake_case, PascalCase, kebab-case)
+ └── PersonalDictionary (Local proper noun & technical vocabulary bias)
            │
            ▼
 [ TextInjector ]
@@ -69,59 +81,65 @@ pub trait AsrEngine: Send + Sync {
 
 ---
 
-## 3. Dictation Modes & State Machine
+## 3. Smart Dictation Pipeline (`src-tauri/src/voice/formatter.rs`)
 
-```
-   [ Idle ]
-      │  start_dictation(PushToTalk | Toggle)
-      ▼
- [ Listening ] ──(cancel)──► [ CancellationRequested ] ──► [ Cancelled ]
-      │                                                         │
-      │ stop_dictation() or VAD silence hangover                │ (1.5s timeout)
-      ▼                                                         ▼
-[ Transcribing ] ──(cancel)─► [ CancellationRequested ]    [ Idle ]
-      │
-      ▼ (Text Injected)
-   [ Idle ]
-```
+### Deterministic Speech Transformations
+
+1. **Filler Word Removal**:
+   - Strips hesitation markers (`um`, `uh`, `er`, `ah`, `umm`, `uhh`) while preserving adjoining punctuation on neighboring tokens.
+2. **Spoken Punctuation Mapping**:
+   - Multi-word phrases mapped first: `question mark` $\rightarrow$ `?`, `exclamation point` $\rightarrow$ `!`, `full stop` $\rightarrow$ `.`, `new paragraph` $\rightarrow$ `\n\n`, `new line` $\rightarrow$ `\n`, `open quote` $\rightarrow$ `"`, `close quote` $\rightarrow$ `"`, `open parenthesis` $\rightarrow$ `(`, `close parenthesis` $\rightarrow$ `)`.
+   - Single-word punctuation: `period` $\rightarrow$ `.`, `comma` $\rightarrow$ `,`, `colon` $\rightarrow$ `:`, `semicolon` $\rightarrow$ `;`, `hyphen`/`dash` $\rightarrow$ `-`.
+3. **Word Boundary & Collision Protection**:
+   - Tokens containing punctuation roots are protected via word-boundary checks (e.g., `periodically`, `questionable`, `pointing`, `colonel`, `summary` are never corrupted).
+4. **Sentence Capitalization & Spacing Polish**:
+   - Automatically capitalizes the start of sentences following `. `, `? `, `! `, or newlines.
+   - Normalizes spacing so punctuation touches the preceding word with a single space following.
+5. **Developer Casing Modes**:
+   - `camelCase`: `get user profile` $\rightarrow$ `getUserProfile`
+   - `PascalCase`: `user auth service` $\rightarrow$ `UserAuthService`
+   - `snake_case`: `current session id` $\rightarrow$ `current_session_id`
+   - `kebab-case`: `chat step card` $\rightarrow$ `chat-step-card`
 
 ---
 
-## 4. Latency Stage Telemetry & Benchmarking
+## 4. Spoken Command Parser (`src-tauri/src/voice/commands.rs`)
 
-### Measured Latency Classes
+| Spoken Phrase | Action | Pass-through Rule |
+|---|---|---|
+| `"scratch that"` / `"delete that"` | Emits backspaces to remove the last dictated phrase | Exact / isolated match only |
+| `"clear all"` / `"clear text"` | Emits `Ctrl+A` + `Backspace` | Exact match only |
+| `"undo that"` / `"undo"` | Emits `Ctrl+Z` | Exact match only |
+| `"meet on Tuesday, scratch that, Wednesday"` | Emits `"Wednesday"` (inline correction) | Strict comma separation required |
+| `"please scratch that item off the list"` | Injects `"Please scratch that item off the list."` | General conversational prose passes through |
 
-1. **Isolated Decoder Benchmark** (Synthetic audio in unit tests):
-   - `MockAsr`: ~0-5 ms decode.
-   - `VoskEngine` (Synthetic buffer): ~150-350 ms decode.
-2. **Real Microphone End-to-End Latency** (Live microphone capture + VAD trimming + ASR decode + clipboard injection):
-   - Target benchmark: `< 2000 ms` total on reference hardware.
+---
 
-| Stage | Description | Isolated / Unit Target | Real Mic Target (1-3s speech) |
+## 5. Local Personal Dictionary (`src-tauri/src/voice/dictionary.rs`)
+
+- **Storage**: Stored locally on disk at `%APPDATA%/Dex/dictionary.json` with **zero cloud egress**.
+- **Capabilities**:
+  - `add_term(term)`: Case-insensitive technical term and proper noun enforcement (e.g. `Kubernetes`, `PostgreSQL`, `Zustand`).
+  - `add_replacement(from, to)`: Multi-word phrase mapping (e.g. `vs code` $\rightarrow$ `VS Code`).
+  - `remove_term(term)`: Instant local deletion.
+
+---
+
+## 6. Latency Stage Telemetry & Benchmarking
+
+| Stage | Description | Isolated Target | Real Mic Target (1-3s speech) |
 |---|---|---|---|
 | `capture_finalization_ms` | Speech stop / key release to buffer lock | < 5 ms | < 30 ms |
 | `vad_ms` | RMS energy framing and silence trimming | < 2 ms | < 15 ms |
 | `queue_wait_ms` | Background worker queue scheduling | < 1 ms | < 5 ms |
 | `asr_ms` | Acoustic decode duration | ~150-350 ms (Vosk) | ~300-800 ms (Vosk small) |
-| `formatting_ms` | Post-processing & cleanup | < 1 ms | < 10 ms |
+| `formatting_ms` | Smart Dictation speech cleanup & dictionary lookup | < 2 ms | < 5 ms |
 | `injection_ms` | Clipboard paste + restore grace duration | 75 ms | 75-100 ms |
 | **`total_latency_ms`** | **Total user-perceived dictation latency** | **~250-450 ms** | **~500-1100 ms** |
 
 ---
 
-## 5. Cancellation Semantics & Measurement
-
-Cancellation is split into two distinct, measured metrics:
-
-1. **Cancellation Signal Dispatch Latency**:
-   - `cancel_requested` atomic flag store and state transition to `CancellationRequested`: **< 5 ms** (Instantaneous).
-2. **Actual Operation Stop Latency**:
-   - Audio worker buffer drop & ASR chunk boundary exit: **< 50 ms** (Vosk checks atomic flag every 100ms chunk).
-   - Guarantees no orphaned threads, no background decode CPU spin, and no delayed text injection.
-
----
-
-## 6. Tauri IPC Interface
+## 7. Tauri IPC Interface
 
 ### Commands
 
@@ -129,6 +147,11 @@ Cancellation is split into two distinct, measured metrics:
 - `stop_dictation() -> Result<Option<String>, String>`
 - `cancel_dictation() -> Result<(), String>`
 - `get_voice_state() -> Result<VoiceState, String>`
+- `get_dictionary() -> Result<Vec<String>, String>`
+- `add_dictionary_term(term: String) -> Result<(), String>`
+- `remove_dictionary_term(term: String) -> Result<(), String>`
+- `get_language_profile() -> Result<LanguageProfile, String>`
+- `update_language_profile(profile: LanguageProfile) -> Result<(), String>`
 
 ### Events (`voice:event`)
 

@@ -1,9 +1,11 @@
 // Settings & Model Provider View
 
 import React, { useState, useEffect } from 'react';
-import { Settings, Save, Key, Cpu, Sparkles, Check } from 'lucide-react';
+import { Settings, Save, Key, Cpu, Sparkles, Check, Mic, BookOpen, Plus, Trash2 } from 'lucide-react';
 import { tauriService } from '../../services/tauri';
+import { useVoiceStore } from '../../stores/voiceStore';
 import { AppSettings } from '../../types/settings';
+import type { DevCaseMode } from '../../types/voice';
 
 export const SettingsView: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>({
@@ -18,12 +20,25 @@ export const SettingsView: React.FC = () => {
     voice_hotkey: 'Ctrl+Shift+V',
   });
   const [saved, setSaved] = useState(false);
+  const [newTerm, setNewTerm] = useState('');
+
+  const {
+    dictionary,
+    profile,
+    fetchDictionary,
+    addDictionaryTerm,
+    removeDictionaryTerm,
+    fetchProfile,
+    updateProfile,
+  } = useVoiceStore();
 
   useEffect(() => {
     tauriService.getAppSettings().then((s) => {
       if (s) setSettings(s);
     });
-  }, []);
+    void fetchDictionary();
+    void fetchProfile();
+  }, [fetchDictionary, fetchProfile]);
 
   const handleSave = async () => {
     await tauriService.saveAppSettings(settings);
@@ -31,19 +46,140 @@ export const SettingsView: React.FC = () => {
     setTimeout(() => setSaved(false), 2500);
   };
 
+  const handleAddTerm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!newTerm.trim()) return;
+    await addDictionaryTerm(newTerm.trim());
+    setNewTerm('');
+  };
+
   return (
     <div className="flex flex-col h-full bg-[#0e0f17] text-gray-200 p-6 space-y-6 overflow-y-auto">
       <div>
         <h2 className="text-base font-bold text-gray-100 flex items-center gap-2">
           <Settings className="w-5 h-5 text-violet-400" />
-          Settings & Model Configuration
+          Settings & Configuration
         </h2>
         <p className="text-xs text-gray-400 mt-0.5">
-          Configure AI provider endpoints, API keys, and hotkeys.
+          Configure AI provider endpoints, smart dictation rules, and local technical dictionary.
         </p>
       </div>
 
-      <div className="space-y-4 max-w-2xl text-xs">
+      <div className="space-y-6 max-w-2xl text-xs">
+        {/* Smart Dictation Formatting Profile */}
+        <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4">
+          <div className="flex items-center gap-2">
+            <Mic className="w-4 h-4 text-cyan-400" />
+            <h3 className="text-xs font-semibold text-gray-200">Smart Dictation Rules</h3>
+          </div>
+
+          <div className="grid grid-cols-2 gap-4">
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={profile.spoken_punctuation}
+                onChange={(e) => void updateProfile({ spoken_punctuation: e.target.checked })}
+                className="w-4 h-4 rounded border-gray-700 bg-[#1c1d2e] text-cyan-500 focus:ring-0"
+              />
+              <span className="text-gray-300">Spoken Punctuation ("comma" → ",")</span>
+            </label>
+
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={profile.remove_fillers}
+                onChange={(e) => void updateProfile({ remove_fillers: e.target.checked })}
+                className="w-4 h-4 rounded border-gray-700 bg-[#1c1d2e] text-cyan-500 focus:ring-0"
+              />
+              <span className="text-gray-300">Remove Fillers ("um", "uh")</span>
+            </label>
+
+            <label className="flex items-center gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={profile.auto_capitalize}
+                onChange={(e) => void updateProfile({ auto_capitalize: e.target.checked })}
+                className="w-4 h-4 rounded border-gray-700 bg-[#1c1d2e] text-cyan-500 focus:ring-0"
+              />
+              <span className="text-gray-300">Auto-Capitalize Sentences</span>
+            </label>
+
+            <div className="space-y-1">
+              <span className="text-[11px] text-gray-400 block">Developer Casing</span>
+              <select
+                value={profile.dev_case_mode}
+                onChange={(e) => void updateProfile({ dev_case_mode: e.target.value as DevCaseMode })}
+                className="w-full px-2.5 py-1.5 rounded-lg bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 text-xs focus:outline-none focus:border-cyan-500"
+              >
+                <option value="normal">Normal Prose</option>
+                <option value="camel_case">camelCase</option>
+                <option value="snake_case">snake_case</option>
+                <option value="pascal_case">PascalCase</option>
+                <option value="kebab_case">kebab-case</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        {/* Local Personal Dictionary */}
+        <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <BookOpen className="w-4 h-4 text-emerald-400" />
+              <h3 className="text-xs font-semibold text-gray-200">Personal Dictionary</h3>
+            </div>
+            <span className="text-[10px] text-gray-400 bg-[#1c1d2e] px-2 py-0.5 rounded-full border border-gray-800">
+              Local-Only (Zero Cloud Egress)
+            </span>
+          </div>
+
+          <p className="text-[11px] text-gray-400">
+            Define custom domain vocabulary, library names, and proper nouns.
+          </p>
+
+          <form onSubmit={handleAddTerm} className="flex gap-2">
+            <input
+              type="text"
+              value={newTerm}
+              onChange={(e) => setNewTerm(e.target.value)}
+              placeholder="e.g. Kubernetes, PostgreSQL, Zustand..."
+              className="flex-1 px-3 py-2 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 focus:outline-none focus:border-emerald-500 text-xs"
+            />
+            <button
+              type="submit"
+              disabled={!newTerm.trim()}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-white font-medium flex items-center gap-1.5 transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              Add Term
+            </button>
+          </form>
+
+          {/* Dictionary Term Badges */}
+          <div className="flex flex-wrap gap-2 pt-1 max-h-36 overflow-y-auto">
+            {dictionary.length === 0 ? (
+              <span className="text-gray-500 text-[11px] italic">No custom terms added yet.</span>
+            ) : (
+              dictionary.map((term) => (
+                <span
+                  key={term}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1a1c2b] border border-[#2e3149] text-gray-200 text-xs font-mono"
+                >
+                  {term}
+                  <button
+                    type="button"
+                    onClick={() => void removeDictionaryTerm(term)}
+                    className="text-gray-500 hover:text-rose-400 transition-colors"
+                    title={`Delete ${term}`}
+                  >
+                    <Trash2 className="w-3 h-3" />
+                  </button>
+                </span>
+              ))
+            )}
+          </div>
+        </div>
+
         {/* Provider Selection */}
         <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
           <label className="text-xs font-semibold text-gray-300 block">AI Provider</label>

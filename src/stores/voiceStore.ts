@@ -3,7 +3,13 @@
 import { create } from 'zustand';
 import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
-import type { DictationMode, VoiceEvent, VoiceLatencyMetrics, VoiceState } from '../types/voice';
+import type {
+  DictationMode,
+  LanguageProfile,
+  VoiceEvent,
+  VoiceLatencyMetrics,
+  VoiceState,
+} from '../types/voice';
 
 interface VoiceStoreState {
   state: VoiceState;
@@ -14,14 +20,29 @@ interface VoiceStoreState {
   lastTranscript: string | null;
   lastMetrics: VoiceLatencyMetrics | null;
   error: string | null;
+  dictionary: string[];
+  profile: LanguageProfile;
 
   // Actions
   startDictation: (mode?: DictationMode) => Promise<void>;
   stopDictation: () => Promise<void>;
   cancelDictation: () => Promise<void>;
   handleVoiceEvent: (event: VoiceEvent) => void;
+  fetchDictionary: () => Promise<void>;
+  addDictionaryTerm: (term: string) => Promise<void>;
+  removeDictionaryTerm: (term: string) => Promise<void>;
+  fetchProfile: () => Promise<void>;
+  updateProfile: (profile: Partial<LanguageProfile>) => Promise<void>;
   reset: () => void;
 }
+
+const defaultProfile: LanguageProfile = {
+  spoken_punctuation: true,
+  remove_fillers: true,
+  auto_capitalize: true,
+  dev_case_mode: 'normal',
+  language: 'en',
+};
 
 export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   state: 'idle',
@@ -32,6 +53,8 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   lastTranscript: null,
   lastMetrics: null,
   error: null,
+  dictionary: [],
+  profile: defaultProfile,
 
   startDictation: async (mode = 'push_to_talk') => {
     try {
@@ -59,6 +82,53 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
       set({ state: 'cancelled', mode: null, audioLevel: 0 });
     } catch (err: unknown) {
       set({ state: 'error', error: String(err) });
+    }
+  },
+
+  fetchDictionary: async () => {
+    try {
+      const terms = await invoke<string[]>('get_dictionary');
+      set({ dictionary: terms });
+    } catch (err) {
+      console.warn('Failed to fetch dictionary:', err);
+    }
+  },
+
+  addDictionaryTerm: async (term: string) => {
+    try {
+      await invoke('add_dictionary_term', { term });
+      await get().fetchDictionary();
+    } catch (err: unknown) {
+      set({ error: String(err) });
+    }
+  },
+
+  removeDictionaryTerm: async (term: string) => {
+    try {
+      await invoke('remove_dictionary_term', { term });
+      await get().fetchDictionary();
+    } catch (err: unknown) {
+      set({ error: String(err) });
+    }
+  },
+
+  fetchProfile: async () => {
+    try {
+      const profile = await invoke<LanguageProfile>('get_language_profile');
+      set({ profile });
+    } catch (err) {
+      console.warn('Failed to fetch language profile:', err);
+    }
+  },
+
+  updateProfile: async (partial: Partial<LanguageProfile>) => {
+    try {
+      const current = get().profile;
+      const updated = { ...current, ...partial };
+      set({ profile: updated });
+      await invoke('update_language_profile', { profile: updated });
+    } catch (err: unknown) {
+      set({ error: String(err) });
     }
   },
 

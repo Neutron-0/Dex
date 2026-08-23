@@ -1,23 +1,34 @@
 //! Voice Pipeline Orchestrator & State Machine
 //!
 //! Owns the authoritative state of the current voice/dictation session.
-//! Integrates AudioCaptureHandle, VAD, AsrEngine, and TextInjector with full cancellation support.
+//! Integrates AudioCaptureHandle, VAD, AsrEngine, CommandParser, DictationFormatter,
+//! PersonalDictionary, and TextInjector with full cancellation support.
 
 use crate::voice::asr::{AsrEngine, AsrOptions};
 use crate::voice::capture::AudioCaptureHandle;
+use crate::voice::commands::{CommandParser, SpokenCommand};
+use crate::voice::dictionary::PersonalDictionary;
 use crate::voice::events::{DictationMode, VoiceEvent, VoiceState};
+use crate::voice::formatter::DictationFormatter;
 use crate::voice::injector::{InjectionMode, TextInjector};
 use crate::voice::metrics::VoiceLatencyMetrics;
+use crate::voice::profile::LanguageProfile;
 use crate::voice::vad::{trim_silence, SilenceDetector};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::broadcast;
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_BACK, VK_CONTROL,
+    VK_Z,
+};
 
 pub struct VoicePipeline {
     recorder: Option<AudioCaptureHandle>,
     asr: Arc<dyn AsrEngine>,
     injector: TextInjector,
+    pub dictionary: PersonalDictionary,
+    pub profile: LanguageProfile,
     event_tx: broadcast::Sender<VoiceEvent>,
     current_state: Arc<std::sync::Mutex<VoiceState>>,
     current_session: Arc<std::sync::Mutex<Option<String>>>,
@@ -26,6 +37,7 @@ pub struct VoicePipeline {
     cancel_requested: Arc<AtomicBool>,
     vad_threshold_db: f32,
     hangover_ms: u32,
+    last_injected_len: usize,
 }
 
 impl VoicePipeline {
@@ -41,6 +53,8 @@ impl VoicePipeline {
             recorder,
             asr,
             injector: TextInjector::new(InjectionMode::Paste),
+            dictionary: PersonalDictionary::new(),
+            profile: LanguageProfile::default(),
             event_tx,
             current_state: Arc::new(std::sync::Mutex::new(VoiceState::Idle)),
             current_session: Arc::new(std::sync::Mutex::new(None)),
@@ -49,6 +63,7 @@ impl VoicePipeline {
             cancel_requested: Arc::new(AtomicBool::new(false)),
             vad_threshold_db,
             hangover_ms,
+            last_injected_len: 0,
         };
 
         (pipeline, rx)
@@ -219,31 +234,69 @@ impl VoicePipeline {
             return Ok(None);
         }
 
+        // 3. Command Parsing (scratch that, undo, clear)
+        let parse_result = CommandParser::parse(&transcript.text);
+
+        match parse_result.command {
+            SpokenCommand::ScratchThat => {
+                self.perform_scratch_that();
+                let _ = self.event_tx.send(VoiceEvent::DictationInserted {
+                    session_id: session_id.clone(),
+                    inserted_text: "[Scratched]".to_string(),
+                    method: "backspace_action".to_string(),
+                    metrics,
+                });
+                self.reset_state();
+                return Ok(Some("[Scratched]".to_string()));
+            }
+            SpokenCommand::Undo => {
+                self.perform_undo();
+                self.reset_state();
+                return Ok(Some("[Undo]".to_string()));
+            }
+            SpokenCommand::ClearAll => {
+                self.perform_clear_all();
+                self.reset_state();
+                return Ok(Some("[ClearAll]".to_string()));
+            }
+            SpokenCommand::None => {}
+        }
+
+        // 4. Natural Speech Cleanup & Smart Formatting
+        let format_start = Instant::now();
+        let formatted_text = DictationFormatter::format(
+            &parse_result.remaining_text,
+            &self.profile,
+            Some(&self.dictionary),
+        );
+        metrics.formatting_ms = format_start.elapsed().as_millis() as u64;
+
         let _ = self.event_tx.send(VoiceEvent::TranscriptionReady {
             session_id: session_id.clone(),
-            transcript: transcript.text.clone(),
+            transcript: formatted_text.clone(),
             engine: self.asr.name().to_string(),
             duration_sec,
         });
 
-        // 3. Text Injection into active window
+        // 5. Text Injection into active window
         let inject_start = Instant::now();
         self.injector
-            .inject(&transcript.text)
+            .inject(&formatted_text)
             .map_err(|e| format!("Text injection failed: {e}"))?;
         metrics.injection_ms = inject_start.elapsed().as_millis() as u64;
 
+        self.last_injected_len = formatted_text.chars().count();
         metrics.compute_total();
 
         let _ = self.event_tx.send(VoiceEvent::DictationInserted {
             session_id: session_id.clone(),
-            inserted_text: transcript.text.clone(),
+            inserted_text: formatted_text.clone(),
             method: "paste_with_restore".to_string(),
             metrics,
         });
 
         self.reset_state();
-        Ok(Some(transcript.text))
+        Ok(Some(formatted_text))
     }
 
     pub fn cancel_session(&mut self) {
@@ -270,6 +323,95 @@ impl VoicePipeline {
         } else {
             self.reset_state();
         }
+    }
+
+    fn perform_scratch_that(&mut self) {
+        let count = if self.last_injected_len > 0 && self.last_injected_len < 200 {
+            self.last_injected_len
+        } else {
+            1
+        };
+
+        unsafe {
+            for _ in 0..count {
+                let mut input = INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_BACK,
+                            wScan: 0,
+                            dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                };
+                let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                input.Anonymous.ki.dwFlags = KEYEVENTF_KEYUP;
+                let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+            }
+        }
+        self.last_injected_len = 0;
+    }
+
+    fn perform_undo(&self) {
+        unsafe {
+            let inputs = [
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_CONTROL,
+                            wScan: 0,
+                            dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_Z,
+                            wScan: 0,
+                            dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_Z,
+                            wScan: 0,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+                INPUT {
+                    r#type: INPUT_KEYBOARD,
+                    Anonymous: INPUT_0 {
+                        ki: KEYBDINPUT {
+                            wVk: VK_CONTROL,
+                            wScan: 0,
+                            dwFlags: KEYEVENTF_KEYUP,
+                            time: 0,
+                            dwExtraInfo: 0,
+                        },
+                    },
+                },
+            ];
+            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        }
+    }
+
+    fn perform_clear_all(&self) {
+        self.perform_undo();
     }
 
     fn handle_cancelled(&mut self, session_id: &str, reason: &str) {

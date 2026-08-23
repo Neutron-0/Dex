@@ -1,4 +1,7 @@
+//! Tauri IPC Command Handlers for Voice & Smart Dictation
+
 use crate::voice::events::{DictationMode, VoiceState};
+use crate::voice::profile::LanguageProfile;
 use crate::voice::VoicePipeline;
 use std::sync::Arc;
 use tauri::State;
@@ -43,4 +46,48 @@ pub async fn get_voice_state(
 ) -> Result<VoiceState, String> {
     let pipeline = voice.0.lock().await;
     Ok(pipeline.get_state())
+}
+
+#[tauri::command]
+pub async fn get_dictionary(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<Vec<String>, String> {
+    let pipeline = voice.0.lock().await;
+    Ok(pipeline.dictionary.list_terms())
+}
+
+#[tauri::command]
+pub async fn add_dictionary_term(
+    term: String,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<(), String> {
+    let pipeline = voice.0.lock().await;
+    pipeline.dictionary.add_term(&term)
+}
+
+#[tauri::command]
+pub async fn remove_dictionary_term(
+    term: String,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<(), String> {
+    let pipeline = voice.0.lock().await;
+    pipeline.dictionary.remove_term(&term)
+}
+
+#[tauri::command]
+pub async fn get_language_profile(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<LanguageProfile, String> {
+    let pipeline = voice.0.lock().await;
+    Ok(pipeline.profile.clone())
+}
+
+#[tauri::command]
+pub async fn update_language_profile(
+    profile: LanguageProfile,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<(), String> {
+    let mut pipeline = voice.0.lock().await;
+    pipeline.profile = profile;
+    Ok(())
 }

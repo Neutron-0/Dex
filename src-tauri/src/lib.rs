@@ -84,6 +84,11 @@ pub fn run() {
             commands::voice::stop_dictation,
             commands::voice::cancel_dictation,
             commands::voice::get_voice_state,
+            commands::voice::get_dictionary,
+            commands::voice::add_dictionary_term,
+            commands::voice::remove_dictionary_term,
+            commands::voice::get_language_profile,
+            commands::voice::update_language_profile,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dex application");

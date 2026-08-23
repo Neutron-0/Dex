@@ -2,6 +2,16 @@
 
 export type DictationMode = 'push_to_talk' | 'toggle';
 
+export type DevCaseMode = 'normal' | 'camel_case' | 'snake_case' | 'kebab_case' | 'pascal_case';
+
+export interface LanguageProfile {
+  spoken_punctuation: boolean;
+  remove_fillers: boolean;
+  auto_capitalize: boolean;
+  dev_case_mode: DevCaseMode;
+  language: string;
+}
+
 export type VoiceState =
   | 'idle'
   | 'listening'
