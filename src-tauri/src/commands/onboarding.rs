@@ -1,6 +1,7 @@
 //! Tauri IPC Command Handlers for Onboarding & Diagnostics
 
 use crate::onboarding::{EnvironmentInspector, EnvironmentReport, OnboardingManager, OnboardingStatus};
+use crate::privacy::PrivacyGate;
 use std::sync::Arc;
 use tauri::State;
 
@@ -20,8 +21,11 @@ pub async fn complete_onboarding(
 }
 
 #[tauri::command]
-pub async fn get_environment_report() -> Result<EnvironmentReport, String> {
-    Ok(EnvironmentInspector::inspect())
+pub async fn get_environment_report(
+    gate: State<'_, Arc<PrivacyGate>>,
+) -> Result<EnvironmentReport, String> {
+    let policy = gate.get_policy();
+    Ok(EnvironmentInspector::inspect(&policy))
 }
 
 #[tauri::command]

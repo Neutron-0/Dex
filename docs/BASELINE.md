@@ -1,6 +1,6 @@
 # DEX — System Baseline & Initial State Report
 
-> **Baseline Date**: 2026-08-23
+> **Baseline Date**: 2026-08-27
 > **Authoritative Target Architecture**: Revision 3.8
 
 ---
@@ -9,9 +9,9 @@
 
 | Metric | Pre-Phase 2 Baseline | Phase 2 Result | Phase 3 Result | Phase 4 Result | Phase 5 Result | Phase 6 Result | Phase 7 Result |
 |---|---|---|---|---|---|---|---|
-| **`cargo check`** | Pass (1.76s) | Pass (1.80s) | Pass (1.82s) | Pass (1.90s) | Pass (1.70s) | Pass (1.75s) | **Pass (1.72s)** |
-| **`cargo test`** | 2 passed | 13 passed | 35 passed | 45 passed | 50 passed | 57 passed | **63 passed** (0.61s) |
-| **Frontend Build (`npm run build`)** | Pass (10.20s) | Pass (10.59s) | Pass (12.15s) | Pass (12.17s) | Pass (14.90s) | Pass (14.96s) | **Pass (13.04s)** |
+| **`cargo check`** | Pass (1.76s) | Pass (1.80s) | Pass (1.82s) | Pass (1.90s) | Pass (1.70s) | Pass (1.75s) | **Pass (1.68s)** |
+| **`cargo test`** | 2 passed | 13 passed | 35 passed | 45 passed | 50 passed | 57 passed | **69 passed** (0.68s) |
+| **Frontend Build (`npm run build`)** | Pass (10.20s) | Pass (10.59s) | Pass (12.15s) | Pass (12.17s) | Pass (14.90s) | Pass (14.96s) | **Pass (17.73s)** |
 | **Compiler Warnings** | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | 0 warnings | **0 warnings** |
 
 ---
@@ -25,6 +25,7 @@
 | **Deterministic Command Latency** | 18-35 ms | < 200 ms | ✅ Passed (Zero regression) |
 | **Router Match Latency** | < 0.05 ms | < 200 ms | ✅ Passed (Instantaneous) |
 | **Privacy Gate Evaluation Latency** | < 0.01 ms | < 1 ms | ✅ Passed (Instantaneous RwLock) |
+| **Secret Redaction Latency** | < 0.02 ms | < 1 ms | ✅ Passed (Zero-dependency token scanner) |
 | **Agent Evidence Resolution Latency** | < 0.1 ms | < 5 ms | ✅ Passed |
 | **Timeline Insertion Latency** | < 0.1 ms | < 10 ms | ✅ Passed |
 | **Attention Policy Evaluation** | < 0.05 ms | < 5 ms | ✅ Passed |
@@ -49,4 +50,5 @@
 | **Cursor Awareness** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | `src-tauri/src/agents/cursor.rs` |
 | **Claude Code Awareness** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Fully Working | Fully Working | `src-tauri/src/agents/claude.rs` |
 | **Privacy Gate & Permissions** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | **Fully Working** | `src-tauri/src/privacy/` |
+| **Data Egress Policy & Redaction**| Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | **Fully Working** | `src-tauri/src/privacy/egress.rs` |
 | **Onboarding & Diagnostics** | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | Not Implemented | **Fully Working** | `src-tauri/src/onboarding/` |

@@ -1,5 +1,7 @@
-//! Privacy Gate — Enforcement Point for All Context & Signal Ingestion
+//! Privacy Gate — Central Enforcement Point for Signals, Egress & Secret Redaction
 
+use super::egress::{DataEgressPolicy, EgressError};
+use super::redaction::SecretRedactor;
 use super::types::{ContextRequest, PrivacyPolicy, SignalType};
 use std::fmt;
 use std::fs;
@@ -11,6 +13,7 @@ pub enum PrivacyError {
     SignalNotPermitted(SignalType),
     LocalModeEgressBlocked,
     InvalidPurpose(String),
+    EgressViolation(String),
 }
 
 impl fmt::Display for PrivacyError {
@@ -19,11 +22,18 @@ impl fmt::Display for PrivacyError {
             Self::SignalNotPermitted(sig) => write!(f, "Privacy policy denied access to signal: {sig:?}"),
             Self::LocalModeEgressBlocked => write!(f, "Cloud network egress blocked by local-only privacy mode"),
             Self::InvalidPurpose(msg) => write!(f, "Invalid purpose for context request: {msg}"),
+            Self::EgressViolation(msg) => write!(f, "Egress violation: {msg}"),
         }
     }
 }
 
 impl std::error::Error for PrivacyError {}
+
+impl From<EgressError> for PrivacyError {
+    fn from(err: EgressError) -> Self {
+        Self::EgressViolation(err.to_string())
+    }
+}
 
 pub struct PrivacyGate {
     policy: RwLock<PrivacyPolicy>,
@@ -58,20 +68,24 @@ impl PrivacyGate {
         }
     }
 
-    /// Check if a context/signal request is permitted under current privacy policy
+    /// Authoritative backend enforcement for all context and signal requests
     pub fn check_access(&self, req: &ContextRequest) -> Result<(), PrivacyError> {
-        let policy = self.policy.read().map_err(|_| PrivacyError::InvalidPurpose("Lock poison".into()))?;
+        let policy = self.policy.read().map_err(|_| PrivacyError::InvalidPurpose("Lock poisoned".into()))?;
 
         // 1. Strict Local-Only Mode Egress Gate
         if policy.local_only_mode && req.signal == SignalType::CloudProviderEgress {
             return Err(PrivacyError::LocalModeEgressBlocked);
         }
 
-        // 2. Signal-specific policy gates
+        // 2. Granular Signal Gates
         let permitted = match req.signal {
             SignalType::AudioCapture => policy.allow_audio_capture,
             SignalType::ScreenCapture => policy.allow_screen_capture,
-            SignalType::WindowInspection => policy.allow_window_inspection,
+            SignalType::ForegroundApp => policy.allow_window_inspection,
+            SignalType::WindowTitle => policy.allow_window_inspection,
+            SignalType::SelectedText => policy.allow_selected_text,
+            SignalType::ClipboardRead => policy.allow_clipboard_read,
+            SignalType::WorkspaceInspection => policy.allow_workspace_inspection,
             SignalType::AgentObservation => policy.allow_agent_observation,
             SignalType::CloudProviderEgress => policy.allow_cloud_egress,
             SignalType::Telemetry => policy.allow_telemetry,
@@ -82,6 +96,17 @@ impl PrivacyGate {
         } else {
             Err(PrivacyError::SignalNotPermitted(req.signal))
         }
+    }
+
+    /// Authoritative validation of outbound network payload at the last network boundary
+    pub fn validate_egress(&self, payload: &str, destination: &str) -> Result<String, PrivacyError> {
+        let policy = self.policy.read().map_err(|_| PrivacyError::InvalidPurpose("Lock poisoned".into()))?;
+        DataEgressPolicy::validate_outbound(payload, destination, &policy).map_err(|e| e.into())
+    }
+
+    /// Redact detected secrets before persisting or displaying logs / execution data
+    pub fn sanitize_text(&self, input: &str) -> String {
+        SecretRedactor::redact(input)
     }
 
     pub fn get_policy(&self) -> PrivacyPolicy {

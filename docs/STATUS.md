@@ -6,13 +6,15 @@
 
 ## 1. What is Fully Working & Verified
 
-* **Privacy, Onboarding & Security Hardening (`src-tauri/src/privacy/`, `src-tauri/src/onboarding/`) [Phase 7 Complete & Verified]**:
-  - `PrivacyGate`: Central gatekeeper enforcing signal permissions (`AudioCapture`, `ScreenCapture`, `WindowInspection`, `AgentObservation`, `CloudProviderEgress`, `Telemetry`) with purpose tags (`ContextRequest`).
-  - Strict Local-Only Mode: Intercepts and blocks cloud egress when local autonomy is enforced.
-  - `OnboardingManager` & `EnvironmentInspector`: Real-time audio hardware check, Vosk model readiness check, coding agent detection, and first-run completion tracking in `%APPDATA%/Dex/onboarding.json`.
-  - `OnboardingWizard`: 6-step interactive first-run UI overlay for environment calibration and privacy consent.
+* **Privacy, Onboarding & Security Hardening (`src-tauri/src/privacy/`, `src-tauri/src/onboarding/`) [Phase 7 Complete & Hardened]**:
+  - `PrivacyGate`: Central gatekeeper enforcing signal permissions (`AudioCapture`, `ScreenCapture`, `ForegroundApp`, `WindowTitle`, `SelectedText`, `ClipboardRead`, `WorkspaceInspection`, `AgentObservation`, `CloudProviderEgress`, `Telemetry`) with purpose tags (`ContextRequest`).
+  - `DataEgressPolicy`: Last-network-boundary protection intercepting and validating outbound payloads against `local_only_mode`, cloud egress permissions, and data sensitivity tiers.
+  - `SecretRedactor`: Zero-dependency, ultra-fast detection and redaction of API keys (`sk-...`, `sk-ant-...`), GitHub tokens, Bearer tokens, private keys, and passwords.
+  - `CapabilityResolver`: Dependency-safe resolution of feature flags (e.g. hands-free requires voice; cloud fallback requires non-local mode).
+  - `OnboardingManager` & `EnvironmentInspector`: Real-time audio hardware check, Vosk model readiness check, provider health status, coding agent detection, and first-run completion tracking in `%APPDATA%/Dex/onboarding.json`.
+  - `OnboardingWizard`: 6-step interactive first-run UI overlay for environment calibration, live provider health, and privacy consent.
   - `SettingsView`: Dynamic privacy permission toggles and ability to rerun the setup wizard at any time.
-  - Automated test suite: 6/6 tests passing in `privacy_tests.rs`.
+  - Automated test suite: 12/12 tests passing in `privacy_tests.rs` (69 total test cases passing across the entire project).
 * **External Agent Awareness (`src-tauri/src/agents/`) [Phase 6 Complete & Verified]**:
   - `CursorAdapter` & `ClaudeCodeAdapter`: Non-invasive process presence and incremental log tailing (`%APPDATA%/Cursor/logs/<session>`, `~/.claude/daemon.log`, `history.jsonl`, global npm path).
   - `LogTailer`: Rotation- and truncation-resilient incremental log reader bounded to 64KB per poll.

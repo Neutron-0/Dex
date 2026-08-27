@@ -1,7 +1,10 @@
-//! Automated Test Suite for Phase 7 Privacy, Onboarding & Security Hardening
+//! Comprehensive Automated Test Suite for Phase 7 Privacy, Egress, Redaction & Onboarding
 
 use dex_lib::onboarding::{EnvironmentInspector, OnboardingManager};
-use dex_lib::privacy::{ContextRequest, PrivacyError, PrivacyGate, PrivacyPolicy, PurposeTag, SignalType};
+use dex_lib::privacy::{
+    CapabilityResolver, ContextRequest, DataEgressPolicy, EgressError, FeatureFlags, PrivacyError,
+    PrivacyGate, PrivacyPolicy, PurposeTag, SecretRedactor, SignalType,
+};
 
 #[test]
 fn test_privacy_gate_blocks_disabled_screen_capture() {
@@ -56,6 +59,93 @@ fn test_privacy_gate_dynamic_policy_update() {
 }
 
 #[test]
+fn test_secret_redaction_engine() {
+    let raw_prompt = "Here is my api key: sk-ant-api03-abcdef1234567890abcdef123456 and token: ghp_123456789012345678901234567890123456";
+    assert!(SecretRedactor::contains_secrets(raw_prompt));
+
+    let sanitized = SecretRedactor::redact(raw_prompt);
+    assert!(!sanitized.contains("sk-ant-api03"));
+    assert!(!sanitized.contains("ghp_123456"));
+    assert!(sanitized.contains("[REDACTED_SECRET]"));
+}
+
+#[test]
+fn test_data_egress_policy_blocks_cloud_in_local_mode() {
+    let policy = PrivacyPolicy {
+        local_only_mode: true,
+        allow_cloud_egress: false,
+        ..Default::default()
+    };
+
+    let payload = "User query text";
+    let res = DataEgressPolicy::validate_outbound(payload, "api.openai.com", &policy);
+    assert!(matches!(res, Err(EgressError::LocalOnlyBlocked(_))));
+}
+
+#[test]
+fn test_data_egress_policy_allows_localhost() {
+    let policy = PrivacyPolicy {
+        local_only_mode: true,
+        allow_cloud_egress: false,
+        ..Default::default()
+    };
+
+    let payload = "User query text";
+    let res = DataEgressPolicy::validate_outbound(payload, "http://localhost:11434/api/generate", &policy);
+    assert!(res.is_ok());
+}
+
+#[test]
+fn test_data_egress_policy_blocks_secret_payload_even_if_cloud_enabled() {
+    let policy = PrivacyPolicy {
+        local_only_mode: false,
+        allow_cloud_egress: true,
+        ..Default::default()
+    };
+
+    let secret_payload = "Bearer sk-1234567890abcdef1234567890abcdef123456";
+    let res = DataEgressPolicy::validate_outbound(secret_payload, "api.anthropic.com", &policy);
+    assert!(matches!(res, Err(EgressError::SecretPayloadBlocked(_))));
+}
+
+#[test]
+fn test_feature_flags_safe_dependency_resolution() {
+    let policy = PrivacyPolicy {
+        allow_audio_capture: false, // audio capture revoked
+        local_only_mode: true,
+        allow_cloud_egress: false,
+        ..Default::default()
+    };
+
+    let flags = FeatureFlags {
+        voice_enabled: true,
+        hands_free_enabled: true,
+        cloud_fallback_enabled: true,
+        ..Default::default()
+    };
+
+    let resolved = CapabilityResolver::resolve(&flags, &policy);
+    // Since audio is revoked in policy, voice_active is false and hands_free_active is resolved to false
+    assert!(!resolved.voice_active);
+    assert!(!resolved.hands_free_active);
+    // Cloud fallback is false due to local_only_mode
+    assert!(!resolved.cloud_fallback_active);
+    assert!(resolved.offline_mode_enforced);
+}
+
+#[test]
+fn test_data_minimization_purpose_tagged_requests() {
+    let req = ContextRequest::new(SignalType::ForegroundApp, PurposeTag::Dictation)
+        .with_field("process_name")
+        .with_metadata("window_class", "Chrome_WidgetWin_1");
+
+    assert_eq!(req.signal, SignalType::ForegroundApp);
+    assert_eq!(req.purpose, PurposeTag::Dictation);
+    assert_eq!(req.requested_fields.len(), 1);
+    assert_eq!(req.requested_fields[0], "process_name");
+}
+
+#[test]
 fn test_onboarding_manager_lifecycle() {
     let temp_file = std::env::temp_dir().join(format!("dex_test_onboarding_{}.json", uuid::Uuid::new_v4()));
     let manager = OnboardingManager::new();
@@ -76,8 +166,12 @@ fn test_onboarding_manager_lifecycle() {
 }
 
 #[test]
-fn test_environment_inspector_non_panicking() {
-    let report = EnvironmentInspector::inspect();
+fn test_environment_inspector_and_effective_capabilities() {
+    let policy = PrivacyPolicy::default();
+    let report = EnvironmentInspector::inspect(&policy);
+
     assert!(report.hotkeys_registered);
-    assert_eq!(report.active_provider, "offline-vosk-react");
+    assert!(report.effective_capabilities.local_planning_available);
+    assert!(report.effective_capabilities.offline_guaranteed);
+    assert!(!report.effective_capabilities.cloud_planning_available); // false because local_only_mode is true
 }

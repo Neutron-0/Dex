@@ -22,14 +22,43 @@ impl Default for OnboardingStatus {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case", tag = "status", content = "detail")]
+pub enum ProviderHealth {
+    Ready,
+    Degraded(String),
+    Unavailable(String),
+    NotConfigured,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ProviderDescriptor {
+    pub id: String,
+    pub name: String,
+    pub health: ProviderHealth,
+    pub is_local: bool,
+    pub models: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct EffectiveCapabilities {
+    pub dictation_available: bool,
+    pub voice_assistant_available: bool,
+    pub local_planning_available: bool,
+    pub cloud_planning_available: bool,
+    pub agent_monitoring_available: bool,
+    pub screen_tools_available: bool,
+    pub offline_guaranteed: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct EnvironmentReport {
     pub audio_device_available: bool,
     pub audio_device_name: Option<String>,
     pub hotkeys_registered: bool,
     pub vosk_model_ready: bool,
     pub vosk_model_path: Option<String>,
-    pub active_provider: String,
-    pub provider_ready: bool,
+    pub providers: Vec<ProviderDescriptor>,
+    pub effective_capabilities: EffectiveCapabilities,
     pub cursor_detected: bool,
     pub claude_detected: bool,
 }

@@ -7,6 +7,7 @@ import {
   Keyboard,
   Cpu,
   CheckCircle2,
+  AlertCircle,
   ArrowRight,
   ArrowLeft,
   Sparkles,
@@ -15,6 +16,7 @@ import {
   Server,
   Terminal,
 } from 'lucide-react';
+import type { ProviderHealth } from '../../types/onboarding';
 
 export const OnboardingWizard: React.FC = () => {
   const {
@@ -35,6 +37,38 @@ export const OnboardingWizard: React.FC = () => {
   }, [fetchReport, fetchPolicy]);
 
   const totalSteps = 6;
+
+  const getHealthBadge = (health?: ProviderHealth) => {
+    if (!health) return null;
+    if (health.status === 'ready') {
+      return (
+        <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
+          <CheckCircle2 className="w-3 h-3" />
+          Ready
+        </span>
+      );
+    }
+    if (health.status === 'degraded') {
+      return (
+        <span className="text-[10px] px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-300 border border-amber-500/30 flex items-center gap-1">
+          <AlertCircle className="w-3 h-3" />
+          Degraded
+        </span>
+      );
+    }
+    if (health.status === 'unavailable') {
+      return (
+        <span className="text-[10px] px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-300 border border-rose-500/30">
+          Unavailable
+        </span>
+      );
+    }
+    return (
+      <span className="text-[10px] px-2 py-0.5 rounded-md bg-neutral-800 text-neutral-400 border border-neutral-700">
+        Not Configured
+      </span>
+    );
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/90 backdrop-blur-md select-none">
@@ -195,107 +229,93 @@ export const OnboardingWizard: React.FC = () => {
                   <span>AI Engine & Provider Selection</span>
                 </h2>
                 <p className="text-xs text-gray-400">
-                  Select your primary execution backend.
+                  Select your primary execution backend. Health is evaluated live by the backend.
                 </p>
               </div>
 
               <div className="space-y-2.5">
-                <div
-                  onClick={() => setSelectedProvider('local-offline')}
-                  className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
-                    selectedProvider === 'local-offline'
-                      ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
-                      : 'bg-[#171827] border-[#26283d] text-gray-300 hover:border-[#353852]'
-                  }`}
-                >
-                  <div className="flex items-center justify-between">
-                    <div className="flex items-center gap-2 font-semibold text-xs">
-                      <Server className="w-4 h-4 text-violet-400" />
-                      <span>Local Offline Engine (Vosk + ReAct Router)</span>
+                {report?.providers.map((prov) => (
+                  <div
+                    key={prov.id}
+                    onClick={() => setSelectedProvider(prov.id)}
+                    className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                      selectedProvider === prov.id
+                        ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
+                        : 'bg-[#171827] border-[#26283d] text-gray-300 hover:border-[#353852]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2 font-semibold text-xs">
+                        <Server className="w-4 h-4 text-violet-400" />
+                        <span>{prov.name}</span>
+                      </div>
+                      {getHealthBadge(prov.health)}
                     </div>
-                    <span className="text-[10px] px-2 py-0.5 rounded-md bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
-                      Recommended
-                    </span>
+                    <p className="text-[11px] text-gray-400 mt-1">
+                      Models: {prov.models.join(', ')}
+                    </p>
                   </div>
-                  <p className="text-[11px] text-gray-400 mt-1">
-                    Zero cloud latency, complete offline autonomy, deterministic tool dispatch.
-                  </p>
-                </div>
-
-                <div
-                  onClick={() => setSelectedProvider('ollama')}
-                  className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
-                    selectedProvider === 'ollama'
-                      ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
-                      : 'bg-[#171827] border-[#26283d] text-gray-300 hover:border-[#353852]'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 font-semibold text-xs">
-                    <Server className="w-4 h-4 text-cyan-400" />
-                    <span>Ollama Local Server (localhost:11434)</span>
-                  </div>
-                  <p className="text-[11px] text-gray-400 mt-1">
-                    Connects to local Llama 3, Qwen, or Mistral models running on your GPU.
-                  </p>
-                </div>
-
-                <div
-                  onClick={() => setSelectedProvider('anthropic')}
-                  className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
-                    selectedProvider === 'anthropic'
-                      ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
-                      : 'bg-[#171827] border-[#26283d] text-gray-300 hover:border-[#353852]'
-                  }`}
-                >
-                  <div className="flex items-center gap-2 font-semibold text-xs">
-                    <Server className="w-4 h-4 text-amber-400" />
-                    <span>Anthropic Claude API (Requires API Key)</span>
-                  </div>
-                  <p className="text-[11px] text-gray-400 mt-1">
-                    Connects to Claude 3.5 Sonnet for advanced multi-step code planning.
-                  </p>
-                </div>
+                ))}
               </div>
             </div>
           )}
 
-          {/* STEP 4: Mic Check */}
+          {/* STEP 4: Effective Capabilities & Mic Check */}
           {currentStep === 4 && (
             <div className="space-y-4">
               <div className="space-y-1">
                 <h2 className="text-sm font-bold text-gray-100 flex items-center gap-2">
                   <Mic className="w-4 h-4 text-violet-400" />
-                  <span>Microphone & Audio Input Check</span>
+                  <span>Effective Capabilities & Hardware Verification</span>
                 </h2>
                 <p className="text-xs text-gray-400">
-                  Verifying your default audio input device and local speech model.
+                  Aggregated capability readiness determined by backend provider status and privacy policy.
                 </p>
               </div>
 
               <div className="space-y-3">
-                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-2">
-                  <div className="flex items-center justify-between text-xs">
+                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-2.5 text-xs">
+                  <div className="flex items-center justify-between">
                     <span className="text-gray-400">Default Input Device:</span>
                     <span className="font-semibold text-gray-200">
                       {report?.audio_device_name || 'System Default Microphone'}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-gray-400">Audio Hardware Status:</span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-400">Smart Dictation Ready:</span>
                     <span
                       className={`font-semibold flex items-center gap-1 ${
-                        report?.audio_device_available ? 'text-emerald-400' : 'text-amber-400'
+                        report?.effective_capabilities.dictation_available
+                          ? 'text-emerald-400'
+                          : 'text-amber-400'
                       }`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      {report?.audio_device_available ? 'Ready & Available' : 'Not Detected'}
+                      {report?.effective_capabilities.dictation_available
+                        ? 'Ready & Enabled'
+                        : 'Unavailable'}
                     </span>
                   </div>
-                  <div className="flex items-center justify-between text-xs">
-                    <span className="text-gray-400">Offline Vosk Speech Model:</span>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-400">Offline Autonomy Guaranteed:</span>
                     <span className="text-emerald-400 font-semibold flex items-center gap-1">
                       <CheckCircle2 className="w-3.5 h-3.5" />
-                      Loaded (models/vosk-model-small-en-us-0.15)
+                      {report?.effective_capabilities.offline_guaranteed ? 'Enforced' : 'Cloud Enabled'}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between">
+                    <span className="text-gray-400">Coding Agent Monitoring:</span>
+                    <span
+                      className={`font-semibold flex items-center gap-1 ${
+                        report?.effective_capabilities.agent_monitoring_available
+                          ? 'text-emerald-400'
+                          : 'text-gray-500'
+                      }`}
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      {report?.effective_capabilities.agent_monitoring_available
+                        ? 'Active & Ready'
+                        : 'Disabled / No Agents'}
                     </span>
                   </div>
                 </div>

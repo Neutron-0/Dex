@@ -202,6 +202,8 @@ pub fn run() {
             commands::privacy::get_privacy_policy,
             commands::privacy::update_privacy_policy,
             commands::privacy::check_signal_access,
+            commands::privacy::resolve_feature_flags,
+            commands::privacy::validate_egress_payload,
             commands::onboarding::get_onboarding_status,
             commands::onboarding::complete_onboarding,
             commands::onboarding::get_environment_report,
