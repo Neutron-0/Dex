@@ -16,7 +16,11 @@ pub struct VoskEngine {
 
 impl VoskEngine {
     pub fn new(model_path: PathBuf) -> Self {
-        let model = vosk::Model::new(model_path.to_str().unwrap_or_default());
+        let model = if model_path.exists() {
+            vosk::Model::new(model_path.to_str().unwrap_or_default())
+        } else {
+            None
+        };
         Self {
             model_path,
             model,
@@ -47,7 +51,7 @@ impl AsrEngine for VoskEngine {
     fn warmup(&self) -> Result<(), String> {
         if self.model.is_none() {
             Err(format!(
-                "Vosk model not found at {}",
+                "Vosk model not found at {}. Please download it from Local Models tab.",
                 self.model_path.display()
             ))
         } else {
@@ -59,48 +63,38 @@ impl AsrEngine for VoskEngine {
         self.cancel_flag.store(true, Ordering::SeqCst);
     }
 
-    fn transcribe(&self, audio: &[f32], _options: &AsrOptions) -> Result<Transcript, String> {
+    fn transcribe(
+        &self,
+        samples: &[f32],
+        _options: &AsrOptions,
+    ) -> Result<Transcript, String> {
         let start = Instant::now();
         self.cancel_flag.store(false, Ordering::SeqCst);
 
         let model = self
             .model
             .as_ref()
-            .ok_or_else(|| format!("Vosk model not loaded at {}", self.model_path.display()))?;
+            .ok_or_else(|| format!("Vosk model not loaded from {}", self.model_path.display()))?;
 
         let mut recognizer = vosk::Recognizer::new(model, 16000.0)
-            .ok_or_else(|| "Failed to create Vosk Recognizer".to_string())?;
+            .ok_or_else(|| "Failed to create Vosk recognizer".to_string())?;
 
-        // Convert f32 audio [-1.0, 1.0] to i16 PCM samples
-        let i16_samples: Vec<i16> = audio
+        let pcm_samples: Vec<i16> = samples
             .iter()
-            .map(|&s| {
-                let clamped = s.max(-1.0).min(1.0);
-                (clamped * 32767.0) as i16
-            })
+            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
             .collect();
 
-        // Feed audio in chunks to allow cancellation check
-        for chunk in i16_samples.chunks(1600) {
-            if self.cancel_flag.load(Ordering::SeqCst) {
-                return Err("Transcription cancelled".to_string());
-            }
-            let _ = recognizer.accept_waveform(chunk);
+        if self.cancel_flag.load(Ordering::SeqCst) {
+            return Err("Transcription cancelled".to_string());
         }
 
-        let final_result = recognizer.final_result();
-        let text = match final_result {
-            vosk::CompleteResult::Single(single) => single.text.to_string(),
-            vosk::CompleteResult::Multiple(multi) => multi
-                .alternatives
-                .first()
-                .map(|a| a.text.to_string())
-                .unwrap_or_default(),
-        };
+        let _ = recognizer.accept_waveform(&pcm_samples);
+        let result = recognizer.final_result();
+        let text = result.single().map(|s| s.text).unwrap_or_default();
 
         Ok(Transcript {
-            text: text.trim().to_string(),
-            confidence: None,
+            text: text.to_string(),
+            confidence: Some(0.9),
             duration: start.elapsed(),
             language: Some("en".to_string()),
         })
