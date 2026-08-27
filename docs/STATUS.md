@@ -6,25 +6,21 @@
 
 ## 1. What is Fully Working & Verified
 
+* **Hands-Free & Model Management (`src-tauri/src/models/`, `src-tauri/src/voice/`) [Phase 9 Complete & Verified]**:
+  - `ModelCatalog`: Authoritative registry of standard local models (Vosk Small/Large, Whisper GGML Base/Small, MiniCPM-V 2.6).
+  - `ModelManager`: Local filesystem inspection, async download progress tracking (`models:download_progress`), cancellation handles, warmup readiness validation, and active engine switcher.
+  - `DictationMode::Continuous`: Hands-free continuous voice interaction with non-teardown VAD auto-segmentation.
+  - `ModelManagementView`: React UI projection with category filtering, live progress bar, active engine badges, and one-click download/warmup.
+  - Automated test suite: 6/6 tests passing in `model_tests.rs` (76 total tests across 10 test suites).
 * **Personalization & Context Engine (`src-tauri/src/context/`, `src-tauri/src/personalization/`) [Phase 8 Complete & Verified]**:
   - `Win32ContextCollector`: Native Win32 foreground window, process ID, and git workspace discovery guarded by `PrivacyGate`.
   - `ContextSnapshot`: Immutable, TTL-bounded ($5\text{s}$) context container preventing stale context re-use.
-  - `ContextEngine`: Thread-safe caching, auto-expiry, and invalidation engine.
   - `PersonalizationManager`: Declarative `AppStyleMapping` persisted in `%APPDATA%/Dex/personalization.json`.
-  - `DictationFormatter`: Dynamic context-aware casing resolution (`DevCaseMode::Auto`) matching active application.
-  - `get_active_context`: Native tool registered in `ToolRegistry` for execution grounding.
-  - `ContextInspectorView`: Live UI projection with real-time process, workspace, TTL freshness, and app mapping configuration.
-  - Automated test suite: 8/8 tests passing in `context_tests.rs` (70 total tests across project).
+  - `DictationFormatter`: Dynamic context-aware casing resolution (`DevCaseMode::Auto`).
 * **Privacy, Onboarding & Security Hardening (`src-tauri/src/privacy/`, `src-tauri/src/onboarding/`) [Phase 7 Complete & Verified]**:
-  - `PrivacyGate`: Central gatekeeper enforcing signal permissions with purpose tags.
-  - `DataEgressPolicy`: Last-network-boundary protection intercepting and validating outbound payloads against `local_only_mode`.
-  - `SecretRedactor`: Zero-dependency detection and redaction of API keys, Bearer tokens, private keys, passwords.
-  - `CapabilityResolver`: Safe feature flag dependency resolution.
-  - `OnboardingWizard`: 6-step interactive first-run setup wizard.
+  - `PrivacyGate`, `DataEgressPolicy`, `SecretRedactor`, `CapabilityResolver`, and `OnboardingWizard`.
 * **External Agent Awareness (`src-tauri/src/agents/`) [Phase 6 Complete & Verified]**:
   - `CursorAdapter` & `ClaudeCodeAdapter`: Non-invasive process presence and incremental log tailing.
-  - `LogTailer` & `AgentStateResolver`: Rotation-resilient tailing and deterministic confidence scoring.
-  - `AgentMonitorView`: Live agent dashboard.
 * **Attention & Activity Timeline Subsystems (`src-tauri/src/activity/`, `src-tauri/src/attention/`) [Phase 5 Complete & Verified]**:
   - `ActivityNormalizer`, `ActivityDeduplicator`, `TimelineStore`, `AttentionPolicy`, and `AttentionDiagnostics`.
 * **Voice Assistant Subsystem (`src-tauri/src/voice/router.rs`, `pipeline.rs`) [Phase 4 Complete & Verified]**:
@@ -40,7 +36,7 @@
 
 ## 2. Next Implementation Phases
 
-* **Phase 9 (Hands-Free & Model Management — P1)**.
+* **Phase 10 (Proactive Assistance & Pet Presence — P2)**.
 
 ---
 

@@ -17,6 +17,7 @@ pub async fn start_dictation(
 ) -> Result<String, String> {
     let dictation_mode = match mode.to_lowercase().as_str() {
         "toggle" => DictationMode::Toggle,
+        "continuous" | "hands_free" => DictationMode::Continuous,
         _ => DictationMode::PushToTalk,
     };
     let mut pipeline = voice.0.lock().await;
@@ -30,10 +31,32 @@ pub async fn start_assistant(
 ) -> Result<String, String> {
     let dictation_mode = match mode.to_lowercase().as_str() {
         "toggle" => DictationMode::Toggle,
+        "continuous" | "hands_free" => DictationMode::Continuous,
         _ => DictationMode::PushToTalk,
     };
     let mut pipeline = voice.0.lock().await;
     pipeline.start_session(dictation_mode, VoiceSessionType::Assistant)
+}
+
+#[tauri::command]
+pub async fn start_continuous_listening(
+    session_type: Option<String>,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<String, String> {
+    let stype = match session_type.as_deref() {
+        Some("assistant") => VoiceSessionType::Assistant,
+        _ => VoiceSessionType::Dictation,
+    };
+    let mut pipeline = voice.0.lock().await;
+    pipeline.start_session(DictationMode::Continuous, stype)
+}
+
+#[tauri::command]
+pub async fn stop_continuous_listening(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<Option<String>, String> {
+    let mut pipeline = voice.0.lock().await;
+    pipeline.stop_session().await
 }
 
 #[tauri::command]

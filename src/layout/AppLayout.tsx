@@ -7,6 +7,7 @@ import { ExecutionGraph } from '../features/graph/ExecutionGraph';
 import { ActivityTimeline } from '../features/timeline/ActivityTimeline';
 import { AgentMonitorView } from '../features/agents/AgentMonitorView';
 import { ContextInspectorView } from '../features/context/ContextInspectorView';
+import { ModelManagementView } from '../features/models/ModelManagementView';
 import { MemoryView } from '../features/memory/MemoryView';
 import { AttentionDiagnostics } from '../features/attention/AttentionDiagnostics';
 import { SettingsView } from '../features/settings/SettingsView';
@@ -47,6 +48,8 @@ export const AppLayout: React.FC = () => {
                 ? 'Coding Agent Observation'
                 : activeTab === 'context'
                 ? 'Context Engine & Grounding'
+                : activeTab === 'models'
+                ? 'Local Model Management'
                 : activeTab}
             </span>
 
@@ -114,6 +117,8 @@ export const AppLayout: React.FC = () => {
             <AgentMonitorView />
           ) : activeTab === 'context' ? (
             <ContextInspectorView />
+          ) : activeTab === 'models' ? (
+            <ModelManagementView />
           ) : activeTab === 'memory' ? (
             <MemoryView />
           ) : activeTab === 'diagnostics' ? (

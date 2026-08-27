@@ -6,6 +6,7 @@ pub mod attention;
 pub mod commands;
 pub mod context;
 pub mod engine;
+pub mod models;
 pub mod native;
 pub mod onboarding;
 pub mod personalization;
@@ -20,6 +21,7 @@ use attention::{AttentionDecision, AttentionDiagnostics, AttentionPolicy};
 use commands::voice::VoicePipelineHandle;
 use context::ContextEngine;
 use engine::ExecutionRuntime;
+use models::ModelManager;
 use onboarding::OnboardingManager;
 use personalization::PersonalizationManager;
 use privacy::PrivacyGate;
@@ -38,6 +40,9 @@ pub fn run() {
     // Privacy & Onboarding Subsystems
     let privacy_gate = Arc::new(PrivacyGate::new());
     let onboarding_manager = Arc::new(OnboardingManager::new());
+
+    // Model Management Subsystem
+    let model_manager = Arc::new(ModelManager::new());
 
     // Context & Personalization Subsystems
     let context_engine = Arc::new(ContextEngine::new());
@@ -69,6 +74,7 @@ pub fn run() {
     let onboarding_state = onboarding_manager.clone();
     let context_state = context_engine.clone();
     let personalization_state = personalization_manager.clone();
+    let model_state = model_manager.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -81,6 +87,7 @@ pub fn run() {
         .manage(onboarding_state)
         .manage(context_state)
         .manage(personalization_state)
+        .manage(model_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let runtime_state = app.state::<ExecutionRuntime>();
@@ -197,6 +204,8 @@ pub fn run() {
             commands::system::list_desktop_windows,
             commands::voice::start_dictation,
             commands::voice::start_assistant,
+            commands::voice::start_continuous_listening,
+            commands::voice::stop_continuous_listening,
             commands::voice::stop_dictation,
             commands::voice::cancel_dictation,
             commands::voice::get_voice_state,
@@ -225,6 +234,12 @@ pub fn run() {
             commands::personalization::get_personalization_profile,
             commands::personalization::update_personalization_profile,
             commands::personalization::set_app_style_mapping,
+            commands::models::list_models,
+            commands::models::get_model_status,
+            commands::models::set_active_model,
+            commands::models::warmup_model,
+            commands::models::download_model,
+            commands::models::cancel_model_download,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dex application");

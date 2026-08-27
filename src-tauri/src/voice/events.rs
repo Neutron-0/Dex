@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 pub enum DictationMode {
     PushToTalk,
     Toggle,
+    Continuous,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
