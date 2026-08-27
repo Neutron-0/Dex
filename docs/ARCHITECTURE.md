@@ -1,175 +1,92 @@
-# DEX — System Architecture
+# DEX System Architecture & Unified Topology
 
-## 1. Architectural Philosophy
+> **Specification**: Revision 3.8 (Authoritative Release)  
+> **Target OS**: Windows 10 / 11 (Win32 Native APIs, DirectX/GDI, WASAPI)  
+> **Framework**: Tauri v2, Rust 2021, React 18, TypeScript, Tailwind CSS, Zustand, React Flow  
+> **Version**: `v0.3.0 Release`
 
-Dex is built on a single core principle:
+---
 
-> **ONE EXECUTION ENGINE. MULTIPLE PROJECTIONS.**
->
-> The Rust Execution Engine is the authoritative source of truth for all execution, planning, tool dispatch, and state transitions. The frontend (React / Zustand) is a reactive state projection layer that visualizes, explains, and interacts with this authoritative engine.
+## 1. Unified Subsystem Architecture (Revision 3.8)
 
-```text
-                                  USER
-                                   │
-                    ┌──────────────┼──────────────┐
-                    ▼              ▼              ▼
-                  CHAT           VOICE         HOTKEY
-                    │              │              │
-                    └──────────────┼──────────────┘
-                                   ▼
-                       ┌───────────────────────┐
-                       │ RUST EXECUTION RUNTIME│
-                       │    (Authoritative)    │
-                       └───────────┬───────────┘
-                                   │
-              ┌────────────────────┼────────────────────┐
-              ▼                    ▼                    ▼
-           PLANNER              EXECUTOR              TOOLS
-      (Plan v1, v2...)       (Step Dispatch)    (System, Screen...)
-              │                    │                    │
-              └────────────────────┼────────────────────┘
-                                   ▼
-                       ┌───────────────────────┐
-                       │   EXECUTION HISTORY   │
-                       │ (Durable / Versioned) │
-                       └───────────┬───────────┘
-                                   │
-                 ┌─────────────────┴─────────────────┐
-                 ▼                                   ▼
-         STRUCTURED EVENTS                   STREAMING DELTAS
-        (`execution:event`)                 (`execution:stream`)
-                 │                                   │
-                 └─────────────────┬─────────────────┘
-                                   ▼
-                              TAURI 2 IPC
-                                   │
-                 ┌─────────────────┴─────────────────┐
-                 │          ZUSTAND PROJECTIONS      │
-                 ├─────────────────┬─────────────────┤
-                 ▼                 ▼                 ▼
-             CHAT VIEW        GRAPH VIEW          PET VIEW
-         (Human Summary)  (React Flow Canvas)  (Wisp Vector)
+Dex is an ambient, local-first intelligent assistant operating under strict single-engine authority with non-intrusive ambient awareness.
+
+```
+┌────────────────────────────────────────────────────────────────────────────────────────┐
+│                                  DEX APPLICATION TOPOLOGY                              │
+├────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                        │
+│   [ Audio Capture (WASAPI) ] ──► [ Local VAD ] ──► [ Offline ASR (Vosk / Whisper) ]    │
+│                                                            │                           │
+│                                                            ▼                           │
+│                                   [ VoiceRouter (Fast Regex Router < 0.05ms) ]         │
+│                                           │                      │                     │
+│               Direct Deterministic Match  ▼                      ▼  Complex / Multi-Step│
+│                                  [ Direct Native Tool ]    [ Execution Engine (LLM) ]  │
+│                                           │                      │                     │
+│                                           └──────────┬───────────┘                     │
+│                                                      │                                 │
+│                                                      ▼                                 │
+│  ┌──────────────────────────────────────────────────────────────────────────────────┐  │
+│  │                                 Activity Bus                                     │  │
+│  │             (Normalized Milestones, Deduplicator, Bounded Timeline Store)        │  │
+│  └──────────────────┬───────────────────────────────┬───────────────────────────────┘  │
+│                     │                               │                                  │
+│                     ▼                               ▼                                  │
+│        [ Attention Policy Engine ]       [ Proactive Assistance Engine ]               │
+│        (DND, Focused, Silent, Normal)    (60s Cooldowns, Suggestion Queue)             │
+│                     │                               │                                  │
+│                     ▼                               ▼                                  │
+│        [ Desktop Pet Presence (Wisp) ]   [ Context Engine & Personalization ]          │
+│        (Speech Bubbles, Reactive Moods)  (Win32 Window, Git Grounding, Casing)         │
+│                                                                                        │
+│  ┌──────────────────────────────────────────────────────────────────────────────────┐  │
+│  │          PrivacyGate & Last-Network-Boundary Data Egress Policy                  │  │
+│  │          (Guards Audio, Screen, Window Inspection, and Secret Redaction)          │  │
+│  └──────────────────────────────────────────────────────────────────────────────────┘  │
+└────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
 ---
 
-## 2. Three Distinct Tiers of State
+## 2. Core Subsystems
 
-To ensure high performance and prevent global re-renders when a single node changes position or status, Dex separates state into three distinct tiers:
+### Subsystem 1: Authoritative Execution Engine (`src-tauri/src/engine/`)
+- Single point of execution authority for all complex, multi-step agent plans.
+- Dynamic ReAct step synthesis, plan versioning, strict tool sandboxing, and manual approval gating.
+- Full UI visual reflection via React Flow execution graphs and collapsible step accordions.
 
-### A. Execution State (Authoritative in Rust)
-Managed exclusively inside `src-tauri/src/engine/`.
-* Active run lifecycle status (`Received`, `Planning`, `Executing`, `Completed`, etc.)
-* Versioned execution plans (`Plan v1`, `Plan v2`)
-* Step statuses (`Pending`, `Executing`, `Success`, `Failed`, `WaitingApproval`)
-* Structured observations and tool output summaries
-* In-memory payload store for large binary data (screenshots, HTML dumps)
+### Subsystem 2: Voice Foundation & Smart Dictation (`src-tauri/src/voice/`)
+- **Audio Capture & VAD**: Low-latency WASAPI loopback/microphone capture with energy-based silence detection and automatic hangover buffering.
+- **ASR Pipeline**: Fully offline speech recognition via Vosk and Whisper GGML models.
+- **Smart Formatting**: Filler word removal, spoken punctuation translation, developer casing (`camelCase`, `snake_case`, `PascalCase`, `kebab-case`), backspacing corrections ("scratch that"), and local personal dictionaries.
 
-### B. Graph Semantic State (Derived from Domain)
-Derived automatically from execution plans and steps:
-* Set of nodes corresponding to input goals, plan steps, tools, observations, and final results
-* Semantic edges representing control-flow dependencies, data-flow piping, and replanning triggers
-* Plan version grouping
+### Subsystem 3: Deterministic Voice Assistant (`src-tauri/src/voice/router.rs`)
+- Zero-latency deterministic regex router ($< 0.05\text{ ms}$) matching system controls, window actions, app launches, and screenshots.
+- Fallback to Execution Engine for compound, conditional, or conversational prompts.
 
-### C. Graph Presentation State (Owned by React)
-Managed in `src/stores/graphStore.ts` by the frontend:
-* Node $(x, y)$ positions (calculated via Dagre layout)
-* Canvas viewport, pan, and zoom levels
-* Selected node ID and Inspector drawer open/closed state
-* Hover states and animation flags
+### Subsystem 4: Attention & Activity Timeline (`src-tauri/src/activity/`, `src-tauri/src/attention/`)
+- **Activity Bus**: Strong-typed normalization of execution milestones, agent log signals, and system events.
+- **Attention Policy**: Interrupt level management respecting `DoNotDisturb`, `Focused`, `Silent`, and `Normal` modes with per-category cooldowns.
 
----
+### Subsystem 5: External Coding Agent Awareness (`src-tauri/src/agents/`)
+- Non-invasive observation of Cursor and Claude Code processes via incremental log tailing and confidence scoring.
+- Resolves external agent state without injecting foreign code or compromising isolation.
 
-## 3. Execution Lifecycle & State Transitions
+### Subsystem 6: Privacy, Onboarding & Security Hardening (`src-tauri/src/privacy/`, `src-tauri/src/onboarding/`)
+- **PrivacyGate**: Fine-grained capability checks for audio, screen capture, window inspection, and workspace reading.
+- **DataEgressPolicy**: Last-boundary outbound network validation enforcing local-only mode and zero secret leakage (`SecretRedactor`).
+- **OnboardingWizard**: Safe initial setup, permission granting, and environment hardware validation.
 
-An execution run adheres to a strict state machine:
+### Subsystem 7: Context Engine & Personalization (`src-tauri/src/context/`, `src-tauri/src/personalization/`)
+- Native Win32 foreground window and Git workspace grounding with TTL-bounded caching ($5\text{s}$).
+- User-defined `AppStyleMapping` dynamically adjusting dictation casing to match active applications.
 
-```text
-               ┌──────────┐
-               │   IDLE   │
-               └────┬─────┘
-                    │ User Intent Received
-                    ▼
-               ┌──────────┐
-               │ RECEIVED │
-               └────┬─────┘
-                    │ Parse Intent & Context
-                    ▼
-            ┌───────────────┐
-            │ UNDERSTANDING │
-            └───────┬───────┘
-                    │ Formulate Plan / Re-evaluate
-                    ▼
-              ┌───────────┐
-              │ PLANNING  │
-              └─────┬─────┘
-                    │ Initial Plan Created (Steps & Dependencies)
-                    ▼
-             ┌─────────────┐     Requires User Approval
-             │  EXECUTING  ├────────────────────────────────┐
-             └──────┬──────┘                                │
-                    │                                       ▼
-                    │                             ┌──────────────────┐
-                    │                             │ WAITING_APPROVAL │
-                    │                             └─────────┬────────┘
-                    │                                       │ User Approved / Rejected
-                    ▼                                       │
-             ┌─────────────┐                                │
-             │  OBSERVING  │◄───────────────────────────────┘
-             └──────┬──────┘
-                    │ Tool Execution Output Received
-                    ▼
-              ┌───────────┐
-              │ DECIDING  │
-              └─────┬─────┘
-                    │
-         ┌──────────┼──────────────────────┐
-         │          │                      │
-   [Next Step]  [Replanning]        [Error Occurred]
-         │          │                      │
-         │          ▼                      ▼
-         │    ┌───────────┐         ┌─────────────┐
-         │    │ REPLANNING│         │   FAILED    │
-         │    └─────┬─────┘         └─────────────┘
-         │          │                      ▲
-         │          └──────► [Retry] ──────┤
-         ▼                                 │
-   ┌───────────┐                    [User Cancel]
-   │ COMPLETED │                           │
-   └───────────┘                    ┌─────────────┐
-                                    │  CANCELLED  │
-                                    └─────────────┘
-```
+### Subsystem 8: Local Model Management & Hands-Free Mode (`src-tauri/src/models/`)
+- Local filesystem discovery, chunked async downloads with cancellation, and warmup readiness validation.
+- `DictationMode::Continuous`: Hands-free listening with non-teardown VAD auto-segmentation.
 
----
-
-## 4. Planner vs. Executor Separation
-
-The execution runtime explicitly separates planning from execution:
-
-1. **Planner (`src-tauri/src/engine/planner.rs`)**:
-   - Analyzes the goal and generates an `ExecutionPlan`.
-   - Assigns step IDs, dependency links, tool names, and argument schemas.
-   - When a step fails, the Planner evaluates whether to trigger a dynamic replan (producing `Plan v2` with alternative or recovery steps).
-2. **Executor (`src-tauri/src/engine/executor.rs`)**:
-   - Executes individual steps asynchronously.
-   - Dispatches tool invocations via the `ToolRegistry`.
-   - Enforces approval gates for sensitive actions.
-   - Emits granular `ExecutionEvent`s at every milestone.
-3. **Execution Runtime (`src-tauri/src/engine/runtime.rs`)**:
-   - Master coordinator that orchestrates the execution loop, manages pause/resume/cancellation, and maintains the durable `ExecutionHistory`.
-
----
-
-## 5. Event Demux & Reactive UI Projections
-
-When an `ExecutionEvent` is broadcast by the Rust backend over Tauri IPC:
-
-1. **`src/App.tsx`** catches the event from `tauriService.onExecutionEvent`.
-2. The event is simultaneously passed to all four reactive Zustand stores:
-   - **`useExecutionStore`**: Updates current run state, step statuses, and active step pointer.
-   - **`useChatStore`**: Appends or updates message cards and step accordions in the chat transcript.
-   - **`useGraphStore`**: Updates React Flow node statuses (spinners, success checks, duration chips) and highlights active edges.
-   - **`usePetStore`**: Shifts character mood (`Thinking` on planning $\rightarrow$ `Working` on tool execution $\rightarrow$ `Happy` on completion $\rightarrow$ `Error` on failure).
-
-This guarantees that all UI components remain 100% synchronized with the engine without maintaining competing state machines.
+### Subsystem 9: Proactive Assistance & Pet Presence (`src-tauri/src/proactive/`, `src/features/pet/`)
+- Non-intrusive rule matching with $60$-second cooldowns.
+- Proactive suggestions require explicit user acceptance before delegating to the Execution Engine.
+- Living vector wisp desktop companion rendering reactive expressions and contextual speech bubbles.

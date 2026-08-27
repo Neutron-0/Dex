@@ -170,10 +170,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
 
       {/* Footer Info */}
       <div className="p-2.5 rounded-xl bg-[#151624] border border-[#202235] text-[10px] text-gray-500 flex items-center justify-between">
-        <span className="font-mono">v0.2.0 (Phase 10)</span>
-        <span className="text-violet-400 flex items-center gap-1">
-          <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
-          Proactive Active
+        <span className="font-mono">v0.3.0 Release</span>
+        <span className="text-emerald-400 flex items-center gap-1">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+          All Subsystems Active
         </span>
       </div>
     </div>
