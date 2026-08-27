@@ -1,7 +1,7 @@
 //! Personalization Store — Reactive Frontend Projection of PersonalizationManager
 
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
+import { safeInvoke } from '../services/tauriBridge';
 import type { PersonalizationProfile } from '../types/personalization';
 
 interface PersonalizationStoreState {
@@ -40,7 +40,7 @@ export const usePersonalizationStore = create<PersonalizationStoreState>((set, g
   fetchProfile: async () => {
     try {
       set({ isLoading: true });
-      const profile = await invoke<PersonalizationProfile>('get_personalization_profile');
+      const profile = await safeInvoke<PersonalizationProfile>('get_personalization_profile');
       set({ profile, isLoading: false, error: null });
     } catch (err: unknown) {
       set({ error: String(err), isLoading: false });
@@ -51,7 +51,7 @@ export const usePersonalizationStore = create<PersonalizationStoreState>((set, g
     try {
       const updated = { ...get().profile, ...partial };
       set({ profile: updated });
-      await invoke('update_personalization_profile', { profile: updated });
+      await safeInvoke('update_personalization_profile', { profile: updated });
     } catch (err: unknown) {
       set({ error: String(err) });
     }
@@ -59,8 +59,12 @@ export const usePersonalizationStore = create<PersonalizationStoreState>((set, g
 
   setAppMapping: async (processName: string, devCaseMode: string) => {
     try {
-      await invoke('set_app_style_mapping', { processName, devCaseMode });
-      await get().fetchProfile();
+      const current = get().profile;
+      const filtered = current.app_mappings.filter((m) => m.process_name !== processName);
+      filtered.push({ process_name: processName, dev_case_mode: devCaseMode });
+      const updated = { ...current, app_mappings: filtered };
+      set({ profile: updated });
+      await safeInvoke('set_app_style_mapping', { processName, devCaseMode });
     } catch (err: unknown) {
       set({ error: String(err) });
     }
@@ -69,10 +73,10 @@ export const usePersonalizationStore = create<PersonalizationStoreState>((set, g
   removeAppMapping: async (processName: string) => {
     try {
       const current = get().profile;
-      const filtered = current.app_mappings.filter(
-        (m) => m.process_name.toLowerCase() !== processName.toLowerCase()
-      );
-      await get().updateProfile({ app_mappings: filtered });
+      const filtered = current.app_mappings.filter((m) => m.process_name !== processName);
+      const updated = { ...current, app_mappings: filtered };
+      set({ profile: updated });
+      await safeInvoke('update_personalization_profile', { profile: updated });
     } catch (err: unknown) {
       set({ error: String(err) });
     }

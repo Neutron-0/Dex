@@ -1,7 +1,7 @@
 //! Context Store — Reactive Frontend Projection of ContextEngine
 
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
+import { safeInvoke } from '../services/tauriBridge';
 import type { ContextSnapshot } from '../types/context';
 
 interface ContextStoreState {
@@ -22,7 +22,7 @@ export const useContextStore = create<ContextStoreState>((set) => ({
   fetchSnapshot: async (purpose = 'diagnostics') => {
     try {
       set({ isLoading: true });
-      const snapshot = await invoke<ContextSnapshot>('get_context_snapshot', { purpose });
+      const snapshot = await safeInvoke<ContextSnapshot>('get_context_snapshot', { purpose });
       set({ snapshot, isLoading: false, error: null });
     } catch (err: unknown) {
       set({ error: String(err), isLoading: false });
@@ -31,8 +31,8 @@ export const useContextStore = create<ContextStoreState>((set) => ({
 
   invalidate: async () => {
     try {
-      await invoke('invalidate_context');
-      const snapshot = await invoke<ContextSnapshot>('get_context_snapshot', { purpose: 'diagnostics' });
+      await safeInvoke('invalidate_context');
+      const snapshot = await safeInvoke<ContextSnapshot>('get_context_snapshot', { purpose: 'diagnostics' });
       set({ snapshot });
     } catch (err: unknown) {
       console.warn('Failed to invalidate context:', err);

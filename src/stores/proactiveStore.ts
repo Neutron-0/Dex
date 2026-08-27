@@ -1,8 +1,7 @@
 //! Proactive Assistance & Pet Presence Zustand Store
 
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { safeInvoke, safeListen } from '../services/tauriBridge';
 import type { PetPresenceState, ProactiveSuggestion } from '../types/proactive';
 
 interface ProactiveStoreState {
@@ -22,13 +21,9 @@ interface ProactiveStoreState {
 
 export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
   // Listen for pet state IPC updates from backend
-  try {
-    void listen<PetPresenceState>('pet:state', (event) => {
-      set({ petState: event.payload });
-    });
-  } catch (err: unknown) {
-    console.warn('Tauri event listener not available:', err);
-  }
+  void safeListen<PetPresenceState>('pet:state', (event) => {
+    set({ petState: event.payload });
+  });
 
   return {
     suggestions: [],
@@ -42,8 +37,8 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
 
     fetchSuggestions: async () => {
       try {
-        const suggestions = await invoke<ProactiveSuggestion[]>('get_proactive_suggestions');
-        set({ suggestions });
+        const suggestions = await safeInvoke<ProactiveSuggestion[]>('get_proactive_suggestions');
+        set({ suggestions: suggestions || [] });
       } catch (err: unknown) {
         set({ error: String(err) });
       }
@@ -51,8 +46,10 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
 
     fetchPetState: async () => {
       try {
-        const petState = await invoke<PetPresenceState>('get_pet_state');
-        set({ petState });
+        const petState = await safeInvoke<PetPresenceState>('get_pet_state');
+        if (petState) {
+          set({ petState });
+        }
       } catch (err: unknown) {
         set({ error: String(err) });
       }
@@ -60,7 +57,7 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
 
     dismissSuggestion: async (suggestionId: string) => {
       try {
-        await invoke('dismiss_suggestion', { suggestionId });
+        await safeInvoke('dismiss_suggestion', { suggestionId });
         set((state) => ({
           suggestions: state.suggestions.filter((s) => s.id !== suggestionId),
         }));
@@ -71,7 +68,7 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
 
     acceptSuggestion: async (suggestionId: string) => {
       try {
-        const goal = await invoke<string | null>('accept_suggestion', { suggestionId });
+        const goal = await safeInvoke<string | null>('accept_suggestion', { suggestionId });
         set((state) => ({
           suggestions: state.suggestions.filter((s) => s.id !== suggestionId),
         }));
@@ -84,7 +81,7 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
 
     setPetMood: async (mood: string) => {
       try {
-        await invoke('set_pet_mood', { mood });
+        await safeInvoke('set_pet_mood', { mood });
         set((state) => ({ petState: { ...state.petState, mood } }));
       } catch (err: unknown) {
         set({ error: String(err) });
@@ -93,7 +90,7 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
 
     setPetSpeechBubble: async (bubble?: string) => {
       try {
-        await invoke('set_pet_speech_bubble', { bubble: bubble || null });
+        await safeInvoke('set_pet_speech_bubble', { bubble: bubble || null });
         set((state) => ({ petState: { ...state.petState, speech_bubble: bubble } }));
       } catch (err: unknown) {
         set({ error: String(err) });

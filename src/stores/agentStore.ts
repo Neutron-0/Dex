@@ -1,7 +1,7 @@
 //! External Agent Store — Reactive Projection of Observed External Coding Agents
 
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
+import { safeInvoke } from '../services/tauriBridge';
 import type { AgentInstallation, AgentSession } from '../types/agents';
 
 interface AgentStoreState {
@@ -24,7 +24,7 @@ export const useAgentStore = create<AgentStoreState>((set) => ({
   fetchSessions: async () => {
     try {
       set({ isLoading: true });
-      const sessions = await invoke<AgentSession[]>('get_agent_sessions');
+      const sessions = await safeInvoke<AgentSession[]>('get_agent_sessions');
       set({ sessions, isLoading: false, error: null });
     } catch (err: unknown) {
       set({ error: String(err), isLoading: false });
@@ -33,7 +33,7 @@ export const useAgentStore = create<AgentStoreState>((set) => ({
 
   fetchInstallations: async () => {
     try {
-      const installations = await invoke<AgentInstallation[]>('detect_agent_installations');
+      const installations = await safeInvoke<AgentInstallation[]>('detect_agent_installations');
       set({ installations });
     } catch (err: unknown) {
       console.warn('Failed to detect agent installations:', err);

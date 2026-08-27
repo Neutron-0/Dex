@@ -1,7 +1,7 @@
 //! Privacy Store — Reactive Projections of PrivacyGate, Egress & Feature Flags
 
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
+import { safeInvoke } from '../services/tauriBridge';
 import type { FeatureFlags, PrivacyPolicy, ResolvedCapabilities } from '../types/privacy';
 
 interface PrivacyStoreState {
@@ -52,7 +52,7 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
   fetchPolicy: async () => {
     try {
       set({ isLoading: true });
-      const policy = await invoke<PrivacyPolicy>('get_privacy_policy');
+      const policy = await safeInvoke<PrivacyPolicy>('get_privacy_policy');
       set({ policy, isLoading: false, error: null });
       void get().fetchCapabilities();
     } catch (err: unknown) {
@@ -64,7 +64,7 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
     try {
       const updated = { ...get().policy, ...partialPolicy };
       set({ policy: updated });
-      await invoke('update_privacy_policy', { policy: updated });
+      await safeInvoke('update_privacy_policy', { policy: updated });
       void get().fetchCapabilities();
     } catch (err: unknown) {
       set({ error: String(err) });
@@ -73,7 +73,7 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
 
   fetchCapabilities: async () => {
     try {
-      const capabilities = await invoke<ResolvedCapabilities>('resolve_feature_flags', {
+      const capabilities = await safeInvoke<ResolvedCapabilities>('resolve_feature_flags', {
         flags: get().flags,
       });
       set({ capabilities });

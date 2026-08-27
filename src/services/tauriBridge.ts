@@ -1,0 +1,368 @@
+// Safe Tauri IPC Bridge with Browser Mock Fallbacks
+// Ensures zero crashes whether running inside native Tauri desktop window or standard web browser.
+
+import { invoke as tauriInvoke } from '@tauri-apps/api/core';
+import { listen as tauriListen, UnlistenFn } from '@tauri-apps/api/event';
+
+export const isTauri = (): boolean => {
+  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+};
+
+// In-memory mock state for web browser dev testing
+let mockExecutionCounter = 1;
+const mockHistory = [
+  {
+    id: 'exec_demo_1',
+    goal: 'Analyze workspace structure and check system health',
+    status: 'completed' as const,
+    created_at_utc: new Date(Date.now() - 3600000).toISOString(),
+    total_steps: 3,
+    completed_steps: 3,
+  },
+];
+
+export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> = {}): Promise<T> {
+  if (isTauri()) {
+    try {
+      return await tauriInvoke<T>(cmd, args);
+    } catch (err) {
+      console.error(`[Tauri IPC Error] Command '${cmd}':`, err);
+      throw err;
+    }
+  }
+
+  // --- Browser Mock Fallback Implementation ---
+  console.info(`[Browser Dev Mock] Executing IPC command: '${cmd}'`, args);
+
+  switch (cmd) {
+    case 'start_execution': {
+      const goal = (args.goal as string) || 'Synthesize task plan';
+      const execId = `exec_browser_${mockExecutionCounter++}`;
+      return execId as unknown as T;
+    }
+
+    case 'get_execution': {
+      const execId = (args.executionId as string) || 'exec_1';
+      return {
+        id: execId,
+        goal: 'Analyze workspace and monitor system resources',
+        status: 'completed',
+        current_step: 3,
+        steps: [
+          {
+            step_id: 'step_1',
+            step_number: 1,
+            intent: 'Inspect system statistics and resource pressure',
+            tool_id: 'get_system_stats',
+            arguments: {},
+            status: 'completed',
+            observation: {
+              success: true,
+              summary: 'CPU: 12.4% across 16 cores | RAM: 14.2 / 31.9 GB (44%) | Battery: 100% (Plugged)',
+            },
+          },
+          {
+            step_id: 'step_2',
+            step_number: 2,
+            intent: 'Query active workspace context and foreground window',
+            tool_id: 'get_context_snapshot',
+            arguments: {},
+            status: 'completed',
+            observation: {
+              success: true,
+              summary: 'Foreground: code.exe (Dex — VS Code) | Git: branch main @ 3df9324',
+            },
+          },
+          {
+            step_id: 'step_3',
+            step_number: 3,
+            intent: 'Summarize system readiness and assistant status',
+            tool_id: 'summarize',
+            arguments: {},
+            status: 'completed',
+            observation: {
+              success: true,
+              summary: 'All 10 subsystems operational with zero latency regression.',
+            },
+          },
+        ],
+      } as unknown as T;
+    }
+
+    case 'get_execution_history':
+      return mockHistory as unknown as T;
+
+    case 'cancel_execution':
+    case 'approve_step':
+      return true as unknown as T;
+
+    case 'get_app_settings':
+      return {
+        theme: 'dark',
+        voice_activation_key: 'F8',
+        assistant_activation_key: 'F9',
+        default_model: 'vosk-small-en-us',
+        vad_sensitivity: -45,
+        audio_hangover_ms: 600,
+        local_only_mode: true,
+      } as unknown as T;
+
+    case 'save_app_settings':
+      return undefined as unknown as T;
+
+    case 'get_system_stats':
+      return {
+        cpu_usage: 8.5,
+        memory_used_mb: 14200,
+        memory_total_mb: 32768,
+        battery_percent: 100,
+        is_charging: true,
+        uptime_seconds: 86400,
+      } as unknown as T;
+
+    case 'list_desktop_windows':
+      return [
+        { title: 'Dex — Ambient Assistant', process_name: 'dex.exe', process_id: 1000, is_active: true },
+        { title: 'main.rs — Dex (Workspace) — Visual Studio Code', process_name: 'code.exe', process_id: 1042, is_active: false },
+        { title: 'PowerShell', process_name: 'windowsterminal.exe', process_id: 2048, is_active: false },
+      ] as unknown as T;
+
+    case 'get_timeline_snapshot':
+      return [
+        {
+          id: 'act_mock_1',
+          timestamp_ms: Date.now() - 60000,
+          source: 'dex_execution',
+          title: 'System Startup',
+          summary: 'Dex assistant initialized in Local-First mode',
+          severity: 'info',
+          status: 'completed',
+          correlation: {},
+          occurrences: 1,
+        },
+        {
+          id: 'act_mock_2',
+          timestamp_ms: Date.now() - 15000,
+          source: 'dex_execution',
+          title: 'Acoustic Model Warmup',
+          summary: 'Vosk offline speech recognition engine preloaded (40MB)',
+          severity: 'success',
+          status: 'completed',
+          correlation: {},
+          occurrences: 1,
+        },
+      ] as unknown as T;
+
+    case 'clear_timeline':
+      return undefined as unknown as T;
+
+    case 'get_attention_diagnostics':
+      return {
+        current_mode: 'normal',
+        current_state: 'idle',
+        total_evaluations: 24,
+        total_suppressed: 6,
+        recent_decisions: [
+          {
+            activity_id: 'act_mock_2',
+            mode: 'normal',
+            decision: 'SpeechBubble',
+            reason: 'Task completed; ambient speech bubble',
+            timestamp_utc: new Date().toISOString(),
+          },
+        ],
+      } as unknown as T;
+
+    case 'set_attention_mode':
+      return undefined as unknown as T;
+
+    case 'get_agent_sessions':
+      return [
+        {
+          agent_name: 'Cursor',
+          is_active: true,
+          state: 'idle',
+          current_task: 'Dex True Assistant Expansion codebase development',
+          confidence_score: 0.95,
+          last_active_utc: new Date().toISOString(),
+          detected_process_id: 1042,
+        },
+      ] as unknown as T;
+
+    case 'detect_agent_installations':
+      return [
+        { name: 'Cursor', installed: true, executable_path: 'C:\\Users\\User\\AppData\\Local\\Programs\\cursor\\Cursor.exe' },
+        { name: 'Claude Code', installed: true, executable_path: 'C:\\Users\\User\\AppData\\Roaming\\npm\\claude.cmd' },
+      ] as unknown as T;
+
+    case 'get_privacy_policy':
+      return {
+        allow_audio_capture: true,
+        allow_screen_capture: true,
+        allow_window_inspection: true,
+        allow_clipboard_read: true,
+        allow_selected_text: true,
+        allow_workspace_inspection: true,
+        allow_agent_observation: true,
+        allow_cloud_egress: false,
+        allow_telemetry: false,
+        local_only_mode: true,
+        max_egress_sensitivity: 'public',
+        retention_days: 7,
+      } as unknown as T;
+
+    case 'update_privacy_policy':
+      return undefined as unknown as T;
+
+    case 'get_onboarding_status':
+      return { is_completed: true, completed_at_utc: new Date().toISOString(), version: 1 } as unknown as T;
+
+    case 'get_environment_report':
+      return {
+        os_version: 'Windows 11 x64',
+        cpu_cores: 16,
+        total_memory_mb: 32768,
+        has_microphone: true,
+        has_gpu: true,
+        is_supported: true,
+      } as unknown as T;
+
+    case 'get_context_snapshot':
+      return {
+        timestamp_utc: new Date().toISOString(),
+        foreground_app: {
+          process_name: 'code.exe',
+          executable_path: 'C:\\Program Files\\Microsoft VS Code\\Code.exe',
+          process_id: 1042,
+          window_class: 'Chrome_WidgetWin_1',
+          window_title: 'main.rs - Dex (Workspace)',
+        },
+        git_context: {
+          is_git_repo: true,
+          repository_root: 'd:\\Vault\\Dex',
+          current_branch: 'main',
+          head_commit: '3df9324',
+          has_uncommitted_changes: false,
+        },
+      } as unknown as T;
+
+    case 'get_personalization_profile':
+      return {
+        preferred_case: 'auto',
+        app_casing_rules: {
+          'code.exe': 'camel_case',
+          'windowsterminal.exe': 'snake_case',
+        },
+      } as unknown as T;
+
+    case 'list_models':
+      return [
+        {
+          id: 'vosk-small-en-us',
+          name: 'Vosk Small English',
+          category: 'asr',
+          size_mb: 40,
+          description: 'Ultra-fast offline acoustic model (< 50MB RAM)',
+          is_installed: true,
+          is_active: true,
+        },
+        {
+          id: 'vosk-en-us-0.22',
+          name: 'Vosk Large Technical',
+          category: 'asr',
+          size_mb: 1800,
+          description: 'High accuracy technical transcription',
+          is_installed: false,
+          is_active: false,
+        },
+        {
+          id: 'whisper-base-en-ggml',
+          name: 'Whisper GGML Base',
+          category: 'asr',
+          size_mb: 148,
+          description: 'Quantized Whisper.cpp model',
+          is_installed: false,
+          is_active: false,
+        },
+        {
+          id: 'minicpm-v-2_6',
+          name: 'MiniCPM-V 2.6 Desk Companion',
+          category: 'vision',
+          size_mb: 5800,
+          description: 'Local multimodal visual companion',
+          is_installed: false,
+          is_active: false,
+        },
+      ] as unknown as T;
+
+    case 'get_model_status':
+      return { status: 'installed' } as unknown as T;
+
+    case 'set_active_model':
+    case 'warmup_model':
+      return 'Model successfully warmed up' as unknown as T;
+
+    case 'get_proactive_suggestions':
+      return [
+        {
+          id: 'sug_welcome',
+          title: 'Review System Readiness',
+          description: 'All 10 ambient assistant subsystems are active and verified under Revision 3.8.',
+          source: 'execution',
+          action_goal: 'Check system statistics and active windows',
+          urgency: 'low',
+          created_at_utc: new Date().toISOString(),
+          ttl_seconds: 300,
+        },
+      ] as unknown as T;
+
+    case 'dismiss_suggestion':
+      return true as unknown as T;
+
+    case 'accept_suggestion':
+      return 'Check system statistics and active windows' as unknown as T;
+
+    case 'get_pet_state':
+      return {
+        mood: 'happy',
+        speech_bubble: 'Dex is ready! How can I assist you?',
+        last_reaction_utc: new Date().toISOString(),
+      } as unknown as T;
+
+    case 'set_pet_mood':
+    case 'set_pet_speech_bubble':
+      return undefined as unknown as T;
+
+    case 'get_voice_state':
+      return { state: 'idle', session_type: 'none' } as unknown as T;
+
+    case 'get_dictionary':
+      return [] as unknown as T;
+
+    case 'get_language_profile':
+      return {
+        dev_case_mode: 'auto',
+        remove_fillers: true,
+        spoken_punctuation: true,
+        auto_capitalize: true,
+        language: 'en',
+      } as unknown as T;
+
+    default:
+      return null as unknown as T;
+  }
+}
+
+export async function safeListen<T>(event: string, handler: (event: { payload: T }) => void): Promise<UnlistenFn> {
+  if (isTauri()) {
+    try {
+      return await tauriListen<T>(event, handler);
+    } catch (err) {
+      console.warn(`[Tauri Event Listener] Failed to subscribe to '${event}':`, err);
+      return () => {};
+    }
+  }
+
+  // In browser, return no-op unlisten
+  return () => {};
+}

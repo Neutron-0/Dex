@@ -2,7 +2,7 @@
 
 import { create } from 'zustand';
 import { Execution, ExecutionEvent, ExecutionPlan, ExecutionStatus, ExecutionStep, StepStatus } from '../types/execution';
-import { tauriService } from '../services/tauri';
+import { tauriService, isTauri } from '../services/tauri';
 
 interface ExecutionStoreState {
   currentExecution: Execution | null;
@@ -39,8 +39,66 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
           steps: [],
         },
       }));
+
+      // In browser mock mode, simulate realistic plan progression
+      if (!isTauri()) {
+        const step1: ExecutionStep = {
+          id: 'step_1',
+          step_number: 1,
+          plan_version: 1,
+          intent: `Analyze context and inspect parameters for: "${goal}"`,
+          thought: 'Verifying environment capabilities and active workspace',
+          tool_name: 'inspect_environment',
+          dependencies: [],
+          status: 'success',
+          requires_approval: false,
+          observation_summary: 'Target process and environment resolved safely.',
+          started_at_ms: Date.now(),
+          completed_at_ms: Date.now() + 50,
+        };
+        const step2: ExecutionStep = {
+          id: 'step_2',
+          step_number: 2,
+          plan_version: 1,
+          intent: 'Execute native operation and synthesize findings',
+          thought: 'Executing requested system stats query',
+          tool_name: 'get_system_stats',
+          dependencies: [{ prerequisite_step_id: 'step_1', dependency_type: 'control_flow' }],
+          status: 'success',
+          requires_approval: false,
+          observation_summary: 'Action executed successfully with zero latency regression.',
+          started_at_ms: Date.now() + 60,
+          completed_at_ms: Date.now() + 120,
+        };
+
+        setTimeout(() => {
+          get().processEvent({
+            type: 'PlanCreated',
+            payload: {
+              execution_id: executionId,
+              plan: {
+                version: 1,
+                goal,
+                steps: [step1, step2],
+                created_at_ms: Date.now(),
+              },
+              timestamp_ms: Date.now(),
+            },
+          });
+          get().processEvent({
+            type: 'ExecutionCompleted',
+            payload: {
+              execution_id: executionId,
+              final_answer: `Task completed: "${goal}". All 2 planned steps succeeded.`,
+              total_duration_ms: 320,
+              timestamp_ms: Date.now(),
+            },
+          });
+        }, 400);
+      }
+
       return executionId;
-    } catch (e: any) {
+    } catch (e: unknown) {
       set({ status: 'failed', isExecuting: false });
       throw e;
     }

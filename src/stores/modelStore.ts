@@ -1,8 +1,7 @@
 //! Model Management Zustand Store
 
 import { create } from 'zustand';
-import { invoke } from '@tauri-apps/api/core';
-import { listen } from '@tauri-apps/api/event';
+import { safeInvoke, safeListen } from '../services/tauriBridge';
 import type { ModelDownloadProgress, ModelSpec } from '../types/models';
 
 interface ModelStoreState {
@@ -21,22 +20,18 @@ interface ModelStoreState {
 
 export const useModelStore = create<ModelStoreState>((set, get) => {
   // Listen for background download progress events
-  try {
-    void listen<ModelDownloadProgress>('models:download_progress', (event) => {
-      const { model_id, percent } = event.payload;
-      set((state) => ({
-        downloadProgress: {
-          ...state.downloadProgress,
-          [model_id]: percent,
-        },
-      }));
-      if (percent >= 100) {
-        void get().fetchModels();
-      }
-    });
-  } catch (err: unknown) {
-    console.warn('Tauri event listener not available:', err);
-  }
+  void safeListen<ModelDownloadProgress>('models:download_progress', (event) => {
+    const { model_id, percent } = event.payload;
+    set((state) => ({
+      downloadProgress: {
+        ...state.downloadProgress,
+        [model_id]: percent,
+      },
+    }));
+    if (percent >= 100) {
+      void get().fetchModels();
+    }
+  });
 
   return {
     models: [],
@@ -47,7 +42,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => {
     fetchModels: async () => {
       try {
         set({ isLoading: true });
-        const models = await invoke<ModelSpec[]>('list_models');
+        const models = await safeInvoke<ModelSpec[]>('list_models');
         set({ models, isLoading: false, error: null });
       } catch (err: unknown) {
         set({ error: String(err), isLoading: false });
@@ -56,7 +51,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => {
 
     setActiveModel: async (modelId: string) => {
       try {
-        await invoke('set_active_model', { modelId });
+        await safeInvoke('set_active_model', { modelId });
         await get().fetchModels();
       } catch (err: unknown) {
         set({ error: String(err) });
@@ -68,7 +63,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => {
         set((state) => ({
           downloadProgress: { ...state.downloadProgress, [modelId]: 1 },
         }));
-        await invoke('download_model', { modelId });
+        await safeInvoke('download_model', { modelId });
         await get().fetchModels();
       } catch (err: unknown) {
         set({ error: String(err) });
@@ -77,7 +72,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => {
 
     cancelDownload: async (modelId: string) => {
       try {
-        await invoke('cancel_model_download', { modelId });
+        await safeInvoke('cancel_model_download', { modelId });
         set((state) => {
           const updated = { ...state.downloadProgress };
           delete updated[modelId];
@@ -90,7 +85,7 @@ export const useModelStore = create<ModelStoreState>((set, get) => {
     },
 
     warmupModel: async (modelId: string) => {
-      return await invoke<string>('warmup_model', { modelId });
+      return await safeInvoke<string>('warmup_model', { modelId });
     },
   };
 });
