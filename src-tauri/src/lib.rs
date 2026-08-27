@@ -11,6 +11,7 @@ pub mod native;
 pub mod onboarding;
 pub mod personalization;
 pub mod privacy;
+pub mod proactive;
 pub mod state;
 pub mod tools;
 pub mod voice;
@@ -25,6 +26,7 @@ use models::ModelManager;
 use onboarding::OnboardingManager;
 use personalization::PersonalizationManager;
 use privacy::PrivacyGate;
+use proactive::ProactiveEngine;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::{Emitter, Manager};
@@ -47,6 +49,9 @@ pub fn run() {
     // Context & Personalization Subsystems
     let context_engine = Arc::new(ContextEngine::new());
     let personalization_manager = Arc::new(PersonalizationManager::new());
+
+    // Proactive Assistance Subsystem
+    let proactive_engine = Arc::new(ProactiveEngine::new());
 
     // Activity & Attention Subsystems
     let activity_bus = Arc::new(ActivityBus::new(256));
@@ -75,6 +80,7 @@ pub fn run() {
     let context_state = context_engine.clone();
     let personalization_state = personalization_manager.clone();
     let model_state = model_manager.clone();
+    let proactive_state = proactive_engine.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -88,6 +94,7 @@ pub fn run() {
         .manage(context_state)
         .manage(personalization_state)
         .manage(model_state)
+        .manage(proactive_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let runtime_state = app.state::<ExecutionRuntime>();
@@ -98,6 +105,7 @@ pub fn run() {
             let app_dedup = deduplicator.clone();
             let app_policy = attention_policy.clone();
             let app_diag = diagnostics.clone();
+            let app_proactive = proactive_engine.clone();
 
             // Background event bridge: Rust broadcast channels -> Tauri webview event streams
             tauri::async_runtime::spawn(async move {
@@ -124,9 +132,13 @@ pub fn run() {
                             let was_suppressed = matches!(decision, AttentionDecision::ActivityOnly);
                             app_diag.record_decision(explanation, was_suppressed);
 
-                            // 6. Emit Activity and Attention IPC events
+                            // 6. Evaluate Proactive Suggestions & Pet Reaction
+                            app_proactive.process_activity(&deduped, snap.current_mode);
+
+                            // 7. Emit Activity, Attention, and Pet state IPC events
                             let _ = app_handle.emit("activity:event", &deduped);
                             let _ = app_handle.emit("attention:decision", &decision);
+                            let _ = app_handle.emit("pet:state", &app_proactive.get_pet_state());
                         }
                     }
                 }
@@ -138,6 +150,7 @@ pub fn run() {
             let bus_timeline = timeline_store.clone();
             let bus_policy = attention_policy.clone();
             let bus_diag = diagnostics.clone();
+            let bus_proactive = proactive_engine.clone();
             tauri::async_runtime::spawn(async move {
                 while let Ok(item) = bus_rx.recv().await {
                     bus_timeline.record(item.clone());
@@ -149,8 +162,11 @@ pub fn run() {
                     );
                     let was_suppressed = matches!(decision, AttentionDecision::ActivityOnly);
                     bus_diag.record_decision(explanation, was_suppressed);
+                    bus_proactive.process_activity(&item, snap.current_mode);
+
                     let _ = app_handle_act.emit("activity:event", &item);
                     let _ = app_handle_act.emit("attention:decision", &decision);
+                    let _ = app_handle_act.emit("pet:state", &bus_proactive.get_pet_state());
                 }
             });
 
@@ -240,6 +256,12 @@ pub fn run() {
             commands::models::warmup_model,
             commands::models::download_model,
             commands::models::cancel_model_download,
+            commands::proactive::get_proactive_suggestions,
+            commands::proactive::dismiss_suggestion,
+            commands::proactive::accept_suggestion,
+            commands::proactive::get_pet_state,
+            commands::proactive::set_pet_mood,
+            commands::proactive::set_pet_speech_bubble,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dex application");

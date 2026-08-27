@@ -1,9 +1,10 @@
 // Sidebar Navigation Component
 
-import React from 'react';
-import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compass, Cpu } from 'lucide-react';
+import React, { useEffect } from 'react';
+import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compass, Cpu, MessageCircle } from 'lucide-react';
 import { PetCanvas } from '../features/pet/PetCanvas';
 import { usePetStore } from '../stores/petStore';
+import { useProactiveStore } from '../stores/proactiveStore';
 
 export type TabType = 'chat' | 'graph' | 'timeline' | 'agents' | 'context' | 'models' | 'memory' | 'settings' | 'diagnostics';
 
@@ -14,6 +15,18 @@ interface SidebarProps {
 
 export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
   const mood = usePetStore((s) => s.mood);
+  const setStoreMood = usePetStore((s) => s.setMood);
+  const { petState, fetchPetState } = useProactiveStore();
+
+  useEffect(() => {
+    void fetchPetState();
+  }, [fetchPetState]);
+
+  useEffect(() => {
+    if (petState.mood && petState.mood !== mood) {
+      setStoreMood(petState.mood as any);
+    }
+  }, [petState.mood, mood, setStoreMood]);
 
   return (
     <div className="w-64 bg-[#11121c] border-r border-[#1e2030] flex flex-col justify-between p-3 select-none">
@@ -22,6 +35,15 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
         {/* Character Card */}
         <div className="p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] flex flex-col items-center justify-center text-center shadow-lg relative overflow-hidden">
           <div className="absolute -top-6 -right-6 w-24 h-24 bg-violet-600/10 rounded-full blur-xl pointer-events-none" />
+
+          {/* Living Speech Bubble */}
+          {petState.speech_bubble && (
+            <div className="mb-2 px-2.5 py-1 rounded-xl bg-violet-600/25 border border-violet-500/40 text-[11px] text-violet-200 font-medium animate-bounce flex items-center gap-1 shadow-md">
+              <MessageCircle className="w-3 h-3 text-violet-300 shrink-0" />
+              <span className="truncate max-w-[170px]">{petState.speech_bubble}</span>
+            </div>
+          )}
+
           <PetCanvas size={110} />
           <div className="mt-1">
             <h2 className="text-sm font-bold text-gray-100 flex items-center justify-center gap-1.5">
@@ -29,7 +51,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
               <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
             </h2>
             <p className="text-[10px] text-violet-300/80 capitalize font-mono tracking-wider">
-              {mood}
+              {petState.mood || mood}
             </p>
           </div>
         </div>
@@ -148,10 +170,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
 
       {/* Footer Info */}
       <div className="p-2.5 rounded-xl bg-[#151624] border border-[#202235] text-[10px] text-gray-500 flex items-center justify-between">
-        <span className="font-mono">v0.2.0 (Phase 9)</span>
+        <span className="font-mono">v0.2.0 (Phase 10)</span>
         <span className="text-violet-400 flex items-center gap-1">
           <span className="w-1.5 h-1.5 rounded-full bg-violet-400" />
-          Model Ready
+          Proactive Active
         </span>
       </div>
     </div>

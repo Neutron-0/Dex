@@ -6,6 +6,7 @@ import { useExecutionStore } from '../../stores/executionStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { StepCard } from './StepCard';
 import { ApprovalModal } from './ApprovalModal';
+import { ProactiveSuggestionsFeed } from '../proactive/ProactiveSuggestionsFeed';
 import { Send, Sparkles, Terminal, HardDrive, Eye, Activity, Mic, MicOff, Bot } from 'lucide-react';
 
 export const ChatView: React.FC = () => {
@@ -76,6 +77,9 @@ export const ChatView: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full bg-[#0e0f17] text-gray-200">
+      {/* Proactive Suggestions Feed */}
+      <ProactiveSuggestionsFeed />
+
       {/* Transcript List */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4">
         {messages.map((msg) => (
@@ -118,50 +122,70 @@ export const ChatView: React.FC = () => {
               )}
 
               {/* Message Text */}
-              {msg.content && (
-                <p className="whitespace-pre-wrap">{msg.content}</p>
-              )}
+              <div className="whitespace-pre-wrap">{msg.content}</div>
+
+              {/* Timestamp */}
+              <div className="text-[9px] text-gray-400/70 mt-1 text-right">
+                {new Date(msg.timestamp).toLocaleTimeString([], {
+                  hour: '2-digit',
+                  minute: '2-digit',
+                })}
+              </div>
             </div>
           </div>
         ))}
+
+        {isExecuting && (
+          <div className="flex items-center gap-2 text-xs text-violet-400 p-2 font-mono">
+            <span className="w-2 h-2 rounded-full bg-violet-400 animate-ping" />
+            <span>Dex execution engine is synthesizing steps...</span>
+          </div>
+        )}
+
         <div ref={messagesEndRef} />
       </div>
 
-      {/* Quick Prompts */}
-      <div className="px-4 py-2 border-t border-[#1e2030] flex items-center gap-2 overflow-x-auto text-[11px]">
-        <span className="text-gray-500 shrink-0 font-medium">Try:</span>
-        <button
-          onClick={() => handleQuickPrompt('What is my system memory and CPU usage?')}
-          className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#181927] hover:bg-[#222438] text-gray-300 border border-[#282a40] transition-colors shrink-0"
-        >
-          <Activity className="w-3 h-3 text-violet-400" />
-          System Stats
-        </button>
-        <button
-          onClick={() => handleQuickPrompt('List files in current directory')}
-          className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#181927] hover:bg-[#222438] text-gray-300 border border-[#282a40] transition-colors shrink-0"
-        >
-          <HardDrive className="w-3 h-3 text-blue-400" />
-          List Files
-        </button>
-        <button
-          onClick={() => handleQuickPrompt('Take a screenshot of my screen')}
-          className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#181927] hover:bg-[#222438] text-gray-300 border border-[#282a40] transition-colors shrink-0"
-        >
-          <Eye className="w-3 h-3 text-amber-400" />
-          Screenshot
-        </button>
-        <button
-          onClick={() => handleQuickPrompt('What windows are currently open?')}
-          className="flex items-center gap-1 px-2.5 py-1 rounded-full bg-[#181927] hover:bg-[#222438] text-gray-300 border border-[#282a40] transition-colors shrink-0"
-        >
-          <Terminal className="w-3 h-3 text-emerald-400" />
-          Windows
-        </button>
-      </div>
+      {/* Suggested Quick Capabilities / Prompts */}
+      {messages.length <= 1 && (
+        <div className="px-4 py-2 border-t border-[#1e2030] bg-[#11121c] flex items-center gap-2 overflow-x-auto select-none shrink-0">
+          <button
+            onClick={() => handleQuickPrompt('Check CPU and memory stats')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
+          >
+            <Activity className="w-3 h-3 text-cyan-400" />
+            <span>System Stats</span>
+          </button>
 
-      {/* Input Box */}
-      <div className="p-4 border-t border-[#1e2030] bg-[#11121c]">
+          <button
+            onClick={() => handleQuickPrompt('Take a screenshot of the desktop')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
+          >
+            <Eye className="w-3 h-3 text-violet-400" />
+            <span>Screenshot</span>
+          </button>
+
+          <button
+            onClick={() => handleQuickPrompt('List open application windows')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
+          >
+            <HardDrive className="w-3 h-3 text-emerald-400" />
+            <span>List Windows</span>
+          </button>
+
+          <button
+            onClick={() =>
+              handleQuickPrompt('Search files in project directory for "main"')
+            }
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
+          >
+            <Terminal className="w-3 h-3 text-amber-400" />
+            <span>Search Files</span>
+          </button>
+        </div>
+      )}
+
+      {/* Input Form */}
+      <div className="p-3 border-t border-[#1e2030] bg-[#11121c]">
         <form onSubmit={handleSubmit} className="flex items-center gap-2">
           <input
             type="text"

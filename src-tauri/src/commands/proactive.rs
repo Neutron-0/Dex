@@ -1,0 +1,58 @@
+//! Tauri IPC Command Handlers for Proactive Assistance & Pet Presence
+
+use crate::proactive::{PetPresenceState, ProactiveEngine, ProactiveSuggestion};
+use std::sync::Arc;
+use tauri::State;
+
+#[tauri::command]
+pub async fn get_proactive_suggestions(
+    engine: State<'_, Arc<ProactiveEngine>>,
+) -> Result<Vec<ProactiveSuggestion>, String> {
+    Ok(engine.get_suggestions())
+}
+
+#[tauri::command]
+pub async fn dismiss_suggestion(
+    suggestion_id: String,
+    engine: State<'_, Arc<ProactiveEngine>>,
+) -> Result<bool, String> {
+    Ok(engine.dismiss_suggestion(&suggestion_id))
+}
+
+#[tauri::command]
+pub async fn accept_suggestion(
+    suggestion_id: String,
+    engine: State<'_, Arc<ProactiveEngine>>,
+) -> Result<Option<String>, String> {
+    let suggestions = engine.get_suggestions();
+    let target = suggestions.iter().find(|s| s.id == suggestion_id);
+    let goal = target.and_then(|s| s.action_goal.clone());
+
+    engine.dismiss_suggestion(&suggestion_id);
+    Ok(goal)
+}
+
+#[tauri::command]
+pub async fn get_pet_state(
+    engine: State<'_, Arc<ProactiveEngine>>,
+) -> Result<PetPresenceState, String> {
+    Ok(engine.get_pet_state())
+}
+
+#[tauri::command]
+pub async fn set_pet_mood(
+    mood: String,
+    engine: State<'_, Arc<ProactiveEngine>>,
+) -> Result<(), String> {
+    engine.set_pet_mood(&mood);
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn set_pet_speech_bubble(
+    bubble: Option<String>,
+    engine: State<'_, Arc<ProactiveEngine>>,
+) -> Result<(), String> {
+    engine.set_speech_bubble(bubble);
+    Ok(())
+}

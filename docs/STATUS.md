@@ -6,17 +6,15 @@
 
 ## 1. What is Fully Working & Verified
 
+* **Proactive Assistance & Pet Presence (`src-tauri/src/proactive/`, `src/features/pet/`, `src/features/proactive/`) [Phase 10 Complete & Verified]**:
+  - `ProactiveEngine`: Milestone rule matcher, 60s cooldown enforcement, Attention Mode gating (suppressed in DND), and non-destructive suggestion dispatch.
+  - `PetPresenceState`: Living vector wisp with dynamic moods (`celebrating`, `working`, `thinking`, `alert`, `idle`) and reactive speech bubbles.
+  - `ProactiveSuggestionsFeed`: Interactive suggestion banner in ChatView with Accept and Dismiss actions.
+  - Automated test suite: 5/5 tests passing in `proactive_tests.rs` (81 total tests across 11 test suites).
 * **Hands-Free & Model Management (`src-tauri/src/models/`, `src-tauri/src/voice/`) [Phase 9 Complete & Verified]**:
-  - `ModelCatalog`: Authoritative registry of standard local models (Vosk Small/Large, Whisper GGML Base/Small, MiniCPM-V 2.6).
-  - `ModelManager`: Local filesystem inspection, async download progress tracking (`models:download_progress`), cancellation handles, warmup readiness validation, and active engine switcher.
-  - `DictationMode::Continuous`: Hands-free continuous voice interaction with non-teardown VAD auto-segmentation.
-  - `ModelManagementView`: React UI projection with category filtering, live progress bar, active engine badges, and one-click download/warmup.
-  - Automated test suite: 6/6 tests passing in `model_tests.rs` (76 total tests across 10 test suites).
+  - `ModelCatalog`, `ModelManager`, `DictationMode::Continuous` (continuous VAD auto-segmentation), `ModelManagementView`.
 * **Personalization & Context Engine (`src-tauri/src/context/`, `src-tauri/src/personalization/`) [Phase 8 Complete & Verified]**:
-  - `Win32ContextCollector`: Native Win32 foreground window, process ID, and git workspace discovery guarded by `PrivacyGate`.
-  - `ContextSnapshot`: Immutable, TTL-bounded ($5\text{s}$) context container preventing stale context re-use.
-  - `PersonalizationManager`: Declarative `AppStyleMapping` persisted in `%APPDATA%/Dex/personalization.json`.
-  - `DictationFormatter`: Dynamic context-aware casing resolution (`DevCaseMode::Auto`).
+  - `Win32ContextCollector`, `ContextSnapshot`, `PersonalizationManager`, `DictationFormatter` (`DevCaseMode::Auto`), `ContextInspectorView`.
 * **Privacy, Onboarding & Security Hardening (`src-tauri/src/privacy/`, `src-tauri/src/onboarding/`) [Phase 7 Complete & Verified]**:
   - `PrivacyGate`, `DataEgressPolicy`, `SecretRedactor`, `CapabilityResolver`, and `OnboardingWizard`.
 * **External Agent Awareness (`src-tauri/src/agents/`) [Phase 6 Complete & Verified]**:
@@ -36,7 +34,7 @@
 
 ## 2. Next Implementation Phases
 
-* **Phase 10 (Proactive Assistance & Pet Presence — P2)**.
+* **Phase 11 (Hardening, End-to-End Release & Final Polish — P2)**.
 
 ---
 
