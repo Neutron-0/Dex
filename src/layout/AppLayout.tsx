@@ -6,6 +6,7 @@ import { ChatView } from '../features/chat/ChatView';
 import { ExecutionGraph } from '../features/graph/ExecutionGraph';
 import { ActivityTimeline } from '../features/timeline/ActivityTimeline';
 import { AgentMonitorView } from '../features/agents/AgentMonitorView';
+import { ContextInspectorView } from '../features/context/ContextInspectorView';
 import { MemoryView } from '../features/memory/MemoryView';
 import { AttentionDiagnostics } from '../features/attention/AttentionDiagnostics';
 import { SettingsView } from '../features/settings/SettingsView';
@@ -44,6 +45,8 @@ export const AppLayout: React.FC = () => {
                 ? 'Activity Timeline'
                 : activeTab === 'agents'
                 ? 'Coding Agent Observation'
+                : activeTab === 'context'
+                ? 'Context Engine & Grounding'
                 : activeTab}
             </span>
 
@@ -109,6 +112,8 @@ export const AppLayout: React.FC = () => {
             <ActivityTimeline />
           ) : activeTab === 'agents' ? (
             <AgentMonitorView />
+          ) : activeTab === 'context' ? (
+            <ContextInspectorView />
           ) : activeTab === 'memory' ? (
             <MemoryView />
           ) : activeTab === 'diagnostics' ? (

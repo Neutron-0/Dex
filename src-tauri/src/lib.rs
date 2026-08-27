@@ -4,9 +4,11 @@ pub mod activity;
 pub mod agents;
 pub mod attention;
 pub mod commands;
+pub mod context;
 pub mod engine;
 pub mod native;
 pub mod onboarding;
+pub mod personalization;
 pub mod privacy;
 pub mod state;
 pub mod tools;
@@ -16,8 +18,10 @@ use activity::{ActivityBus, ActivityDeduplicator, ActivityNormalizer, TimelineSt
 use agents::AgentMonitor;
 use attention::{AttentionDecision, AttentionDiagnostics, AttentionPolicy};
 use commands::voice::VoicePipelineHandle;
+use context::ContextEngine;
 use engine::ExecutionRuntime;
 use onboarding::OnboardingManager;
+use personalization::PersonalizationManager;
 use privacy::PrivacyGate;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -34,6 +38,10 @@ pub fn run() {
     // Privacy & Onboarding Subsystems
     let privacy_gate = Arc::new(PrivacyGate::new());
     let onboarding_manager = Arc::new(OnboardingManager::new());
+
+    // Context & Personalization Subsystems
+    let context_engine = Arc::new(ContextEngine::new());
+    let personalization_manager = Arc::new(PersonalizationManager::new());
 
     // Activity & Attention Subsystems
     let activity_bus = Arc::new(ActivityBus::new(256));
@@ -59,6 +67,8 @@ pub fn run() {
     let agent_monitor_state = agent_monitor.clone();
     let privacy_state = privacy_gate.clone();
     let onboarding_state = onboarding_manager.clone();
+    let context_state = context_engine.clone();
+    let personalization_state = personalization_manager.clone();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -69,6 +79,8 @@ pub fn run() {
         .manage(agent_monitor_state)
         .manage(privacy_state)
         .manage(onboarding_state)
+        .manage(context_state)
+        .manage(personalization_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let runtime_state = app.state::<ExecutionRuntime>();
@@ -208,6 +220,11 @@ pub fn run() {
             commands::onboarding::complete_onboarding,
             commands::onboarding::get_environment_report,
             commands::onboarding::reset_onboarding,
+            commands::context::get_context_snapshot,
+            commands::context::invalidate_context,
+            commands::personalization::get_personalization_profile,
+            commands::personalization::update_personalization_profile,
+            commands::personalization::set_app_style_mapping,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dex application");

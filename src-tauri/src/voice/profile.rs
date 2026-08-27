@@ -12,7 +12,7 @@ pub struct LanguageProfile {
     pub remove_fillers: bool,
     /// Auto-capitalize first letter of sentences
     pub auto_capitalize: bool,
-    /// Developer mode identifier formatting (None, CamelCase, SnakeCase)
+    /// Developer mode identifier formatting (None, CamelCase, SnakeCase, Auto)
     pub dev_case_mode: DevCaseMode,
     /// Language code (default "en")
     pub language: String,
@@ -27,6 +27,20 @@ pub enum DevCaseMode {
     SnakeCase,
     KebabCase,
     PascalCase,
+    Auto,
+}
+
+impl DevCaseMode {
+    pub fn from_str_lenient(s: &str) -> Self {
+        match s.to_lowercase().as_str() {
+            "camel_case" | "camelcase" => Self::CamelCase,
+            "snake_case" | "snakecase" => Self::SnakeCase,
+            "kebab_case" | "kebabcase" => Self::KebabCase,
+            "pascal_case" | "pascalcase" => Self::PascalCase,
+            "auto" => Self::Auto,
+            _ => Self::Normal,
+        }
+    }
 }
 
 impl Default for LanguageProfile {

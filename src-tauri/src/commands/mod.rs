@@ -1,10 +1,12 @@
-//! Tauri IPC Command Handlers
+//! Tauri IPC Commands module root
 
 pub mod activity;
 pub mod agents;
 pub mod attention;
+pub mod context;
 pub mod execution;
 pub mod onboarding;
+pub mod personalization;
 pub mod privacy;
 pub mod settings;
 pub mod system;

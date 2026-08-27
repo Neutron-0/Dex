@@ -1,11 +1,11 @@
 // Sidebar Navigation Component
 
 import React from 'react';
-import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot } from 'lucide-react';
+import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compass } from 'lucide-react';
 import { PetCanvas } from '../features/pet/PetCanvas';
 import { usePetStore } from '../stores/petStore';
 
-export type TabType = 'chat' | 'graph' | 'timeline' | 'agents' | 'memory' | 'settings' | 'diagnostics';
+export type TabType = 'chat' | 'graph' | 'timeline' | 'agents' | 'context' | 'memory' | 'settings' | 'diagnostics';
 
 interface SidebarProps {
   activeTab: TabType;
@@ -85,6 +85,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
           </button>
 
           <button
+            onClick={() => setActiveTab('context')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
+              activeTab === 'context'
+                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
+                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
+            }`}
+          >
+            <Compass className="w-4 h-4 text-cyan-400" />
+            <span>Context & Styling</span>
+          </button>
+
+          <button
             onClick={() => setActiveTab('memory')}
             className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
               activeTab === 'memory'
@@ -124,10 +136,10 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
 
       {/* Footer Info */}
       <div className="p-2.5 rounded-xl bg-[#151624] border border-[#202235] text-[10px] text-gray-500 flex items-center justify-between">
-        <span className="font-mono">v0.2.0 (Phase 6)</span>
-        <span className="text-emerald-400 flex items-center gap-1">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-          Agent Aware
+        <span className="font-mono">v0.2.0 (Phase 8)</span>
+        <span className="text-cyan-400 flex items-center gap-1">
+          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+          Context Aware
         </span>
       </div>
     </div>

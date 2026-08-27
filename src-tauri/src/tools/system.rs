@@ -2,7 +2,9 @@
 
 use async_trait::async_trait;
 use serde_json::json;
+use crate::context::Win32ContextCollector;
 use crate::native::win32;
+use crate::privacy::{PrivacyGate, PurposeTag};
 use super::registry::{Tool, ToolCategory, ToolError, ToolOutput};
 
 pub struct SystemStatsTool;
@@ -84,5 +86,23 @@ impl Tool for TypeTextTool {
         let text = args.get("text").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'text'".into()))?;
         win32::type_text(text).map_err(ToolError::ExecutionFailed)?;
         Ok(ToolOutput::text(format!("Typed {} characters into active window", text.len())))
+    }
+}
+
+pub struct ActiveContextTool;
+#[async_trait]
+impl Tool for ActiveContextTool {
+    fn id(&self) -> &'static str { "get_active_context" }
+    fn name(&self) -> &'static str { "Get Active Context" }
+    fn description(&self) -> &'static str { "Inspect active foreground window, current application, and workspace directory." }
+    fn category(&self) -> ToolCategory { ToolCategory::System }
+    fn input_schema(&self) -> serde_json::Value { json!({ "type": "object", "properties": {} }) }
+    async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let gate = PrivacyGate::new();
+        let snapshot = Win32ContextCollector::collect(PurposeTag::DirectTool, &gate);
+        let app_name = snapshot.foreground_app.as_ref().map(|a| a.process_name.as_str()).unwrap_or("None");
+        let title = snapshot.window_title.as_deref().unwrap_or("None");
+        let summary = format!("Active App: {app_name}, Title: '{title}'");
+        Ok(ToolOutput::with_data(summary, serde_json::to_value(&snapshot).unwrap_or_default()))
     }
 }

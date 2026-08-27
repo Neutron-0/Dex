@@ -13,11 +13,12 @@ pub use registry::{Tool, ToolCategory, ToolDefinition, ToolError, ToolOutput, To
 pub fn create_default_tool_registry() -> ToolRegistry {
     let mut reg = ToolRegistry::new();
 
-    // System
+    // System & Context
     reg.register(Arc::new(system::SystemStatsTool));
     reg.register(Arc::new(system::ListWindowsTool));
     reg.register(Arc::new(system::FocusWindowTool));
     reg.register(Arc::new(system::TypeTextTool));
+    reg.register(Arc::new(system::ActiveContextTool));
 
     // Screen
     reg.register(Arc::new(screen::TakeScreenshotTool));
