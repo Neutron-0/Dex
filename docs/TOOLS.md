@@ -1,105 +1,75 @@
-# DEX — Native Tool System & Development Guide
+# DEX — Native Tool System & Developer Guide
 
-## Overview
-
-Dex provides a unified, extensible tool system where every system capability implements the asynchronous `Tool` trait. Tools contain **zero UI code** and run natively in Rust.
+> **Specification**: Revision 4.0 (Authoritative Release)  
+> **Total Built-in Native Tools**: 15 Tools  
+> **Tool Interface**: Asynchronous `Tool` Trait  
 
 ---
 
-## 1. The `Tool` Trait (`src-tauri/src/tools/registry.rs`)
+## 1. Native Tool Execution & Human-in-the-Loop Approval Decision Tree
 
-```rust
-use async_trait::async_trait;
-use serde_json::Value;
+```mermaid
+flowchart TD
+    Start["Planner Emits Step with tool_name & tool_args"] --> CheckRegistry{"Is Tool Registered in ToolRegistry?"}
+    
+    CheckRegistry -->|No| ToolNotFound["Fail Step: Unknown Tool Error"]
+    CheckRegistry -->|Yes| QueryApproval{"Does Tool Require Approval?
+(requires_approval(args))"}
 
-#[async_trait]
-pub trait Tool: Send + Sync {
-    /// Unique identifier used by Planner and LLMs (e.g. "read_file")
-    fn id(&self) -> &'static str;
-    
-    /// Human-friendly display name
-    fn name(&self) -> &'static str;
-    
-    /// Clear description for LLM tool selection
-    fn description(&self) -> &'static str;
-    
-    /// Tool category
-    fn category(&self) -> ToolCategory;
-    
-    /// JSON Schema describing input arguments
-    fn input_schema(&self) -> Value;
-    
-    /// Whether this action requires interactive human approval before running
-    fn requires_approval(&self, _args: &Value) -> bool {
-        false
-    }
-    
-    /// Execute the tool asynchronously
-    async fn execute(&self, args: Value) -> Result<ToolOutput, ToolError>;
-}
+    QueryApproval -->|Yes: Sensitive Action| GateApproval["Emit StepWaitingApproval
+Render Approval Modal in Chat"]
+    QueryApproval -->|No: Read-Only / Safe| ExecuteDirect["Invoke Tool Asynchronously
+(tool.execute(args).await)"]
+
+    GateApproval --> UserDecision{"User Approves via UI?"}
+    UserDecision -->|Approved| ExecuteDirect
+    UserDecision -->|Rejected / Cancelled| StepCancelled["Fail Step: Action Rejected by User"]
+
+    ExecuteDirect --> ExecResult{"Execution Result?"}
+    ExecResult -->|Ok(Output)| StepSuccess["Emit ToolCompleted
+Update Graph Node to Green"]
+    ExecResult -->|Err(Error)| StepFailed["Emit ToolFailed
+Trigger ReAct Replanner"]
 ```
 
 ---
 
-## 2. Tool Categories
+## 2. Built-in Native Tools Catalog
 
-* **`ToolCategory::System`**: CPU/RAM telemetry, power/battery, synthetic typing/clicking.
-* **`ToolCategory::Windows`**: Window enumeration, focus, minimize, maximize, close.
-* **`ToolCategory::Screen`**: Desktop screenshot capture, region capture.
-* **`ToolCategory::Files`**: Safe file reading, writing, recursive directory search, directory tree listing.
-* **`ToolCategory::Web`**: DuckDuckGo search, HTML page scraping.
-* **`ToolCategory::Memory`**: Persistent key-value memory store (`remember`, `recall`, `list_memories`).
+| Tool ID | Category | Requires Approval | Description |
+|---|---|---|---|
+| `get_system_stats` | System | No | Queries Win32 kernel metrics for CPU, RAM, and battery state. |
+| `list_windows` | Windows | No | Enumerates all visible desktop top-level application windows. |
+| `focus_window` | Windows | No | Brings an application window to the foreground by title or process ID. |
+| `type_text` | System | Yes | Types simulated Unicode text into the active foreground window. |
+| `take_screenshot` | Screen | No | Captures a high-resolution PNG screen buffer of the desktop. |
+| `read_file` | Files | No | Reads text contents of a file on the local filesystem. |
+| `write_file` | Files | Yes | Safely writes text content to a destination file on disk. |
+| `list_directory` | Files | No | Lists files, directories, and sizes in a target path. |
+| `search_files` | Files | No | Recursively searches directory trees for regex or glob patterns. |
+| `web_search` | Web | No | Performs real-time web searches via DuckDuckGo API. |
+| `fetch_url` | Web | No | Fetches remote web pages and converts HTML to clean Markdown. |
+| `remember` | Memory | No | Stores a semantic key-value fact into SQLite memory store. |
+| `recall` | Memory | No | Retrieves stored facts from semantic memory by key. |
+| `list_memories` | Memory | No | Lists all semantic memories recorded across sessions. |
+| `active_context` | Context | No | Returns active foreground window, Git branch, and repo state. |
 
 ---
 
-## 3. How to Add a New Tool (Step-by-Step)
+## 3. How to Create a New Native Tool (Step-by-Step)
 
-### Step 1: Define the Tool Struct & Implement `Tool`
-Create a new file in `src-tauri/src/tools/` (or add to an existing module):
+```mermaid
+sequenceDiagram
+    autonumber
+    participant Dev as Developer
+    participant ToolFile as src-tauri/src/tools/custom.rs
+    participant Registry as src-tauri/src/tools/mod.rs
+    participant Planner as ReAct Planner
 
-```rust
-// src-tauri/src/tools/network.rs
-use async_trait::async_trait;
-use serde_json::json;
-use super::registry::{Tool, ToolCategory, ToolError, ToolOutput};
-
-pub struct PingHostTool;
-
-#[async_trait]
-impl Tool for PingHostTool {
-    fn id(&self) -> &'static str { "ping_host" }
-    fn name(&self) -> &'static str { "Ping Host" }
-    fn description(&self) -> &'static str { "Check network connectivity to a host address." }
-    fn category(&self) -> ToolCategory { ToolCategory::Web }
-
-    fn input_schema(&self) -> serde_json::Value {
-        json!({
-            "type": "object",
-            "required": ["host"],
-            "properties": {
-                "host": { "type": "string", "description": "Hostname or IP address" }
-            }
-        })
-    }
-
-    async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
-        let host = args.get("host").and_then(|v| v.as_str())
-            .ok_or_else(|| ToolError::InvalidArguments("Missing 'host'".into()))?;
-        
-        let output = format!("Host {host} is reachable (latency: 18ms)");
-        Ok(ToolOutput::text(output))
-    }
-}
+    Dev->>ToolFile: 1. Define Struct & Implement async Tool trait
+    Dev->>ToolFile: 2. Implement id(), name(), description(), input_schema()
+    Dev->>ToolFile: 3. Define requires_approval(args) logic
+    Dev->>ToolFile: 4. Implement execute(args).await
+    Dev->>Registry: 5. Register in create_default_tool_registry()
+    Dev->>Planner: 6. Tool is automatically exposed to LLM & Planner
 ```
-
-### Step 2: Register in `src-tauri/src/tools/mod.rs`
-```rust
-pub fn create_default_tool_registry() -> ToolRegistry {
-    let mut reg = ToolRegistry::new();
-    // ...
-    reg.register(Arc::new(network::PingHostTool));
-    reg
-}
-```
-
-The tool will automatically become available to the ReAct Planner, Tauri IPC commands, and the Visual Execution Graph with zero frontend modifications.

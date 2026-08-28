@@ -1,50 +1,39 @@
-# DEX — Attention Subsystem (Phase 5)
+# DEX — Attention Policy & Interruption Management
 
-> **Module Location**: `src-tauri/src/attention/`
-> **Authoritative Specification**: Revision 3.8
-
----
-
-## 1. Attention Policy & User Modes
-
-`AttentionPolicy` evaluates normalized activities against the active `AttentionMode` and category cooldowns to decide the appropriate level of interruption:
-
-$$\text{ActivityItem} \longrightarrow \text{AttentionPolicy} \longrightarrow \text{AttentionDecision} + \text{DecisionExplanation}$$
-
-### Attention Modes
-
-| Mode | Allowed Interruption Level | Behavior |
-|---|---|---|
-| **Normal** | Adaptive Notifications + Cooldowns | Info $\rightarrow$ Timeline; Milestone $\rightarrow$ Pet reaction; Completed $\rightarrow$ Speech bubble; Failed $\rightarrow$ Notification; Approval $\rightarrow$ Modal + Banner. |
-| **Focused** | High-Priority Milestones Only | Info/Progress $\rightarrow$ Timeline; Completed $\rightarrow$ Subtle pet reaction; Errors/Approvals $\rightarrow$ Notification. |
-| **Silent** | Visual Projections Only | Suppresses audio and banners; Pet reacts to approval requests only. |
-| **Do Not Disturb (DND)** | Critical Alarms Only | Complete ambient silence; Critical alarms only. |
+> **Specification**: Revision 4.0 (Authoritative Release)  
+> **Subsystem**: `src-tauri/src/attention/`  
+> **Modes**: `Normal`, `Focused`, `Silent`, `DoNotDisturb`  
 
 ---
 
-## 2. Notification Cooldowns & Over-Notification Prevention
+## 1. Attention Policy State Machine & Interruption Rules
 
-- **Per-Category Cooldown Window**: 5000 ms default.
-- **Downgrade Path**: Repeated failure or completion events within the cooldown window are automatically downgraded:
-  $$\text{Notification} \longrightarrow \text{Pet Reaction / Speech Bubble} \longrightarrow \text{Timeline Only}$$
+```mermaid
+stateDiagram-v2
+    [*] --> Normal
 
----
+    Normal --> Focused : User Enters Deep Work / High Activity
+    Focused --> DoNotDisturb : User Sets DND / Screen Sharing
+    DoNotDisturb --> Silent : Timer / Cooldown Expired
+    Silent --> Normal : Manual Reset / Idle State
 
-## 3. Approval Security Override (Non-Bypassable)
+    state Normal {
+        [*] --> DeliverAllNotifications
+        DeliverAllNotifications : Allow System, Agent, and Execution Alerts
+    }
 
-> [!IMPORTANT]
-> **Attention MUST NOT control security.**
+    state Focused {
+        [*] --> FilterLowPriority
+        FilterLowPriority : Suppress Info-level events; Allow Errors & Warnings
+    }
 
-- When an execution step requires user approval, the **Execution Engine pauses authoritatively**.
-- `AttentionMode::Silent` or `DoNotDisturb` silences system notification sounds/banners, but **NEVER allows execution to bypass human authorization**.
-- Approval resolution remains strictly authoritative on the `ExecutionRuntime` and `ApprovalController`.
+    state DoNotDisturb {
+        [*] --> SuppressAllExceptSecurity
+        SuppressAllExceptSecurity : Block all alerts; Log to Timeline Only; Allow Security Approvals
+    }
 
----
-
-## 4. Developer Diagnostics (`src-tauri/src/attention/diagnostics.rs`)
-
-Developer telemetry tracking:
-- `total_activities_processed`
-- `total_notifications_suppressed`
-- `recent_decisions` log with reason, timestamp, and mode applied.
-- Secret redaction and privacy compliance enforced.
+    state Silent {
+        [*] --> VisualOnly
+        VisualOnly : Update Speech Bubble & Timeline with Zero Audio Alerts
+    }
+```

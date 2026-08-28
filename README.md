@@ -4,208 +4,216 @@
 
 ---
 
-## Overview
+## 1. System Topology & Architecture
 
-**Dex** is an autonomous desktop companion and system automation assistant for Windows. Dex combines:
-* **A Living Desktop Companion**: An animated vector-rendered persona (**Null Wisp**) that reacts dynamically to system and agent execution states.
-* **An Authoritative Execution Engine**: A deterministic, multi-step ReAct planning and execution runtime written in Rust that decomposes user intents into safe, observable operations.
-* **A Visual Execution Graph**: An interactive React Flow canvas that renders real-time execution topologies, showing step dependencies, live tool statuses, and structured observations.
-* **Unified Interface Projections**: Chat, visual execution graph, voice interactions, and character emotions all subscribe to one single authoritative execution event stream over Tauri 2 IPC.
+Dex is architected under a **Single Authoritative Execution Engine with Multiple Reactive Projections** model. Every user intent, keyboard shortcut, and speech utterance is processed by the deterministic Rust core and synchronized in real time across four interactive frontend projections.
 
-```text
-                                  USER
-                                   │
-                    ┌──────────────┼──────────────┐
-                    ▼              ▼              ▼
-                  CHAT           VOICE         HOTKEY
-                    │              │              │
-                    └──────────────┼──────────────┘
-                                   ▼
-                       ┌───────────────────────┐
-                       │ RUST EXECUTION RUNTIME│
-                       │    (Authoritative)    │
-                       └───────────┬───────────┘
-                                   │
-              ┌────────────────────┼────────────────────┐
-              ▼                    ▼                    ▼
-           PLANNER              EXECUTOR              TOOLS
-      (Plan v1, v2...)       (Step Dispatch)    (System, Screen...)
-              │                    │                    │
-              └────────────────────┼────────────────────┘
-                                   ▼
-                       ┌───────────────────────┐
-                       │   EXECUTION HISTORY   │
-                       │ (Durable / Versioned) │
-                       └───────────┬───────────┘
-                                   │
-                 ┌─────────────────┴─────────────────┐
-                 ▼                                   ▼
-         STRUCTURED EVENTS                   STREAMING DELTAS
-        (`execution:event`)                 (`execution:stream`)
-                 │                                   │
-                 └─────────────────┬─────────────────┘
-                                   ▼
-                              TAURI 2 IPC
-                                   │
-                 ┌─────────────────┴─────────────────┐
-                 │          ZUSTAND PROJECTIONS      │
-                 ├─────────────────┬─────────────────┤
-                 ▼                 ▼                 ▼
-             CHAT VIEW        GRAPH VIEW          PET VIEW
-         (Human Summary)  (React Flow Canvas)  (Wisp Vector)
+```mermaid
+graph TB
+    subgraph UserInputs ["User Inputs & Hardware Peripherals"]
+        User["👤 User"]
+        Mic["🎙️ WASAPI Microphone"]
+        Hotkeys["⌨️ Global Hotkeys (F8 / F9)"]
+        WindowsOS["🪟 Windows Desktop & Shell"]
+    end
+
+    subgraph RustBackend ["Tauri v2 Native Rust Backend (src-tauri/src/)"]
+        subgraph VoiceSubsystem ["Voice & Smart Dictation"]
+            AudioVAD["VAD & Stream Resampler (16kHz)"]
+            ASR["Vosk / Whisper ASR Engine"]
+            SmartDictation["Smart Dictation Formatter"]
+            VoiceRouter["Deterministic Regex Voice Router (<0.05ms)"]
+            TextInjector["Text Injector (Clipboard / Unicode Input)"]
+        end
+
+        subgraph CoreEngine ["Authoritative Execution Core"]
+            ExecRuntime["ExecutionRuntime (Master Coordinator)"]
+            LlmEngine["LlmClient (OpenAI / Ollama / Claude / Groq)"]
+            Planner["ReAct Multi-Step Planner & Replanner"]
+            Executor["Step Dispatcher & Approval Gate"]
+            ToolReg["ToolRegistry (15 Native Tools)"]
+        end
+
+        subgraph AmbientSubsystem ["Ambient & Context Intelligence"]
+            AgentMon["External Agent Monitor (Cursor / Claude Code)"]
+            ActBus["Activity Bus (Milestone Normalizer & Dedup)"]
+            AttPolicy["Attention Policy (DND / Focus / Silent / Normal)"]
+            Proactive["Proactive Engine (Suggestions & Pet Mood)"]
+            CtxEngine["Context Engine (Win32 Foreground & Git State)"]
+            PrivGate["PrivacyGate & DataEgressPolicy (Redaction)"]
+        end
+
+        subgraph StorageSubsystem ["Durable SQLite Storage Layer"]
+            SQLite[("SQLite Embedded Database (dex.db)")]
+            KVStore["kv_store (Settings & Status)"]
+            ExecHist["execution_history (ACID Runs)"]
+            MemStore["memories (Semantic Facts)"]
+        end
+    end
+
+    subgraph IPC ["Tauri v2 Typed IPC Layer"]
+        IPCBridge["54 Invocable Commands + 6 Event Broadcast Streams"]
+    end
+
+    subgraph Frontend ["React 19 Frontend Projections (src/)"]
+        AppRoot["App.tsx & AppLayout"]
+        ChatStore["useChatStore (Transcript & Cards)"]
+        GraphStore["useGraphStore (React Flow Topology)"]
+        PetStore["usePetStore (Null Wisp Canvas Vector)"]
+        VoiceStore["useVoiceStore (Live Dictation HUD)"]
+        ActivityStore["useActivityStore (Milestone Timeline)"]
+        DiagStore["useAttentionStore (Diagnostics & DND)"]
+    end
+
+    User -->|Voice / PTT| Mic
+    User -->|Global Hotkeys| Hotkeys
+    User -->|Text Prompt| ChatStore
+
+    Mic --> AudioVAD --> ASR --> SmartDictation --> TextInjector --> WindowsOS
+    ASR --> VoiceRouter
+
+    VoiceRouter -->|Direct Match| ToolReg
+    VoiceRouter -->|Complex / Fallback| ExecRuntime
+    Hotkeys -->|hotkey:trigger| AppRoot
+
+    ExecRuntime <--> LlmEngine
+    ExecRuntime <--> Planner
+    ExecRuntime <--> Executor
+    Executor <--> ToolReg
+    ToolReg <--> WindowsOS
+
+    ExecRuntime <--> SQLite
+    SQLite --- KVStore
+    SQLite --- ExecHist
+    SQLite --- MemStore
+
+    AgentMon --> ActBus
+    ExecRuntime --> ActBus
+    ActBus --> AttPolicy --> DiagStore
+    ActBus --> Proactive --> PetStore
+    ActBus --> ActivityStore
+
+    ExecRuntime -->|execution:event| IPCBridge
+    AudioVAD -->|voice:event| IPCBridge
+    Proactive -->|proactive:suggestions| IPCBridge
+
+    IPCBridge --> ChatStore
+    IPCBridge --> GraphStore
+    IPCBridge --> PetStore
+    IPCBridge --> VoiceStore
 ```
 
 ---
 
-## What Dex Does
+## 2. End-to-End User Interaction Flow
 
-1. **Autonomous Multi-Step Planning**: Understands complex user goals, formulates step-by-step plans with explicit dependencies, and dynamically replans upon encountering errors or missing data.
-2. **Native Windows Automation**: Enumerate, focus, minimize, and restore application windows; inspect CPU, memory, and battery status; simulate keyboard typing and mouse input.
-3. **Screen Vision**: High-performance GDI/DWM desktop screen capture for visual inspection and multimodal understanding.
-4. **Local Filesystem Exploration**: Safe recursive file search, directory tree inspection, and protected file reading/writing.
-5. **Real-time Web Search**: DuckDuckGo search integration and web page text extraction.
-6. **Persistent Semantic Memory**: Key-value memory store persisted across sessions.
-7. **Human-in-the-Loop Security**: Sensitive operations (e.g. file writing, typing automation) trigger interactive approval dialogs before execution.
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as User
+    participant Hotkey as Global Shortcut (F8 / F9)
+    participant Voice as Voice & Audio Pipeline
+    participant Router as Regex Voice Router
+    participant Engine as ExecutionRuntime (ReAct)
+    participant Tools as ToolRegistry & Win32
+    participant IPC as Tauri Event Stream
+    participant UI as React 19 Frontend
 
----
-
-## Core Technology Stack
-
-* **Desktop Framework**: [Tauri 2.0](https://tauri.app/) (Rust + WebView2)
-* **Frontend UI**: [React 19](https://react.dev/), [TypeScript 5.7](https://www.typescriptlang.org/), [Vite 6](https://vitejs.dev/)
-* **State Management**: [Zustand 5](https://github.com/pmndrs/zustand)
-* **Visual Execution Graph**: [@xyflow/react](https://reactflow.dev/) (React Flow) with [Dagre](https://github.com/dagrejs/dagre) layout engine
-* **Styling**: [Tailwind CSS v4](https://tailwindcss.com/) (Obsidian glassmorphism theme)
-* **Native Execution Backend**: Rust 1.80+ with `windows-rs`, `tokio`, `sysinfo`, `image`, `cpal`, `vosk`, `reqwest`
-
----
-
-## Project Structure
-
-```text
-Dex/
-├── package.json                     # Frontend dependencies & scripts
-├── vite.config.ts                   # Vite configuration
-├── tsconfig.json                    # TypeScript compiler configuration
-├── index.html                       # Base HTML entrypoint
-│
-├── src/                             # React 19 Frontend
-│   ├── types/
-│   │   ├── execution.ts             # Strongly typed domain models & event union
-│   │   └── settings.ts              # Settings & telemetry interfaces
-│   ├── services/
-│   │   └── tauri.ts                 # Typed Tauri IPC bridge
-│   ├── stores/
-│   │   ├── executionStore.ts        # Authoritative Execution cache
-│   │   ├── chatStore.ts             # Chat transcript & approval modals
-│   │   ├── graphStore.ts            # Graph topology, layout & node selection
-│   │   └── petStore.ts              # Pet mood & animation state
-│   ├── features/
-│   │   ├── chat/                    # Chat container, step cards, approval modal
-│   │   ├── graph/                   # React Flow canvas, custom nodes, inspector
-│   │   ├── pet/                     # Null Wisp HTML5 Canvas vector renderer
-│   │   ├── memory/                  # Semantic memory explorer
-│   │   └── settings/                # Provider and model settings
-│   ├── layout/                      # Split view layout & navigation sidebar
-│   ├── styles/                      # Tailwind CSS & custom styling
-│   ├── App.tsx                      # Root component & central event demux
-│   └── main.tsx                     # Frontend entrypoint
-│
-├── src-tauri/                       # Native Rust Execution Backend
-│   ├── Cargo.toml                   # Rust dependencies
-│   ├── tauri.conf.json              # Tauri application configuration
-│   ├── src/
-│   │   ├── main.rs                  # Native application entrypoint
-│   │   ├── lib.rs                   # Tauri setup, background event bridge
-│   │   ├── engine/                  # Core execution runtime, planner, executor, events
-│   │   ├── tools/                   # Unified Tool trait & native ToolRegistry
-│   │   ├── native/                  # Win32, screen capture, files, web, memory
-│   │   ├── commands/                # Tauri IPC command handlers
-│   │   └── state/                   # AppSettings & persistence
-│   └── tests/
-│       └── engine_tests.rs          # End-to-end integration tests
-│
-└── docs/                            # Comprehensive Technical Documentation
-    ├── ARCHITECTURE.md              # Deep-dive architecture design
-    ├── EXECUTION_GRAPH.md           # Graph semantics, layout, and inspector
-    ├── IPC.md                       # IPC commands & event schemas
-    ├── TOOLS.md                     # Tool registry & creating new tools
-    ├── FRONTEND.md                  # Frontend structure & state projections
-    ├── BACKEND.md                   # Rust engine & subsystem internals
-    ├── MIGRATION.md                 # Migration from egui prototype
-    ├── STATUS.md                    # Implementation status & roadmap
-    └── SECURITY.md                  # Security policies & approval gates
+    alt Voice Dictation Mode (F8)
+        User->>Hotkey: Press F8 (System-wide)
+        Hotkey->>Voice: Start Dictation Session
+        User->>Voice: Speak ("Hello world scratch that Testing Dex")
+        Voice->>Voice: VAD Audio Segmentation -> Vosk ASR
+        Voice->>Voice: Smart Formatting (Filler Removal, Backtracking)
+        Voice->>Tools: Clipboard Paste (Instant 0ms Injection)
+        Tools->>User: Text Inserted into Active Target Window
+    else Voice Assistant or Chat Mode (F9 / UI)
+        User->>Hotkey: Press F9 or Type in Chat
+        User->>Voice: "Check my system memory and list active windows"
+        Voice->>Router: Fast Regex Matching
+        Router->>Engine: Fallback to Multi-Step Planner
+        Engine->>Engine: LlmClient / Local Planner Decomposes into 2 Steps
+        Engine->>IPC: Emit PlanCreated (v1)
+        IPC->>UI: Render React Flow Graph Nodes & Chat Step Cards
+        Engine->>Tools: Step 1: Execute get_system_stats
+        Tools-->>Engine: SystemStats (CPU: 12%, RAM: 58%)
+        Engine->>IPC: Emit ToolCompleted (Step 1)
+        IPC->>UI: Graph Node 1 turns Green (Success)
+        Engine->>Tools: Step 2: Execute list_windows
+        Tools-->>Engine: WindowInfo (VS Code, Chrome, Terminal)
+        Engine->>IPC: Emit ToolCompleted (Step 2)
+        IPC->>UI: Graph Node 2 turns Green (Success)
+        Engine->>Engine: Synthesize Final Human Summary
+        Engine->>IPC: Emit ExecutionCompleted
+        IPC->>UI: Display Final Answer & Reactive Pet Mood (Happy)
+    end
 ```
 
 ---
 
-## Getting Started
+## 3. Core Features & Capabilities
+
+1. **Autonomous Multi-Step ReAct Engine**: Understands complex user goals, formulates versioned step-by-step plans with explicit dependencies, and dynamically replans upon encountering errors.
+2. **Durable SQLite Persistence**: ACID persistence for configuration key-values, historical execution runs, and semantic long-term memory via embedded SQLite (`dex.db`).
+3. **Smart Voice Dictation & Text Injection**: Real-time speech-to-text with filler word removal, spoken punctuation translation, developer casing (`camelCase`, `snake_case`), inline backspacing corrections (*"scratch that"*), and instant clipboard text insertion.
+4. **Native Windows Automation**: Enumerate, focus, minimize, and restore application windows; query kernel CPU/RAM/Battery metrics; capture screen buffers; explore filesystems safely.
+5. **System-Wide Ambient Hotkeys & Tray**: Global hotkeys (`F8` for Dictation, `F9` for Assistant) with native background system tray minimization and instant restoration.
+6. **External Coding Agent Awareness**: Passive, non-invasive log tailing and session tracking for Cursor and Claude Code.
+7. **Proactive Desktop Companion**: Living vector-rendered **Null Wisp** companion displaying dynamic mood states and contextual speech bubble suggestions.
+8. **Privacy-Hardened Egress Gate**: Fine-grained capability checks for audio and screen capture, paired with zero-secret outbound payload redaction (`SecretRedactor`).
+
+---
+
+## 4. Technology Stack
+
+- **Desktop Container**: [Tauri 2.0](https://tauri.app/) (Rust 1.80+ & WebView2)
+- **Frontend Architecture**: [React 19](https://react.dev/), [TypeScript 5.7](https://www.typescriptlang.org/), [Vite 6](https://vitejs.dev/)
+- **State Management**: [Zustand 5](https://github.com/pmndrs/zustand)
+- **Visual Graph Rendering**: [@xyflow/react](https://reactflow.dev/) (React Flow v12) with [Dagre](https://github.com/dagrejs/dagre) layout engine
+- **Styling**: [Tailwind CSS v4](https://tailwindcss.com/) (Obsidian glassmorphism theme)
+- **Native Backend**: Rust 2021 with `windows-rs`, `tokio`, `rusqlite`, `sysinfo`, `cpal`, `vosk`, `reqwest`, `arboard`, `zip`
+
+---
+
+## 5. Quickstart & Testing
 
 ### Prerequisites
-* **Windows 10 / 11** (64-bit)
-* **Rust**: `1.80+` (Install via [rustup.rs](https://rustup.rs/))
-* **Node.js**: `v20+` or `v22+` (Install via [nodejs.org](https://nodejs.org/))
-* **Build Tools**: Microsoft C++ Build Tools (MSVC) / Visual Studio with C++ Desktop Development
+- Windows 10/11 x86_64
+- [Node.js 20+](https://nodejs.org/) & [Rust 1.80+](https://rustup.rs/)
+- Visual Studio C++ Build Tools
 
-### Installation & Run
+### Running in Development Mode
+```powershell
+# Install frontend dependencies
+npm install
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/Neutron-0/Dex.git
-   cd Dex
-   ```
+# Launch desktop app with hot reload
+npm run tauri dev
 
-2. **Install frontend dependencies:**
-   ```bash
-   npm install
-   ```
-
-3. **Run in Tauri Desktop Development Mode:**
-   ```bash
-   npm run tauri dev
-   # or: cargo tauri dev
-   ```
-
-4. **Build Production Release:**
-   ```bash
-   npm run build
-   npm run tauri build
-   ```
-
----
-
-## Running Tests
-
-### Rust Unit & Integration Tests
-```bash
-cd src-tauri
-cargo test --test engine_tests
+# Or launch browser preview mode only
+npm run dev
 ```
 
-### Frontend Typecheck & Build
-```bash
+### Running the Test Suites
+```powershell
+# Run all 88 Rust unit & integration test suites
+cd src-tauri
+cargo test
+
+# Build frontend bundle
 npm run build
 ```
 
 ---
 
-## Documentation Index
+## 6. Documentation Hub
 
-For in-depth guides and developer documentation, see:
-
-* [Architecture Deep Dive](docs/ARCHITECTURE.md)
-* [Visual Execution Graph Guide](docs/EXECUTION_GRAPH.md)
-* [IPC & Event Schema Reference](docs/IPC.md)
-* [Tool System & Adding Tools](docs/TOOLS.md)
-* [Frontend Projections Guide](docs/FRONTEND.md)
-* [Backend Engine Internals](docs/BACKEND.md)
-* [Migration History](docs/MIGRATION.md)
-* [Current Status & Limitations](docs/STATUS.md)
-* [Contributing Guidelines](CONTRIBUTING.md)
-* [Security Policy](docs/SECURITY.md)
-
----
-
-## License
-
-This project is licensed under the [MIT License](LICENSE).
+- [System Architecture](docs/ARCHITECTURE.md)
+- [Rust Backend & Execution Engine](docs/BACKEND.md)
+- [Frontend Projections & Stores](docs/FRONTEND.md)
+- [Tauri IPC Reference (54 Commands & Events)](docs/IPC.md)
+- [Native Tool System & Developer Guide](docs/TOOLS.md)
+- [Voice Foundation & Smart Dictation](docs/VOICE.md)
+- [Expansion Roadmap (v1.0 & Beyond)](docs/EXPANSION_PLAN.md)
+- [Security & Privacy Architecture](docs/SECURITY.md)
+- [Activity Timeline & Attention Management](docs/ACTIVITY.md)

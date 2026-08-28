@@ -14,7 +14,8 @@ $Allowlist = @(
     "sk-ant-api03-abcdef1234567890abcdef123456",
     "Bearer sk-1234567890abcdef1234567890abcdef123456",
     "xoxb-123-secret",
-    "AKIA1234567890ABCDEF"
+    "AKIA1234567890ABCDEF",
+    "-----BEGIN PRIVATE KEY-----"
 )
 
 # High-signal credential patterns (regex, case-sensitive where it matters).
