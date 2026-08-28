@@ -25,7 +25,7 @@ pub struct TextInjector {
 impl Default for TextInjector {
     fn default() -> Self {
         Self {
-            mode: InjectionMode::Type,
+            mode: InjectionMode::Paste,
             restore_grace_ms: 75,
         }
     }

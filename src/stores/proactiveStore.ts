@@ -25,6 +25,13 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
     set({ petState: event.payload });
   });
 
+  // Listen for real-time proactive suggestions IPC updates from backend
+  void safeListen<ProactiveSuggestion[]>('proactive:suggestions', (event) => {
+    if (event.payload) {
+      set({ suggestions: event.payload });
+    }
+  });
+
   return {
     suggestions: [],
     petState: {

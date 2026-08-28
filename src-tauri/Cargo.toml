@@ -1,6 +1,6 @@
 [package]
 name = "dex"
-version = "0.2.0"
+version = "0.3.0"
 description = "Dex — Ambient AI Assistant with Visual Execution Engine"
 authors = ["Dex Team"]
 edition = "2021"
@@ -23,6 +23,7 @@ reqwest = { version = "0.12", features = ["json", "stream"] }
 async-trait = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 uuid = { version = "1", features = ["v4", "serde"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 # OS & System Integration
 windows = { version = "0.58", features = [
@@ -50,14 +51,12 @@ base64 = "0.22"
 dirs = "5"
 rand = "0.8"
 
-# Voice / Audio / Hotkey
+# Voice / Audio / Hotkey & Utilities
 cpal = "0.15"
 vosk = "0.3"
 whisper-rs = { version = "0.16", optional = true }
 zip = "2"
-global-hotkey = "0.6"
-muda = "0.15"
-tray-icon = "0.19"
+tauri-plugin-global-shortcut = "2"
 confy = "0.6"
 
 [features]

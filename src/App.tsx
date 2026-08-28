@@ -4,11 +4,15 @@ import React, { useEffect } from 'react';
 import { AppLayout } from './layout/AppLayout';
 import { DictationHUD } from './features/voice/DictationHUD';
 import { tauriService } from './services/tauri';
+import { safeListen } from './services/tauriBridge';
 import { useExecutionStore } from './stores/executionStore';
 import { useChatStore } from './stores/chatStore';
 import { useGraphStore } from './stores/graphStore';
 import { usePetStore } from './stores/petStore';
 import { useVoiceStore } from './stores/voiceStore';
+import { useOnboardingStore } from './stores/onboardingStore';
+import { useProactiveStore } from './stores/proactiveStore';
+import { useModelStore } from './stores/modelStore';
 import { ExecutionEvent } from './types/execution';
 
 export const App: React.FC = () => {
@@ -24,6 +28,28 @@ export const App: React.FC = () => {
     stopDictation,
     cancelDictation,
   } = useVoiceStore();
+  const { fetchStatus } = useOnboardingStore();
+  const { fetchPetState } = useProactiveStore();
+  const { fetchModels } = useModelStore();
+
+  // Centralized app initialization to prevent race conditions and redundant IPC calls
+  useEffect(() => {
+    const initializeApp = async () => {
+      try {
+        // Fetch all initial data in parallel
+        await Promise.all([
+          fetchStatus(),      // Onboarding status
+          fetchPetState(),    // Pet presence state
+          fetchModels(),      // Available models
+        ]);
+      } catch (error) {
+        console.error('Failed to initialize app:', error);
+        // Don't fail app startup if individual fetches fail
+      }
+    };
+
+    initializeApp();
+  }, [fetchStatus, fetchPetState, fetchModels]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
@@ -49,7 +75,41 @@ export const App: React.FC = () => {
     };
   }, [processExecutionEvent, processChatEvent, processGraphEvent, processPetEvent]);
 
-  // Global Keyboard Shortcuts
+  // System-wide Native Global Hotkey Listener (F8 / F9 from anywhere in Windows)
+  useEffect(() => {
+    let unlisten: (() => void) | undefined;
+
+    const setupHotkeyListener = async () => {
+      try {
+        unlisten = await safeListen<string>('hotkey:trigger', (event) => {
+          const action = event.payload;
+          if (action === 'dictation') {
+            if (voiceState === 'listening' && sessionType === 'dictation') {
+              void stopDictation();
+            } else {
+              void startDictation('toggle');
+            }
+          } else if (action === 'assistant') {
+            if (voiceState === 'listening' && sessionType === 'assistant') {
+              void stopDictation();
+            } else {
+              void startAssistant('toggle');
+            }
+          }
+        });
+      } catch (err) {
+        console.warn('Failed to register global hotkey listener:', err);
+      }
+    };
+
+    void setupHotkeyListener();
+
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, [voiceState, sessionType, startDictation, startAssistant, stopDictation]);
+
+  // Window Focus Fallback Keyboard Shortcuts
   // F8 / Alt+V: Dictation Toggle
   // F9 / Ctrl+Shift+A: Voice Assistant Toggle
   // Escape: Cancel active voice/execution

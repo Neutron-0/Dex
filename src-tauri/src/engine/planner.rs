@@ -1,8 +1,4 @@
-//! ReAct Intent Planner & Re-planner
-//!
-//! Decomposes user goals into versioned execution plans, tool calls, and step dependencies.
-//! Supports both deterministic zero-latency local routing and LLM multi-step generation.
-
+use super::llm::LlmClient;
 use super::state::{ExecutionPlan, ExecutionStep, StepStatus};
 use crate::tools::ToolRegistry;
 use serde_json::json;
@@ -15,16 +11,69 @@ impl Planner {
     }
 
     /// Create an initial plan (Plan v1) for the given user goal.
+    /// Uses dynamic LLM reasoning if configured, with zero-latency deterministic pattern fallback.
     pub async fn create_plan(
         &self,
         goal: &str,
         _tools: &ToolRegistry,
     ) -> ExecutionPlan {
-        let trimmed = goal.trim().to_lowercase();
         let plan_version = 1;
+
+        // 1. Try dynamic LLM planning if an LLM provider / API key / Local endpoint is configured
+        let llm = LlmClient::from_settings();
+        if llm.is_configured() {
+            let available_tools = [
+                ("get_system_stats", "Query Win32 kernel metrics for CPU, RAM, and battery state"),
+                ("list_windows", "List all visible desktop application windows with titles and process IDs"),
+                ("focus_window", "Bring an application window to foreground by title: {\"title\": string}"),
+                ("type_text", "Type simulated text into foreground window: {\"text\": string}"),
+                ("take_screenshot", "Capture desktop screenshot buffer"),
+                ("read_file", "Read text contents of a file on disk: {\"path\": string}"),
+                ("write_file", "Write text contents to a file on disk: {\"path\": string, \"content\": string}"),
+                ("list_directory", "List files and folders in directory: {\"path\": string}"),
+                ("search_files", "Search disk recursively for files: {\"pattern\": string, \"path\": string}"),
+                ("web_search", "Search the web via DuckDuckGo: {\"query\": string}"),
+                ("fetch_url", "Fetch and parse web page contents to Markdown: {\"url\": string}"),
+                ("remember", "Store a fact into semantic memory: {\"key\": string, \"value\": string}"),
+                ("recall", "Recall a fact from semantic memory: {\"key\": string}"),
+                ("list_memories", "List all stored semantic memories"),
+                ("active_context", "Retrieve active foreground window, git branch, and workspace context"),
+            ];
+
+            if let Ok(llm_steps) = llm.generate_plan(goal, &available_tools, "").await {
+                let steps = llm_steps
+                    .into_iter()
+                    .enumerate()
+                    .map(|(idx, s)| {
+                        ExecutionStep::new(
+                            uuid::Uuid::new_v4().to_string(),
+                            idx + 1,
+                            plan_version,
+                            s.intent,
+                            s.thought,
+                            s.tool_name,
+                            s.tool_args,
+                            s.requires_approval,
+                        )
+                    })
+                    .collect::<Vec<_>>();
+
+                if !steps.is_empty() {
+                    return ExecutionPlan {
+                        version: plan_version,
+                        goal: goal.to_string(),
+                        steps,
+                        created_at_ms: chrono::Utc::now().timestamp_millis() as u64,
+                        replan_reason: None,
+                    };
+                }
+            }
+        }
+
+        // 2. Offline Deterministic Pattern Matcher Fallback
+        let trimmed = goal.trim().to_lowercase();
         let mut steps = Vec::new();
 
-        // 1. Check for immediate zero-latency deterministic actions
         if trimmed.contains("memory") || trimmed.contains("cpu") || trimmed.contains("system stat") || trimmed.contains("battery") {
             steps.push(ExecutionStep::new(
                 uuid::Uuid::new_v4().to_string(),

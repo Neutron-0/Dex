@@ -102,8 +102,12 @@ export const MemoryView: React.FC = () => {
               <p className="text-xs text-gray-300 mt-0.5">{item.value}</p>
             </div>
             <button
-              onClick={() => setMemories(memories.filter((_, i) => i !== idx))}
-              className="p-1.5 text-gray-500 hover:text-rose-400 hover:bg-[#202235] rounded-lg transition-colors"
+              onClick={async () => {
+                setMemories(memories.filter((_, i) => i !== idx));
+                await startExecution(`forget key '${item.key}'`);
+              }}
+              title="Delete memory"
+              className="p-1.5 text-gray-500 hover:text-rose-400 hover:bg-[#202235] rounded-lg transition-colors cursor-pointer"
             >
               <Trash2 className="w-4 h-4" />
             </button>

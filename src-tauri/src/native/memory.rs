@@ -1,5 +1,6 @@
-//! Persistent Key-Value Semantic Memory
+//! Persistent Key-Value Semantic Memory with SQLite & JSON File Mirroring
 
+use crate::storage::Database;
 use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
@@ -16,6 +17,16 @@ fn get_memory_file_path() -> PathBuf {
 
 pub fn load_memories() -> HashMap<String, String> {
     let _guard = MEMORY_LOCK.lock().unwrap();
+    
+    // First try SQLite database
+    if let Ok(db) = Database::open_default() {
+        let db_mems = db.list_memories();
+        if !db_mems.is_empty() {
+            return db_mems.into_iter().collect();
+        }
+    }
+
+    // Fall back to legacy json file
     let path = get_memory_file_path();
     if !path.exists() {
         return HashMap::new();
@@ -28,6 +39,15 @@ pub fn load_memories() -> HashMap<String, String> {
 
 pub fn save_memories(map: &HashMap<String, String>) -> Result<(), String> {
     let _guard = MEMORY_LOCK.lock().unwrap();
+    
+    // Write to SQLite
+    if let Ok(db) = Database::open_default() {
+        for (k, v) in map {
+            let _ = db.set_memory(k, v);
+        }
+    }
+
+    // Mirror to JSON file
     let path = get_memory_file_path();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
@@ -37,6 +57,9 @@ pub fn save_memories(map: &HashMap<String, String>) -> Result<(), String> {
 }
 
 pub fn remember(key: &str, value: &str) -> Result<String, String> {
+    if let Ok(db) = Database::open_default() {
+        let _ = db.set_memory(key, value);
+    }
     let mut map = load_memories();
     map.insert(key.to_string(), value.to_string());
     save_memories(&map)?;
@@ -44,11 +67,19 @@ pub fn remember(key: &str, value: &str) -> Result<String, String> {
 }
 
 pub fn recall(key: &str) -> Option<String> {
+    if let Ok(db) = Database::open_default() {
+        if let Some(val) = db.get_memory(key) {
+            return Some(val);
+        }
+    }
     let map = load_memories();
     map.get(key).cloned()
 }
 
 pub fn forget(key: &str) -> Result<String, String> {
+    if let Ok(db) = Database::open_default() {
+        let _ = db.delete_memory(key);
+    }
     let mut map = load_memories();
     if map.remove(key).is_some() {
         save_memories(&map)?;
@@ -59,6 +90,12 @@ pub fn forget(key: &str) -> Result<String, String> {
 }
 
 pub fn list_memories() -> Vec<(String, String)> {
+    if let Ok(db) = Database::open_default() {
+        let list = db.list_memories();
+        if !list.is_empty() {
+            return list;
+        }
+    }
     let map = load_memories();
     map.into_iter().collect()
 }

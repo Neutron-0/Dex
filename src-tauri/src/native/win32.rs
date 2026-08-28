@@ -106,13 +106,29 @@ pub fn close_window(title: &str) -> Result<(), String> {
     Ok(())
 }
 
+static SYSTEM_MONITOR: std::sync::Mutex<Option<System>> = std::sync::Mutex::new(None);
+
 pub fn get_system_stats() -> SystemStats {
-    let mut sys = System::new_all();
-    sys.refresh_all();
+    let mut guard = SYSTEM_MONITOR.lock().unwrap_or_else(|e| e.into_inner());
+    let sys = guard.get_or_insert_with(|| {
+        let mut s = System::new_all();
+        s.refresh_all();
+        s
+    });
+
+    sys.refresh_cpu();
+    sys.refresh_memory();
 
     let memory_used_mb = sys.used_memory() / (1024 * 1024);
     let memory_total_mb = sys.total_memory() / (1024 * 1024);
-    let cpu_usage_pct = sys.global_cpu_info().cpu_usage();
+    let mut cpu_usage_pct = sys.global_cpu_info().cpu_usage();
+
+    // If initial reading is 0.0, sample a brief 50ms interval for immediate real reading
+    if cpu_usage_pct == 0.0 {
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        sys.refresh_cpu();
+        cpu_usage_pct = sys.global_cpu_info().cpu_usage();
+    }
 
     let mut battery_pct = None;
     let mut is_charging = None;

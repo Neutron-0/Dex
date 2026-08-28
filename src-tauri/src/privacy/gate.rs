@@ -46,7 +46,18 @@ impl PrivacyGate {
             .map(|p| p.join("Dex").join("privacy.json"))
             .unwrap_or_else(|| PathBuf::from("privacy.json"));
 
-        let initial_policy = if storage_path.exists() {
+        let initial_policy = if let Ok(db) = crate::storage::Database::open_default() {
+            if let Some(json) = db.get_kv("privacy_policy") {
+                serde_json::from_str::<PrivacyPolicy>(&json).unwrap_or_default()
+            } else if storage_path.exists() {
+                fs::read_to_string(&storage_path)
+                    .ok()
+                    .and_then(|json| serde_json::from_str::<PrivacyPolicy>(&json).ok())
+                    .unwrap_or_default()
+            } else {
+                PrivacyPolicy::default()
+            }
+        } else if storage_path.exists() {
             fs::read_to_string(&storage_path)
                 .ok()
                 .and_then(|json| serde_json::from_str::<PrivacyPolicy>(&json).ok())
@@ -119,7 +130,14 @@ impl PrivacyGate {
             *guard = new_policy.clone();
         }
 
-        // Non-fatal persistence
+        // SQLite persistence
+        if let Ok(db) = crate::storage::Database::open_default() {
+            if let Ok(json) = serde_json::to_string(&new_policy) {
+                let _ = db.set_kv("privacy_policy", &json);
+            }
+        }
+
+        // JSON file mirror
         if let Some(parent) = self.storage_path.parent() {
             let _ = fs::create_dir_all(parent);
         }

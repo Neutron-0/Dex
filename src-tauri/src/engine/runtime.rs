@@ -11,6 +11,7 @@ use super::events::ExecutionEvent;
 use super::executor::Executor;
 use super::planner::Planner;
 use super::state::{Execution, ExecutionStatus, ExecutionSummary, StepStatus};
+use crate::storage::Database;
 use crate::tools::{create_default_tool_registry, ToolRegistry};
 
 pub struct ExecutionRuntime {
@@ -20,11 +21,35 @@ pub struct ExecutionRuntime {
     planner: Arc<Planner>,
     executor: Arc<Executor>,
     event_tx: broadcast::Sender<ExecutionEvent>,
+    db: Option<Arc<Database>>,
 }
 
 impl ExecutionRuntime {
     pub fn new() -> Self {
         let (event_tx, _) = broadcast::channel(512);
+        let db = Database::open_default().ok().map(Arc::new);
+        let mut initial_history = Vec::new();
+        if let Some(d) = &db {
+            if let Ok(loaded) = d.get_execution_history(50) {
+                initial_history = loaded;
+            }
+        }
+
+        Self {
+            active_executions: Arc::new(RwLock::new(HashMap::new())),
+            history: Arc::new(RwLock::new(initial_history)),
+            tools: Arc::new(create_default_tool_registry()),
+            planner: Arc::new(Planner::new()),
+            executor: Arc::new(Executor::new()),
+            event_tx,
+            db,
+        }
+    }
+
+    pub fn new_in_memory() -> Self {
+        let (event_tx, _) = broadcast::channel(512);
+        let db = Database::open_in_memory().ok().map(Arc::new);
+
         Self {
             active_executions: Arc::new(RwLock::new(HashMap::new())),
             history: Arc::new(RwLock::new(Vec::new())),
@@ -32,6 +57,7 @@ impl ExecutionRuntime {
             planner: Arc::new(Planner::new()),
             executor: Arc::new(Executor::new()),
             event_tx,
+            db,
         }
     }
 
@@ -188,9 +214,8 @@ impl ExecutionRuntime {
                 });
             }
 
-            // Push to history
-            let mut hist = self.history.write().await;
-            hist.push(ExecutionSummary {
+            // Create and persist summary
+            let summary = ExecutionSummary {
                 id: exec.id.clone(),
                 goal: exec.goal.clone(),
                 status: exec.status,
@@ -198,7 +223,15 @@ impl ExecutionRuntime {
                 duration_ms: Some(duration_ms),
                 step_count: exec.steps.len(),
                 has_error: exec.error.is_some(),
-            });
+            };
+
+            if let Some(d) = &self.db {
+                let _ = d.save_execution(&summary, exec.final_answer.as_deref());
+            }
+
+            // Push to memory history
+            let mut hist = self.history.write().await;
+            hist.push(summary);
         }
     }
 
@@ -251,6 +284,13 @@ impl ExecutionRuntime {
 
     /// Get execution history.
     pub async fn get_history(&self, limit: usize) -> Vec<ExecutionSummary> {
+        if let Some(d) = &self.db {
+            if let Ok(list) = d.get_execution_history(limit) {
+                if !list.is_empty() {
+                    return list;
+                }
+            }
+        }
         let hist = self.history.read().await;
         hist.iter().rev().take(limit).cloned().collect()
     }
@@ -265,6 +305,7 @@ impl Clone for ExecutionRuntime {
             planner: self.planner.clone(),
             executor: self.executor.clone(),
             event_tx: self.event_tx.clone(),
+            db: self.db.clone(),
         }
     }
 }

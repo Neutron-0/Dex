@@ -1,0 +1,280 @@
+//! SQLite Database Persistence Layer
+//!
+//! Provides durable, ACID-compliant storage for:
+//! - Key-Value store (settings, onboarding, privacy, active model, personalization)
+//! - Execution run history and final summaries
+//! - Semantic memory facts
+
+use crate::engine::{ExecutionStatus, ExecutionSummary};
+use rusqlite::{params, Connection, OptionalExtension};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+pub struct Database {
+    conn: Mutex<Connection>,
+    pub db_path: PathBuf,
+}
+
+impl Database {
+    /// Open or create SQLite database at specified path
+    pub fn new<P: AsRef<Path>>(path: P) -> Result<Self, String> {
+        let db_path = path.as_ref().to_path_buf();
+        if let Some(parent) = db_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+
+        let conn = Connection::open(&db_path).map_err(|e| format!("Failed to open SQLite database: {e}"))?;
+        let db = Self {
+            conn: Mutex::new(conn),
+            db_path,
+        };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    /// Default database location in user data directory: %APPDATA%/Dex/dex.db
+    pub fn default_path() -> PathBuf {
+        dirs::data_dir()
+            .map(|p| p.join("Dex").join("dex.db"))
+            .unwrap_or_else(|| PathBuf::from("dex.db"))
+    }
+
+    /// Open database at default system path
+    pub fn open_default() -> Result<Self, String> {
+        Self::new(Self::default_path())
+    }
+
+    /// In-memory database instance for isolated unit tests
+    pub fn open_in_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory().map_err(|e| format!("Failed to open in-memory SQLite: {e}"))?;
+        let db = Self {
+            conn: Mutex::new(conn),
+            db_path: PathBuf::from(":memory:"),
+        };
+        db.init_schema()?;
+        Ok(db)
+    }
+
+    fn init_schema(&self) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+
+        // 1. Generic Key-Value table for serialized configs
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS kv_store (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                updated_at INTEGER NOT NULL
+            );",
+            [],
+        ).map_err(|e| format!("Failed to create kv_store table: {e}"))?;
+
+        // 2. Execution History table
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS execution_history (
+                id TEXT PRIMARY KEY,
+                goal TEXT NOT NULL,
+                status TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL,
+                duration_ms INTEGER,
+                step_count INTEGER NOT NULL,
+                has_error INTEGER NOT NULL,
+                final_answer TEXT
+            );",
+            [],
+        ).map_err(|e| format!("Failed to create execution_history table: {e}"))?;
+
+        // 3. Semantic Memory table
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS memories (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL,
+                created_at_ms INTEGER NOT NULL
+            );",
+            [],
+        ).map_err(|e| format!("Failed to create memories table: {e}"))?;
+
+        Ok(())
+    }
+
+    // ==========================================
+    // KEY-VALUE STORE METHODS
+    // ==========================================
+
+    pub fn get_kv(&self, key: &str) -> Option<String> {
+        let conn = self.conn.lock().ok()?;
+        conn.query_row(
+            "SELECT value FROM kv_store WHERE key = ?1;",
+            params![key],
+            |row| row.get(0),
+        ).optional().ok().flatten()
+    }
+
+    pub fn set_kv(&self, key: &str, value: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = chrono::Utc::now().timestamp_millis();
+        conn.execute(
+            "INSERT INTO kv_store (key, value, updated_at) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at;",
+            params![key, value, now],
+        ).map_err(|e| format!("Failed to set kv '{key}': {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_kv(&self, key: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM kv_store WHERE key = ?1;", params![key])
+            .map_err(|e| format!("Failed to delete kv '{key}': {e}"))?;
+        Ok(())
+    }
+
+    // ==========================================
+    // EXECUTION HISTORY METHODS
+    // ==========================================
+
+    pub fn save_execution(&self, summary: &ExecutionSummary, final_answer: Option<&str>) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let status_str = match summary.status {
+            ExecutionStatus::Idle => "idle",
+            ExecutionStatus::Received => "received",
+            ExecutionStatus::Understanding => "understanding",
+            ExecutionStatus::Planning => "planning",
+            ExecutionStatus::Executing => "executing",
+            ExecutionStatus::WaitingApproval => "waiting_approval",
+            ExecutionStatus::Observing => "observing",
+            ExecutionStatus::Deciding => "deciding",
+            ExecutionStatus::Replanning => "replanning",
+            ExecutionStatus::Paused => "paused",
+            ExecutionStatus::Completed => "completed",
+            ExecutionStatus::Failed => "failed",
+            ExecutionStatus::Cancelled => "cancelled",
+        };
+
+        conn.execute(
+            "INSERT INTO execution_history (id, goal, status, created_at_ms, duration_ms, step_count, has_error, final_answer)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+                status = excluded.status,
+                duration_ms = excluded.duration_ms,
+                step_count = excluded.step_count,
+                has_error = excluded.has_error,
+                final_answer = excluded.final_answer;",
+            params![
+                summary.id,
+                summary.goal,
+                status_str,
+                summary.created_at_ms as i64,
+                summary.duration_ms.map(|d| d as i64),
+                summary.step_count as i64,
+                if summary.has_error { 1 } else { 0 },
+                final_answer,
+            ],
+        ).map_err(|e| format!("Failed to save execution summary: {e}"))?;
+
+        Ok(())
+    }
+
+    pub fn get_execution_history(&self, limit: usize) -> Result<Vec<ExecutionSummary>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare(
+            "SELECT id, goal, status, created_at_ms, duration_ms, step_count, has_error
+             FROM execution_history
+             ORDER BY created_at_ms DESC
+             LIMIT ?1;",
+        ).map_err(|e| format!("Failed to prepare history query: {e}"))?;
+
+        let rows = stmt.query_map(params![limit as i64], |row| {
+            let status_str: String = row.get(2)?;
+            let status = match status_str.as_str() {
+                "idle" => ExecutionStatus::Idle,
+                "received" => ExecutionStatus::Received,
+                "understanding" => ExecutionStatus::Understanding,
+                "planning" => ExecutionStatus::Planning,
+                "executing" => ExecutionStatus::Executing,
+                "waiting_approval" => ExecutionStatus::WaitingApproval,
+                "observing" => ExecutionStatus::Observing,
+                "deciding" => ExecutionStatus::Deciding,
+                "replanning" => ExecutionStatus::Replanning,
+                "paused" => ExecutionStatus::Paused,
+                "failed" => ExecutionStatus::Failed,
+                "cancelled" => ExecutionStatus::Cancelled,
+                _ => ExecutionStatus::Completed,
+            };
+
+            let created_at_i64: i64 = row.get(3)?;
+            let duration_i64: Option<i64> = row.get(4)?;
+            let step_count_i64: i64 = row.get(5)?;
+            let has_error_i32: i32 = row.get(6)?;
+
+            Ok(ExecutionSummary {
+                id: row.get(0)?,
+                goal: row.get(1)?,
+                status,
+                created_at_ms: created_at_i64 as u64,
+                duration_ms: duration_i64.map(|d| d as u64),
+                step_count: step_count_i64 as usize,
+                has_error: has_error_i32 != 0,
+            })
+        }).map_err(|e| format!("Failed to query execution history: {e}"))?;
+
+        let mut list = Vec::new();
+        for r in rows {
+            if let Ok(summary) = r {
+                list.push(summary);
+            }
+        }
+        Ok(list)
+    }
+
+    // ==========================================
+    // SEMANTIC MEMORY METHODS
+    // ==========================================
+
+    pub fn get_memory(&self, key: &str) -> Option<String> {
+        let conn = self.conn.lock().ok()?;
+        conn.query_row(
+            "SELECT value FROM memories WHERE key = ?1;",
+            params![key],
+            |row| row.get(0),
+        ).optional().ok().flatten()
+    }
+
+    pub fn set_memory(&self, key: &str, value: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let now = chrono::Utc::now().timestamp_millis();
+        conn.execute(
+            "INSERT INTO memories (key, value, created_at_ms) VALUES (?1, ?2, ?3)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, created_at_ms = excluded.created_at_ms;",
+            params![key, value, now],
+        ).map_err(|e| format!("Failed to set memory '{key}': {e}"))?;
+        Ok(())
+    }
+
+    pub fn delete_memory(&self, key: &str) -> Result<bool, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let rows = conn.execute("DELETE FROM memories WHERE key = ?1;", params![key])
+            .map_err(|e| format!("Failed to delete memory '{key}': {e}"))?;
+        Ok(rows > 0)
+    }
+
+    pub fn list_memories(&self) -> Vec<(String, String)> {
+        let conn = match self.conn.lock() {
+            Ok(c) => c,
+            Err(_) => return Vec::new(),
+        };
+        let mut stmt = match conn.prepare("SELECT key, value FROM memories ORDER BY created_at_ms DESC;") {
+            Ok(s) => s,
+            Err(_) => return Vec::new(),
+        };
+
+        let rows = match stmt.query_map([], |row| {
+            let k: String = row.get(0)?;
+            let v: String = row.get(1)?;
+            Ok((k, v))
+        }) {
+            Ok(r) => r,
+            Err(_) => return Vec::new(),
+        };
+
+        rows.flatten().collect()
+    }
+}

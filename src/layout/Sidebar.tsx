@@ -16,12 +16,9 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
   const mood = usePetStore((s) => s.mood);
   const setStoreMood = usePetStore((s) => s.setMood);
-  const { petState, fetchPetState } = useProactiveStore();
+  const { petState } = useProactiveStore(); // Removed fetchPetState - now handled centrally
 
-  useEffect(() => {
-    void fetchPetState();
-  }, [fetchPetState]);
-
+  // Sync pet store mood with proactive store mood when it changes
   useEffect(() => {
     if (petState.mood && petState.mood !== mood) {
       setStoreMood(petState.mood as any);

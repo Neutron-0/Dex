@@ -2,6 +2,7 @@
 
 pub mod events;
 pub mod executor;
+pub mod llm;
 pub mod planner;
 pub mod runtime;
 pub mod state;

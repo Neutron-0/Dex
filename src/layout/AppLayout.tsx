@@ -12,6 +12,7 @@ import { MemoryView } from '../features/memory/MemoryView';
 import { AttentionDiagnostics } from '../features/attention/AttentionDiagnostics';
 import { SettingsView } from '../features/settings/SettingsView';
 import { OnboardingWizard } from '../features/onboarding/OnboardingWizard';
+import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useExecutionStore } from '../stores/executionStore';
 import { useOnboardingStore } from '../stores/onboardingStore';
 import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
@@ -20,11 +21,9 @@ export const AppLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
   const [splitView, setSplitView] = useState<boolean>(true);
   const { currentExecution, status } = useExecutionStore();
-  const { status: onboardingStatus, fetchStatus } = useOnboardingStore();
+  const { status: onboardingStatus } = useOnboardingStore(); // Removed fetchStatus - handled centrally
 
-  useEffect(() => {
-    void fetchStatus();
-  }, [fetchStatus]);
+  // No useEffect needed here - initialization is centralized in App.tsx
 
   return (
     <div className="flex h-screen w-screen bg-[#0b0c10] text-[#c5c6c7] overflow-hidden relative">
@@ -96,36 +95,38 @@ export const AppLayout: React.FC = () => {
 
         {/* Workspace Body */}
         <main className="flex-1 overflow-hidden relative">
-          {activeTab === 'chat' ? (
-            splitView ? (
-              <div className="grid grid-cols-2 h-full w-full divide-x divide-[#1e2030]">
-                <div className="h-full overflow-hidden">
-                  <ChatView />
+          <ErrorBoundary fallbackTitle="View Rendering Error">
+            {activeTab === 'chat' ? (
+              splitView ? (
+                <div className="grid grid-cols-2 h-full w-full divide-x divide-[#1e2030]">
+                  <div className="h-full overflow-hidden">
+                    <ChatView />
+                  </div>
+                  <div className="h-full overflow-hidden">
+                    <ExecutionGraph />
+                  </div>
                 </div>
-                <div className="h-full overflow-hidden">
-                  <ExecutionGraph />
-                </div>
-              </div>
+              ) : (
+                <ChatView />
+              )
+            ) : activeTab === 'graph' ? (
+              <ExecutionGraph />
+            ) : activeTab === 'timeline' ? (
+              <ActivityTimeline />
+            ) : activeTab === 'agents' ? (
+              <AgentMonitorView />
+            ) : activeTab === 'context' ? (
+              <ContextInspectorView />
+            ) : activeTab === 'models' ? (
+              <ModelManagementView />
+            ) : activeTab === 'memory' ? (
+              <MemoryView />
+            ) : activeTab === 'diagnostics' ? (
+              <AttentionDiagnostics />
             ) : (
-              <ChatView />
-            )
-          ) : activeTab === 'graph' ? (
-            <ExecutionGraph />
-          ) : activeTab === 'timeline' ? (
-            <ActivityTimeline />
-          ) : activeTab === 'agents' ? (
-            <AgentMonitorView />
-          ) : activeTab === 'context' ? (
-            <ContextInspectorView />
-          ) : activeTab === 'models' ? (
-            <ModelManagementView />
-          ) : activeTab === 'memory' ? (
-            <MemoryView />
-          ) : activeTab === 'diagnostics' ? (
-            <AttentionDiagnostics />
-          ) : (
-            <SettingsView />
-          )}
+              <SettingsView />
+            )}
+          </ErrorBoundary>
         </main>
       </div>
     </div>

@@ -13,6 +13,7 @@ pub mod personalization;
 pub mod privacy;
 pub mod proactive;
 pub mod state;
+pub mod storage;
 pub mod tools;
 pub mod voice;
 
@@ -29,7 +30,10 @@ use privacy::PrivacyGate;
 use proactive::ProactiveEngine;
 use std::path::PathBuf;
 use std::sync::Arc;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::Mutex;
 use voice::asr::vosk::VoskEngine;
 use voice::VoicePipeline;
@@ -84,6 +88,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(runtime)
         .manage(voice_state)
         .manage(timeline_state)
@@ -135,10 +140,11 @@ pub fn run() {
                             // 6. Evaluate Proactive Suggestions & Pet Reaction
                             app_proactive.process_activity(&deduped, snap.current_mode);
 
-                            // 7. Emit Activity, Attention, and Pet state IPC events
+                            // 7. Emit Activity, Attention, Pet state, and Suggestions IPC events
                             let _ = app_handle.emit("activity:event", &deduped);
                             let _ = app_handle.emit("attention:decision", &decision);
                             let _ = app_handle.emit("pet:state", &app_proactive.get_pet_state());
+                            let _ = app_handle.emit("proactive:suggestions", &app_proactive.get_suggestions());
                         }
                     }
                 }
@@ -167,6 +173,7 @@ pub fn run() {
                     let _ = app_handle_act.emit("activity:event", &item);
                     let _ = app_handle_act.emit("attention:decision", &decision);
                     let _ = app_handle_act.emit("pet:state", &bus_proactive.get_pet_state());
+                    let _ = app_handle_act.emit("proactive:suggestions", &bus_proactive.get_suggestions());
                 }
             });
 
@@ -204,6 +211,70 @@ pub fn run() {
                     }
                 }
             });
+
+            // 1. Setup System Tray
+            let quit_i = MenuItem::with_id(app, "quit", "Quit Dex", true, None::<&str>)?;
+            let show_i = MenuItem::with_id(app, "show", "Show Dex Window", true, None::<&str>)?;
+            let tray_menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+
+            let tray_builder = TrayIconBuilder::new()
+                .menu(&tray_menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| {
+                    match event.id.as_ref() {
+                        "quit" => {
+                            app.exit(0);
+                        }
+                        "show" => {
+                            if let Some(win) = app.get_webview_window("main") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                        _ => {}
+                    }
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        let app = tray.app_handle();
+                        if let Some(win) = app.get_webview_window("main") {
+                            if let Ok(is_visible) = win.is_visible() {
+                                if is_visible {
+                                    let _ = win.hide();
+                                } else {
+                                    let _ = win.show();
+                                    let _ = win.set_focus();
+                                }
+                            }
+                        }
+                    }
+                });
+
+            if let Some(icon) = app.default_window_icon() {
+                let _ = tray_builder.icon(icon.clone()).build(app);
+            } else {
+                let _ = tray_builder.build(app);
+            }
+
+            // 2. Register Global Hotkeys (F8: Dictation, F9: Assistant)
+            let app_handle_f8 = app.handle().clone();
+            let app_handle_f9 = app.handle().clone();
+
+            if let Ok(shortcut_f8) = "F8".parse::<Shortcut>() {
+                let _ = app.global_shortcut().on_shortcut(shortcut_f8, move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let _ = app_handle_f8.emit("hotkey:trigger", "dictation");
+                    }
+                });
+            }
+
+            if let Ok(shortcut_f9) = "F9".parse::<Shortcut>() {
+                let _ = app.global_shortcut().on_shortcut(shortcut_f9, move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let _ = app_handle_f9.emit("hotkey:trigger", "assistant");
+                    }
+                });
+            }
 
             Ok(())
         })

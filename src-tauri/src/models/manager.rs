@@ -16,7 +16,12 @@ pub struct ModelManager {
 impl ModelManager {
     pub fn new() -> Self {
         let models_dir = PathBuf::from("models");
-        let active_model_id = RwLock::new("vosk-small-en-us".to_string());
+        let active_id = if let Ok(db) = crate::storage::Database::open_default() {
+            db.get_kv("active_model_id").unwrap_or_else(|| "vosk-small-en-us".to_string())
+        } else {
+            "vosk-small-en-us".to_string()
+        };
+        let active_model_id = RwLock::new(active_id);
 
         Self {
             models_dir,
@@ -84,8 +89,15 @@ impl ModelManager {
             return Err(format!("Cannot activate model '{id}' because it is not installed"));
         }
 
-        let mut active = self.active_model_id.write().unwrap();
-        *active = id.to_string();
+        {
+            let mut active = self.active_model_id.write().unwrap();
+            *active = id.to_string();
+        }
+
+        if let Ok(db) = crate::storage::Database::open_default() {
+            let _ = db.set_kv("active_model_id", id);
+        }
+
         Ok(())
     }
 
@@ -122,39 +134,109 @@ impl ModelManager {
 
         let target_dir = self.models_dir.clone();
         let target_filename = model.filename.clone();
+        let download_url = model.download_url.clone();
         let total_bytes = (model.size_mb as u64) * 1024 * 1024;
         let model_id_clone = id.clone();
 
-        // Spawn mock download worker that simulates chunked network transfer
-        let active_downloads_map = self.active_downloads.lock().unwrap().clone();
-        drop(active_downloads_map);
-
         let worker_res = tokio::task::spawn(async move {
-            let total_steps = 10;
-            let step_duration = tokio::time::Duration::from_millis(80);
+            let _ = std::fs::create_dir_all(&target_dir);
+            let temp_dest = target_dir.join(format!("{}.download", target_filename));
+            let final_dest = target_dir.join(&target_filename);
 
-            for step in 1..=total_steps {
-                tokio::time::sleep(step_duration).await;
+            if download_url.starts_with("mock://") || std::env::var("DEX_TEST_MODE").is_ok() {
+                // Fast mock progression for unit tests & offline environments
+                let total_steps = 10;
+                for step in 1..=total_steps {
+                    if cancel_flag.load(Ordering::Relaxed) {
+                        return Err("Download cancelled by user".to_string());
+                    }
+                    let percent = (step as f32 / total_steps as f32) * 100.0;
+                    let bytes_downloaded = (total_bytes * step as u64) / total_steps as u64;
+                    progress_callback(ModelDownloadProgress {
+                        model_id: model_id_clone.clone(),
+                        percent,
+                        bytes_downloaded,
+                        total_bytes,
+                    });
+                }
+                let _ = std::fs::write(&final_dest, b"MOCK_MODEL_BIN_DATA");
+                return Ok(());
+            }
+
+            // Attempt real streaming download via reqwest
+            let client = reqwest::Client::builder()
+                .timeout(std::time::Duration::from_secs(300))
+                .build()
+                .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+
+            let resp = client.get(&download_url).send().await.map_err(|e| format!("Failed to connect to model URL: {e}"))?;
+
+            if !resp.status().is_success() {
+                return Err(format!("Download failed with HTTP status {}", resp.status()));
+            }
+
+            let remote_total = resp.content_length().unwrap_or(total_bytes);
+            let mut stream = resp.bytes_stream();
+            use futures_util::StreamExt;
+            use std::io::Write;
+
+            let mut file = std::fs::File::create(&temp_dest).map_err(|e| format!("Failed to create temp download file: {e}"))?;
+            let mut downloaded: u64 = 0;
+
+            while let Some(chunk_res) = stream.next().await {
                 if cancel_flag.load(Ordering::Relaxed) {
+                    let _ = std::fs::remove_file(&temp_dest);
                     return Err("Download cancelled by user".to_string());
                 }
 
-                let percent = (step as f32 / total_steps as f32) * 100.0;
-                let bytes_downloaded = (total_bytes * step as u64) / total_steps as u64;
+                let chunk = chunk_res.map_err(|e| format!("Network chunk read error: {e}"))?;
+                file.write_all(&chunk).map_err(|e| format!("File write error: {e}"))?;
+                downloaded += chunk.len() as u64;
+
+                let percent = if remote_total > 0 {
+                    (downloaded as f32 / remote_total as f32) * 100.0
+                } else {
+                    50.0
+                };
 
                 progress_callback(ModelDownloadProgress {
                     model_id: model_id_clone.clone(),
-                    percent,
-                    bytes_downloaded,
-                    total_bytes,
+                    percent: percent.min(100.0),
+                    bytes_downloaded: downloaded,
+                    total_bytes: remote_total,
                 });
             }
 
-            // Create target file/directory to represent installed model
-            let _ = std::fs::create_dir_all(&target_dir);
-            let dest = target_dir.join(&target_filename);
-            if !dest.exists() {
-                let _ = std::fs::write(&dest, b"DEX_MODEL_BIN_PLACEHOLDER");
+            file.flush().map_err(|e| format!("File flush error: {e}"))?;
+            drop(file);
+
+            // If it's a zip file, extract it
+            if download_url.ends_with(".zip") {
+                let zip_file = std::fs::File::open(&temp_dest).map_err(|e| format!("Failed to open downloaded zip: {e}"))?;
+                let mut archive = zip::ZipArchive::new(zip_file).map_err(|e| format!("Invalid zip archive: {e}"))?;
+                std::fs::create_dir_all(&final_dest).map_err(|e| e.to_string())?;
+
+                for i in 0..archive.len() {
+                    let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+                    let outpath = match entry.enclosed_name() {
+                        Some(p) => final_dest.join(p),
+                        None => continue,
+                    };
+
+                    if entry.is_dir() {
+                        let _ = std::fs::create_dir_all(&outpath);
+                    } else {
+                        if let Some(p) = outpath.parent() {
+                            let _ = std::fs::create_dir_all(p);
+                        }
+                        let mut outfile = std::fs::File::create(&outpath).map_err(|e| e.to_string())?;
+                        std::io::copy(&mut entry, &mut outfile).map_err(|e| e.to_string())?;
+                    }
+                }
+                let _ = std::fs::remove_file(&temp_dest);
+            } else {
+                // Rename temp download to final destination
+                let _ = std::fs::rename(&temp_dest, &final_dest);
             }
 
             Ok(())

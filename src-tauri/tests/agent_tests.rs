@@ -168,7 +168,7 @@ fn test_agent_monitor_session_tracking() {
 
 #[tokio::test]
 async fn test_execution_engine_strict_isolation() {
-    let runtime = ExecutionRuntime::new();
+    let runtime = ExecutionRuntime::new_in_memory();
     let bus = Arc::new(ActivityBus::new(64));
     let mut monitor = AgentMonitor::new(bus.clone());
 

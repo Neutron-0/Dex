@@ -10,6 +10,9 @@ $Allowlist = @(
     "sk-abcdefghijklmnopqrstuvwxyz",
     "ghp_abcdefghijklmnopqrstuvwxyz123456",
     "ghp_abcdefghijklmnopqrstuvwxyzABCDEFGHIJ",
+    "ghp_123456789012345678901234567890123456",
+    "sk-ant-api03-abcdef1234567890abcdef123456",
+    "Bearer sk-1234567890abcdef1234567890abcdef123456",
     "xoxb-123-secret",
     "AKIA1234567890ABCDEF"
 )

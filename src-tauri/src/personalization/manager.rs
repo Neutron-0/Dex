@@ -19,7 +19,18 @@ impl PersonalizationManager {
             .map(|p| p.join("Dex").join("personalization.json"))
             .unwrap_or_else(|| PathBuf::from("personalization.json"));
 
-        let initial_profile = if storage_path.exists() {
+        let initial_profile = if let Ok(db) = crate::storage::Database::open_default() {
+            if let Some(json) = db.get_kv("personalization_profile") {
+                serde_json::from_str::<PersonalizationProfile>(&json).unwrap_or_default()
+            } else if storage_path.exists() {
+                fs::read_to_string(&storage_path)
+                    .ok()
+                    .and_then(|json| serde_json::from_str::<PersonalizationProfile>(&json).ok())
+                    .unwrap_or_default()
+            } else {
+                PersonalizationProfile::default()
+            }
+        } else if storage_path.exists() {
             fs::read_to_string(&storage_path)
                 .ok()
                 .and_then(|json| serde_json::from_str::<PersonalizationProfile>(&json).ok())
@@ -53,7 +64,14 @@ impl PersonalizationManager {
             *guard = new_profile.clone();
         }
 
-        // Non-fatal persistence
+        // SQLite persistence
+        if let Ok(db) = crate::storage::Database::open_default() {
+            if let Ok(json) = serde_json::to_string(&new_profile) {
+                let _ = db.set_kv("personalization_profile", &json);
+            }
+        }
+
+        // JSON file mirror
         if let Some(parent) = self.storage_path.parent() {
             let _ = fs::create_dir_all(parent);
         }

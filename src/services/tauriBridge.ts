@@ -5,7 +5,7 @@ import { invoke as tauriInvoke } from '@tauri-apps/api/core';
 import { listen as tauriListen, UnlistenFn } from '@tauri-apps/api/event';
 
 export const isTauri = (): boolean => {
-  return typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+  return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 };
 
 // In-memory mock state for web browser dev testing
@@ -336,8 +336,20 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'get_voice_state':
       return { state: 'idle', session_type: 'none' } as unknown as T;
 
+    case 'start_dictation':
+    case 'start_assistant':
+    case 'start_continuous_listening':
+    case 'stop_continuous_listening':
+    case 'stop_dictation':
+    case 'cancel_dictation':
+      return undefined as unknown as T;
+
     case 'get_dictionary':
-      return [] as unknown as T;
+      return ['async', 'await', 'Tauri', 'Zustand', 'React', 'TypeScript', 'Rust'] as unknown as T;
+
+    case 'add_dictionary_term':
+    case 'remove_dictionary_term':
+      return undefined as unknown as T;
 
     case 'get_language_profile':
       return {
@@ -348,8 +360,47 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         language: 'en',
       } as unknown as T;
 
+    case 'update_language_profile':
+      return undefined as unknown as T;
+
+    case 'check_signal_access':
+      return true as unknown as T;
+
+    case 'resolve_feature_flags':
+      return {
+        dictation_enabled: true,
+        assistant_enabled: true,
+        coding_agent_observation: true,
+        cloud_egress_permitted: false,
+      } as unknown as T;
+
+    case 'validate_egress_payload':
+      return { allowed: true } as unknown as T;
+
+    case 'complete_onboarding':
+    case 'reset_onboarding':
+      return undefined as unknown as T;
+
+    case 'invalidate_context':
+      return undefined as unknown as T;
+
+    case 'update_personalization_profile':
+    case 'set_app_style_mapping':
+      return undefined as unknown as T;
+
+    case 'download_model':
+    case 'cancel_model_download':
+      return undefined as unknown as T;
+
+    case 'get_payload':
+      return {
+        summary: 'Payload data preview',
+        data: { example: 'Observation payload data for step' },
+      } as unknown as T;
+
     default:
-      return null as unknown as T;
+      console.warn(`[Tauri Bridge] Unhandled IPC command fallback for '${cmd}'`);
+      return undefined as unknown as T;
   }
 }
 

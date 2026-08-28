@@ -32,9 +32,21 @@ impl Default for AppSettings {
 }
 
 pub fn load_settings() -> AppSettings {
+    if let Ok(db) = crate::storage::Database::open_default() {
+        if let Some(json) = db.get_kv("app_settings") {
+            if let Ok(s) = serde_json::from_str::<AppSettings>(&json) {
+                return s;
+            }
+        }
+    }
     confy::load("dex-pet", "config").unwrap_or_default()
 }
 
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
+    if let Ok(db) = crate::storage::Database::open_default() {
+        if let Ok(json) = serde_json::to_string(settings) {
+            let _ = db.set_kv("app_settings", &json);
+        }
+    }
     confy::store("dex-pet", "config", settings).map_err(|e| e.to_string())
 }

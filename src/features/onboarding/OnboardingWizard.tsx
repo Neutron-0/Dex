@@ -392,13 +392,21 @@ export const OnboardingWizard: React.FC = () => {
           )}
 
           {currentStep < totalSteps ? (
-            <button
-              onClick={() => setStep(currentStep + 1)}
-              className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg shadow-violet-600/25 transition-all"
-            >
-              <span>Continue</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => void completeOnboarding()}
+                className="px-3.5 py-2 rounded-xl text-gray-400 hover:text-gray-200 text-xs font-medium transition-colors cursor-pointer"
+              >
+                Skip Setup
+              </button>
+              <button
+                onClick={() => setStep(currentStep + 1)}
+                className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg shadow-violet-600/25 transition-all cursor-pointer"
+              >
+                <span>Continue</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           ) : (
             <button
               onClick={() => void completeOnboarding()}
