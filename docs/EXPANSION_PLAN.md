@@ -283,36 +283,129 @@ flowchart TD
 
 ---
 
-## 8. Implementation Schedule & Milestones
+## 8. Functional Toolset Expansion Matrix (12 New Native Desktop Capabilities)
+
+To aggressively expand what Dex can physically accomplish on a developer's machine, the native tool catalog will expand from 15 tools to 27+ tools across 6 specialized operational categories.
+
+```mermaid
+graph TD
+    subgraph ToolCategories ["Operational Capability Expansions"]
+        CatDev["Developer & Code Automation"]
+        CatBrowser["Web & Browser Automation"]
+        CatAudio["Audio & Meeting Intelligence"]
+        CatSystem["Deep OS & Window Actuation"]
+        CatData["Document & Data Processing"]
+        CatMCP["External MCP Integrations"]
+    end
+
+    CatDev --> T1["execute_terminal_command
+(Streaming Bash/PowerShell with Sandboxing)"]
+    CatDev --> T2["code_ast_refactor
+(AST-aware Multi-file Diff Application)"]
+    CatDev --> T3["git_repository_manager
+(Branches, Merges, Conflict Resolution, PRs)"]
+
+    CatBrowser --> T4["browser_navigate_and_act
+(CDP/Playwright Form Filling & Data Scraping)"]
+    CatBrowser --> T5["browser_session_auth
+(Cookie & Session-Aware Navigation)"]
+
+    CatAudio --> T6["transcribe_system_audio
+(WASAPI Loopback for Zoom / YouTube Transcripts)"]
+    CatAudio --> T7["offline_tts_speak
+(Piper/Kokoro Neural Voice Audio Playback)"]
+
+    CatSystem --> T8["directx_screen_ocr
+(Sub-10ms GPU Bounding Box Text Extraction)"]
+    CatSystem --> T9["ui_automation_actuator
+(Win32 IUIAutomation5 COM Pattern Invocation)"]
+    CatSystem --> T10["clipboard_semantic_history
+(SQLite Vector-Indexed Clipboards)"]
+
+    CatData --> T11["pdf_and_document_parser
+(Local PDF / DOCX / Markdown Extraction)"]
+    CatMCP --> T12["mcp_external_gateway
+(Dynamic External Docker/Postgres/GitHub Tools)"]
+```
+
+### 8.1 Detailed Functional Specifications
+
+| Tool ID | Engine / Rust Crate | Inputs | Outputs | Security Gate | Real-World Functional Impact |
+|---|---|---|---|---|---|
+| `execute_terminal_command` | `tokio::process::Command` | `cmd: string, cwd: Option<string>, timeout_ms: u64` | `stdout, stderr, exit_code` | 🔒 Approval Required | Executes builds, runs test suites, manages packages (cargo, npm, pip), and reads exit codes. |
+| `code_ast_refactor` | `tree-sitter`, `similar` diff | `file_path: string, patch: string, format: string` | `applied_diff, syntax_valid: bool` | 🔒 Approval Required | Multi-file code generation with automatic syntax validation and diff preview. |
+| `browser_navigate_and_act` | `headless_chrome` / CDP | `url: string, actions: Vec<BrowserAction>` | `dom_markdown, screenshot_png, status` | 🟢 Auto-Approved | Authenticated web scraping, filling Jira/GitHub forms, extracting API docs. |
+| `transcribe_system_audio` | `cpal` loopback + Vosk | `duration_seconds: u32, target_process: Option<string>` | `transcript, timestamped_chunks` | 🟢 Auto-Approved | Real-time meeting note taking from Zoom/Teams and live video summarization. |
+| `git_repository_manager` | `git2` crate | `action: string, repo_path: string, branch: string` | `commit_sha, diff_stat, branch_status` | 🔒 Approval Required | Automated branch creation, commit staging, stash management, and Git sync. |
+| `clipboard_semantic_history` | `arboard` + SQLite | `query: string, limit: u32, format: string` | `matches: Vec<ClipboardItem>` | 🟢 Auto-Approved | Instant recall of code snippets, URLs, and commands copied hours or days ago. |
+| `directx_screen_ocr` | DXGI + `tesseract` / ONNX | `bbox: Option<[f32; 4]>` | `text, recognized_blocks: Vec<TextBlock>` | 🟢 Auto-Approved | Extracts error messages from non-selectable IDE popups, image diagrams, and terminals. |
+| `ui_automation_actuator` | `windows::Win32::UI::Accessibility` | `element_query: string, action: string, value: Option<string>` | `success: bool, updated_state` | 🔒 Approval Required | Directly clicks menu items, selects dropdowns, and types into native desktop apps. |
+
+---
+
+## 9. Autonomous Multi-Step Workflow Pipelines
+
+Dex will natively orchestrate complex, real-world multi-step workflows that combine vision, terminal execution, and context awareness.
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Dev as Developer
+    participant Dex as Dex Autonomous Runtime
+    participant Terminal as Terminal Sandbox
+    participant Vision as DXGI Vision & OCR
+    participant Code as AST Refactoring Engine
+    participant Git as Git Manager
+    participant Pet as Null Wisp Spatial Companion
+
+    Dev->>Dex: "Fix the failing tests in my current branch and commit the fix"
+    Dex->>Terminal: Step 1: cargo test / npm test
+    Terminal-->>Dex: Test Failed: Error on tests/auth_tests.rs line 84
+    Dex->>Vision: Step 2: Capture active IDE screen region to inspect line 84
+    Vision-->>Dex: Visual Code Context + Terminal Stacktrace
+    Dex->>Code: Step 3: Apply AST-aware patch to fix authentication token expiry
+    Code-->>Dex: Patch Applied Cleanly (Syntax Valid)
+    Dex->>Terminal: Step 4: Re-run test suite
+    Terminal-->>Dex: 100% Tests Passed (Green)
+    Dex->>Git: Step 5: Stage files and create commit ("fix(auth): resolve token expiry bug")
+    Git-->>Dex: Commit SHA Created
+    Dex->>Pet: Step 6: Express Joy & Announce via Speech Synthesis
+    Pet-->>Dev: Voice: "Fixed authentication token expiry on line 84 and committed cleanly!"
+```
+
+---
+
+## 10. Implementation Schedule & Phased Milestones
 
 ```mermaid
 gantt
     title Dex Technical Expansion Roadmap (v0.3.0 to v1.0)
     dateFormat  YYYY-MM-DD
-    section Pillar 1: Vision & Perception
+    section Functional Tools
+    Terminal Sandbox & Code Refactor      :p0_1, 2026-08-29, 14d
+    Browser CDP & System Audio Loopback   :p0_2, after p0_1, 14d
+    Clipboard Semantic History & Git Tools:p0_3, after p0_2, 10d
+
+    section Vision & Perception
     DXGI Desktop Duplication Engine       :p1_1, 2026-09-01, 14d
     MiniCPM-V 2.6 / ONNX Integration     :p1_2, after p1_1, 18d
     Visual Coordinate Action Grounding    :p1_3, after p1_2, 14d
 
-    section Pillar 2: OS Accessibility
+    section OS Accessibility & UIA
     Windows COM UIA Layer Integration     :p2_1, 2026-09-15, 14d
     Semantic Element Tree Querying        :p2_2, after p2_1, 12d
     Direct Pattern Actuation Tools        :p2_3, after p2_2, 10d
 
-    section Pillar 3: MCP Ecosystem
+    section MCP Ecosystem
     Dex Native MCP Server Export          :p3_1, 2026-10-01, 14d
     Dynamic External MCP Client           :p3_2, after p3_1, 14d
     MCP Security Sandbox & Permissions    :p3_3, after p3_2, 10d
 
-    section Pillar 4: Multi-Agent Mesh
+    section Multi-Agent Swarms
     Specialized Sub-Agents (Coder/Critic) :p4_1, 2026-10-20, 16d
     Bi-Directional IDE Interventions      :p4_2, after p4_1, 14d
 
-    section Pillar 5: Embedded Intelligence
-    In-Process llama-cpp-2 Engine         :p5_1, 2026-11-05, 18d
-    Hardware-Adaptive Quantized SLMs      :p5_2, after p5_1, 14d
-
-    section Pillar 6: Spatial Companion
+    section Spatial Companion & Audio
     Transparent Overlay Pet Window        :p6_1, 2026-11-20, 12d
     Offline Neural TTS & Lip-Sync         :p6_2, after p6_1, 16d
 ```
