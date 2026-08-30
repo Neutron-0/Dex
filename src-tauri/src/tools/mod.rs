@@ -6,9 +6,13 @@ pub mod git;
 pub mod memory;
 pub mod registry;
 pub mod screen;
+pub mod som;
 pub mod system;
 pub mod terminal;
+pub mod text_edit;
+pub mod uia;
 pub mod web;
+pub mod windows;
 
 use std::sync::Arc;
 pub use registry::{Tool, ToolCategory, ToolDefinition, ToolError, ToolOutput, ToolRegistry};
@@ -23,9 +27,18 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(system::TypeTextTool));
     reg.register(Arc::new(system::ActiveContextTool));
     reg.register(Arc::new(terminal::ExecuteTerminalTool));
+    reg.register(Arc::new(windows::SnapWindowTool));
+    reg.register(Arc::new(windows::ControlHardwareSettingTool));
 
-    // Screen
+    // Screen & Set-of-Mark (SOM)
     reg.register(Arc::new(screen::TakeScreenshotTool));
+    reg.register(Arc::new(som::ShowSomNumbersTool));
+    reg.register(Arc::new(som::ClickSomNumberTool));
+
+    // Windows UI Automation (UIA)
+    reg.register(Arc::new(uia::FindUiElementTool));
+    reg.register(Arc::new(uia::UiAutomationActuatorTool));
+    reg.register(Arc::new(uia::DumpWindowAccessibilityTreeTool));
 
     // Files & Code
     reg.register(Arc::new(files::ReadFileTool));
@@ -35,6 +48,9 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(code::CodeEditTool));
     reg.register(Arc::new(code::ApplyPatchTool));
     reg.register(Arc::new(git::GitStatusTool));
+
+    // Voice Text Manipulation
+    reg.register(Arc::new(text_edit::VoiceTextEditTool));
 
     // Web
     reg.register(Arc::new(web::WebSearchTool));
@@ -47,4 +63,5 @@ pub fn create_default_tool_registry() -> ToolRegistry {
 
     reg
 }
+
 

@@ -1,8 +1,12 @@
 //! Native Windows subsystems and OS integration
 
+pub mod dpi;
 pub mod files;
 pub mod memory;
 pub mod os;
 pub mod screen_capture;
+pub mod som;
+pub mod uia;
 pub mod web;
 pub mod win32;
+
