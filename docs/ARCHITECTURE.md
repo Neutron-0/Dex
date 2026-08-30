@@ -1,7 +1,7 @@
 # DEX System Architecture & Unified Topology
 
-> **Specification**: Revision 4.0 (Authoritative Release)  
-> **Target OS**: Windows 10 / 11 (Win32 Native APIs, GDI/DirectX, WASAPI)  
+> **Specification**: Revision 5.0 (Hands-Free Zero-Touch Computing Release)  
+> **Target OS**: Windows 10 / 11 (Win32 Native APIs, GDI/DirectX, WASAPI, UI Automation COM)  
 > **Framework**: Tauri v2, Rust 2021, React 19, TypeScript, Tailwind CSS v4, Zustand 5, React Flow  
 > **Version**: `v0.3.0 Release`
 
@@ -14,37 +14,49 @@ Dex operates under a **Single Authoritative Execution Engine with Multiple React
 ```mermaid
 graph TD
     subgraph WindowsOS ["Windows Operating System (Host)"]
-        WASAPI["WASAPI Audio Loopback / Mic"]
+        WASAPI["WASAPI Audio Microphone + Loopback"]
         Win32API["Win32 Kernel & DWM APIs"]
+        UIACOM["Windows UI Automation COM Server"]
         GlobalHotkeys["System-Wide Global Shortcuts (F8 / F9)"]
         SysTray["Windows System Tray"]
     end
 
     subgraph Subsystems ["Rust Backend Subsystems (src-tauri/src/)"]
-        subgraph SubsystemVoice ["Subsystem 2 & 3: Voice & Router"]
-            VAD["Local Energy VAD & Resampler"]
+        subgraph SubsystemVoice ["Voice & Audio Pipeline"]
+            AudioAEC["AEC & Barge-In Audio Processor (16kHz)"]
+            WakeWord["Porcupine / Sherpa Wake-Word Detector"]
             ASR["Offline ASR (Vosk / Whisper)"]
             VoiceRouter["Fast Regex Router (<0.05ms)"]
             SmartDictation["Smart Dictation Formatter"]
+            VoiceTextEdit["Voice Text Editor (Select / Replace / Indent)"]
             TextInjector["Text Injector (Clipboard Paste)"]
         end
 
-        subgraph SubsystemCore ["Subsystem 1: Authoritative Execution Engine"]
+        subgraph SubsystemPerception ["Perception & Actuation Subsystem"]
+            UIAEngine["Windows UIA Tree Extractor (0-15ms)"]
+            SomOverlay["Set-of-Mark (SOM) Numbered Badge Model"]
+            DpiNormalizer["Multi-Monitor DPI Normalizer (0..65535)"]
+            VlmPerception["Dual-Path VLM Perception & Visual Grounding"]
+            BrowserBridge["Chrome Native Messaging DOM Bridge"]
+            ConPtyManager["ConPTY Interactive Shell Multiplexer"]
+        end
+
+        subgraph SubsystemCore ["Authoritative Execution Core"]
             ExecRuntime["ExecutionRuntime (Master Coordinator)"]
             Planner["ReAct Multi-Step Planner & Replanner"]
             Executor["Step Dispatcher & Approval Gate"]
-            LlmClient["LlmClient (OpenAI / Ollama / Claude)"]
-            ToolRegistry["ToolRegistry (15 Native Tools)"]
+            LlmClient["LlmClient (OpenAI / Ollama / Claude / Groq)"]
+            ToolRegistry["ToolRegistry (36 Native Tools)"]
         end
 
-        subgraph SubsystemStorage ["Subsystem 10: Durable SQLite Persistence"]
+        subgraph SubsystemStorage ["Durable SQLite Persistence"]
             DB[("Embedded SQLite (dex.db)")]
             KVTable["kv_store"]
             ExecTable["execution_history"]
             MemTable["memories"]
         end
 
-        subgraph SubsystemAmbient ["Subsystem 4, 5, 7, 8, 9: Ambient Intelligence"]
+        subgraph SubsystemAmbient ["Ambient Intelligence & Proactive Supervisor"]
             AgentMonitor["External Agent Monitor (Cursor / Claude)"]
             ActivityBus["Activity Bus (Milestone Normalizer)"]
             TimelineStore["Bounded Timeline Store (500 items)"]
@@ -53,14 +65,14 @@ graph TD
             ContextEngine["Context Engine (Win32 Foreground & Git)"]
             Personalization["Personalization & Casing Profile"]
             ModelManager["Model Manager & Streaming Downloader"]
-            ProactiveEngine["Proactive Engine & Suggestion Queue"]
+            ProactiveEngine["Proactive Perception & Suggestion Queue"]
             PrivacyGate["PrivacyGate & DataEgressPolicy"]
         end
     end
 
     subgraph IPC ["Tauri v2 Inter-Process Communication"]
         IPCCommands["54 Invocable Commands"]
-        IPCEvents["6 Real-Time Event Broadcast Streams"]
+        IPCEvents["8 Real-Time Event Broadcast Streams"]
     end
 
     subgraph Frontend ["React 19 Frontend (src/)"]
@@ -69,20 +81,31 @@ graph TD
         ChatView["ChatView (Transcript & Approvals)"]
         GraphView["ExecutionGraph (React Flow Canvas)"]
         PetCanvas["PetCanvas (Vector Wisp Companion)"]
-        DictationHUD["DictationHUD (Floating Waveform)"]
+        DictationHUD["DictationHUD (Floating Waveform & SOM Badges)"]
     end
 
-    WASAPI --> VAD --> ASR --> SmartDictation --> TextInjector --> Win32API
+    WASAPI --> AudioAEC --> WakeWord --> ASR --> SmartDictation --> TextInjector --> Win32API
     ASR --> VoiceRouter
+    ASR --> VoiceTextEdit
     VoiceRouter -->|Direct Deterministic Match| ToolRegistry
-    VoiceRouter -->|Complex / Fallback Goal| ExecRuntime
+    VoiceRouter -->|Complex / Multi-Step Goal| ExecRuntime
     GlobalHotkeys -->|hotkey:trigger| IPCEvents
 
     ExecRuntime <--> Planner
     ExecRuntime <--> Executor
     ExecRuntime <--> LlmClient
     Executor <--> ToolRegistry
+    ToolRegistry <--> UIAEngine
+    ToolRegistry <--> SomOverlay
+    ToolRegistry <--> DpiNormalizer
+    ToolRegistry <--> VlmPerception
+    ToolRegistry <--> BrowserBridge
+    ToolRegistry <--> ConPtyManager
     ToolRegistry <--> Win32API
+
+    UIAEngine <--> UIACOM
+    BrowserBridge <--> Win32API
+    ConPtyManager <--> Win32API
 
     ExecRuntime <--> DB
     PrivacyGate <--> DB
@@ -99,77 +122,42 @@ graph TD
     ActivityBus --> ProactiveEngine
 
     ExecRuntime -->|execution:event| IPCEvents
-    VAD -->|voice:event| IPCEvents
-    ActivityBus -->|activity:event| IPCEvents
-    AttentionPolicy -->|attention:decision| IPCEvents
-    ProactiveEngine -->|pet:state & proactive:suggestions| IPCEvents
-    ModelManager -->|models:download_progress| IPCEvents
+    AudioAEC -->|voice:event| IPCEvents
+    ProactiveEngine -->|proactive:suggestions| IPCEvents
 
-    IPCEvents --> Frontend
-    Frontend --> IPCCommands --> Subsystems
+    IPCEvents --> ChatView
+    IPCEvents --> GraphView
+    IPCEvents --> PetCanvas
+    IPCEvents --> DictationHUD
 ```
 
 ---
 
-## 2. ReAct Execution Engine State Machine
+## 2. Execution State Machine
 
 ```mermaid
 stateDiagram-v2
-    [*] --> Idle
+    [*] --> Idle: App Startup
 
-    Idle --> Received : Goal Received (User / Voice / Proactive)
-    Received --> Understanding : Parse Context & Target Applications
-    Understanding --> Planning : Decompose Goal into Steps
+    Idle --> Listening: Wake Word Detected / PTT Hotkey (F8)
+    Idle --> Planning: Voice Command / Chat Prompt Received (F9)
 
-    state Planning {
-        [*] --> CheckDeterministic
-        CheckDeterministic --> LocalRoute : Pattern Matches (<0.05ms)
-        CheckDeterministic --> LLMReasoning : Complex Goal
-        LLMReasoning --> CreatePlanV1 : Steps Generated
-        LocalRoute --> CreatePlanV1 : Steps Generated
-    }
+    Listening --> Routing: Speech Segment Completed
+    Routing --> DirectActuation: Deterministic Intent Match (<0.05ms)
+    Routing --> Planning: Multi-Step Goal Required
 
-    Planning --> Executing : Plan Created (Emit PlanCreated)
+    DirectActuation --> Idle: Fast Win32 / UIA / SOM Action Done
 
-    state Executing {
-        [*] --> StepStart
-        StepStart --> CheckApproval : Step Needs Approval?
-        CheckApproval --> WaitingApproval : Yes (Sensitive Action)
-        WaitingApproval --> StepStart : User Approved
-        WaitingApproval --> Failed : User Rejected
-        CheckApproval --> ToolCall : No Approval Needed
-        ToolCall --> ToolExecution : Dispatch to ToolRegistry
-        ToolExecution --> Observation : Tool Completed
-        Observation --> StepFinished : Evaluate Output
-    }
+    Planning --> StepExecution: Plan Formulated (v1)
+    StepExecution --> WaitingApproval: Sensitive Tool (e.g. Write File / ConPTY)
+    WaitingApproval --> StepExecution: User Approves
+    WaitingApproval --> Replanning: User Rejects / Error Encountered
 
-    Executing --> Replanning : Step Failed / Observation Requires Pivot
-    Replanning --> Executing : Plan v2+ Appended
+    StepExecution --> StepExecution: Next Plan Step
+    StepExecution --> Replanning: Step Fails (Self-Correction)
+    Replanning --> StepExecution: New Steps Formulated (v2)
 
-    Executing --> Completed : All Steps Finished (Success)
-    Executing --> Failed : Unrecoverable Step Error
-    Executing --> Cancelled : User Aborted Run
-
-    Completed --> PersistDB : Save Summary & ACID Durability
-    Failed --> PersistDB : Save Error Summary
-    Cancelled --> PersistDB
-
-    PersistDB --> Idle : Ready for Next Goal
+    StepExecution --> Synthesizing: All Steps Completed
+    Synthesizing --> Completed: Final Answer Formatted
+    Completed --> Idle: Return to Standby
 ```
-
----
-
-## 3. Subsystem Directory Mapping
-
-| Subsystem | Rust Module Path | Primary Responsibilities |
-|---|---|---|
-| **1. Execution Engine** | `src-tauri/src/engine/` | Master `ExecutionRuntime`, ReAct `Planner`, `Executor`, step dependency graph, dynamic approval gating. |
-| **2. Voice & Dictation** | `src-tauri/src/voice/` | WASAPI loopback, local energy VAD, Vosk/Whisper ASR, smart formatting, clipboard text injection. |
-| **3. Deterministic Router** | `src-tauri/src/voice/router.rs` | Sub-millisecond ($<0.05	ext{ ms}$) regex routing for system commands, screenshots, and window controls. |
-| **4. Activity & Timeline** | `src-tauri/src/activity/`, `attention/` | Normalized activity bus, rapid event deduplication, 500-item bounded timeline store, attention policy engine (DND/Focus). |
-| **5. Agent Monitoring** | `src-tauri/src/agents/` | Non-invasive log tailing and session resolution for Cursor and Claude Code. |
-| **6. Privacy & Security** | `src-tauri/src/privacy/`, `onboarding/` | `PrivacyGate` capability checks, outbound network `DataEgressPolicy`, `SecretRedactor`, first-run wizard. |
-| **7. Context & Personalization**| `src-tauri/src/context/`, `personalization/` | Win32 foreground window inspection, Git branch resolution, TTL caching, dynamic app casing profiles. |
-| **8. Local Model Manager** | `src-tauri/src/models/` | Local filesystem discovery, chunked HTTP model downloads with cancellation, zip extraction, warmup validation. |
-| **9. Proactive Assistance** | `src-tauri/src/proactive/` | 60s cooldown proactive suggestions, living Null Wisp mood transitions, contextual speech bubbles. |
-| **10. SQLite Storage** | `src-tauri/src/storage/` | Embedded SQLite (`rusqlite`) database with ACID persistence for key-value store, execution history, and semantic memory. |

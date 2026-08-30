@@ -1,8 +1,8 @@
 # DEX — Native Tool System & Developer Guide
 
-> **Specification**: Revision 4.0 (Authoritative Release)  
-> **Total Built-in Native Tools**: 15 Tools  
-> **Tool Interface**: Asynchronous `Tool` Trait  
+> **Specification**: Revision 5.0 (Authoritative Hands-Free Zero-Touch Computing Release)  
+> **Total Built-in Native Tools**: 36 Native Tools  
+> **Tool Interface**: Asynchronous `Tool` Trait (`id`, `name`, `description`, `category`, `input_schema`, `requires_approval`, `execute`)  
 
 ---
 
@@ -13,46 +13,62 @@ flowchart TD
     Start["Planner Emits Step with tool_name & tool_args"] --> CheckRegistry{"Is Tool Registered in ToolRegistry?"}
     
     CheckRegistry -->|No| ToolNotFound["Fail Step: Unknown Tool Error"]
-    CheckRegistry -->|Yes| QueryApproval{"Does Tool Require Approval?
-(requires_approval(args))"}
+    CheckRegistry -->|Yes| QueryApproval{"Does Tool Require Approval? (requires_approval(args))"}
 
-    QueryApproval -->|Yes: Sensitive Action| GateApproval["Emit StepWaitingApproval
-Render Approval Modal in Chat"]
-    QueryApproval -->|No: Read-Only / Safe| ExecuteDirect["Invoke Tool Asynchronously
-(tool.execute(args).await)"]
+    QueryApproval -->|Yes: Sensitive Action| GateApproval["Emit StepWaitingApproval -> Render Approval Modal in Chat"]
+    QueryApproval -->|No: Read-Only / Safe| ExecuteDirect["Invoke Tool Asynchronously (tool.execute(args).await)"]
 
-    GateApproval --> UserDecision{"User Approves via UI?"}
+    GateApproval --> UserDecision{"User Approves via UI / Voice?"}
     UserDecision -->|Approved| ExecuteDirect
     UserDecision -->|Rejected / Cancelled| StepCancelled["Fail Step: Action Rejected by User"]
 
     ExecuteDirect --> ExecResult{"Execution Result?"}
-    ExecResult -->|Ok(Output)| StepSuccess["Emit ToolCompleted
-Update Graph Node to Green"]
-    ExecResult -->|Err(Error)| StepFailed["Emit ToolFailed
-Trigger ReAct Replanner"]
+    ExecResult -->|Ok(ToolOutput)| StepSuccess["Emit ToolCompleted -> Update Graph Node to Green"]
+    ExecResult -->|Err(ToolError)| StepFailed["Emit ToolFailed -> Trigger ReAct Replanner"]
 ```
 
 ---
 
-## 2. Built-in Native Tools Catalog
+## 2. Complete 36 Native Tools Catalog
 
 | Tool ID | Category | Requires Approval | Description |
 |---|---|---|---|
-| `get_system_stats` | System | No | Queries Win32 kernel metrics for CPU, RAM, and battery state. |
+| `system_stats` | System | No | Queries Win32 kernel metrics for CPU, RAM, and battery state. |
 | `list_windows` | Windows | No | Enumerates all visible desktop top-level application windows. |
 | `focus_window` | Windows | No | Brings an application window to the foreground by title or process ID. |
 | `type_text` | System | Yes | Types simulated Unicode text into the active foreground window. |
+| `active_context` | System | No | Returns active foreground window, Git branch, and repo state. |
+| `execute_terminal` | System | Yes | Runs single-shot shell commands and captures exit codes and stdout. |
+| `snap_window` | Windows | No | Snaps active window to left, right, top, bottom, maximize, or minimize. |
+| `control_hardware_setting` | Windows | No | Adjusts system volume, mute, screen brightness, and power states. |
+| `terminal_create_session` | System | Yes | Spawns a persistent interactive ConPTY shell session (PowerShell, Cmd, Bash). |
+| `terminal_send_input` | System | No | Sends interactive input and commands to a running terminal session. |
+| `terminal_read_output` | System | No | Reads recent scrollback lines with ANSI stripping from terminal session. |
+| `terminal_close_session` | System | No | Closes and cleans up an interactive ConPTY terminal session. |
 | `take_screenshot` | Screen | No | Captures a high-resolution PNG screen buffer of the desktop. |
+| `show_som_numbers` | Screen | No | Generates sequential Set-of-Mark numbered badges across all UI elements. |
+| `click_som_number` | Screen | No | Clicks a specific Set-of-Mark numbered badge with DPI-normalized coordinates. |
+| `find_ui_element` | Screen | No | Searches Windows UI Automation accessibility tree by name or class name. |
+| `ui_automation_actuator`| Screen | No | Directly triggers UIA patterns (Invoke, Toggle, Value, Selection). |
+| `dump_window_accessibility_tree` | Screen | No | Dumps full hierarchical accessibility tree for the active window. |
+| `vlm_visual_ground` | Screen | No | Locates visual UI targets via natural language using Dual-Path VLM perception. |
+| `vlm_describe_screen` | Screen | No | Generates high-level visual description and action inventory of current screen. |
+| `browser_dom_inspect` | Web | No | Inspects DOM tree and accessibility nodes of active browser tab via Native Messaging. |
+| `browser_actuate` | Web | No | Performs click, type, scroll, navigate, and JavaScript evaluation in browser. |
+| `browser_tabs` | Web | No | Lists open browser tabs, opens new tabs, switches tabs, or closes tabs. |
 | `read_file` | Files | No | Reads text contents of a file on the local filesystem. |
 | `write_file` | Files | Yes | Safely writes text content to a destination file on disk. |
 | `list_directory` | Files | No | Lists files, directories, and sizes in a target path. |
 | `search_files` | Files | No | Recursively searches directory trees for regex or glob patterns. |
+| `code_edit` | Files | Yes | Replaces exact code targets with unique-match collision guards. |
+| `apply_patch` | Files | Yes | Appends, prepends, or replaces content blocks in files. |
+| `git_status` | Files | No | Inspects Git status, modified files, staged files, and branch name. |
+| `voice_text_edit` | Voice | No | Voice-driven text manipulation: delete lines, replace text, indent, transform case. |
 | `web_search` | Web | No | Performs real-time web searches via DuckDuckGo API. |
 | `fetch_url` | Web | No | Fetches remote web pages and converts HTML to clean Markdown. |
 | `remember` | Memory | No | Stores a semantic key-value fact into SQLite memory store. |
 | `recall` | Memory | No | Retrieves stored facts from semantic memory by key. |
 | `list_memories` | Memory | No | Lists all semantic memories recorded across sessions. |
-| `active_context` | Context | No | Returns active foreground window, Git branch, and repo state. |
 
 ---
 

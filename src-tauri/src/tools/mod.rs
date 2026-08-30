@@ -13,6 +13,7 @@ pub mod terminal;
 pub mod terminal_session;
 pub mod text_edit;
 pub mod uia;
+pub mod vlm;
 pub mod web;
 pub mod windows;
 
@@ -47,6 +48,10 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(uia::FindUiElementTool));
     reg.register(Arc::new(uia::UiAutomationActuatorTool));
     reg.register(Arc::new(uia::DumpWindowAccessibilityTreeTool));
+
+    // Dual-Path VLM Perception & Visual Grounding
+    reg.register(Arc::new(vlm::VlmVisualGroundTool));
+    reg.register(Arc::new(vlm::VlmDescribeScreenTool));
 
     // Browser Automation & DOM Tree Bridge
     reg.register(Arc::new(browser::BrowserDomInspectTool));

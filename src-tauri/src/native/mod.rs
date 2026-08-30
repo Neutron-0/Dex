@@ -8,6 +8,7 @@ pub mod os;
 pub mod screen_capture;
 pub mod som;
 pub mod uia;
+pub mod vlm_perception;
 pub mod web;
 pub mod win32;
 
