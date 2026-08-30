@@ -1,7 +1,7 @@
 //! Fast Deterministic Voice Command Router
 //!
 //! Evaluates spoken transcripts against high-confidence deterministic patterns:
-//! - Direct tool invocation (e.g. "open VS Code", "take screenshot", "system stats")
+//! - Direct tool invocation (e.g. "open VS Code", "take screenshot", "system stats", "show numbers", "click 14")
 //! - Conservative matching: any compound intent (e.g. "open X and tell me Y") or ambiguous question
 //!   safely falls back to the full Execution Engine (LLM Planner).
 
@@ -22,6 +22,16 @@ pub enum DeterministicAction {
     TakeScreenshot,
     /// List open windows on the desktop
     ListWindows,
+    /// Overlay numbered Set-of-Mark badges on interactive screen controls
+    ShowSomNumbers,
+    /// Click a numbered Set-of-Mark badge (e.g. "click 14")
+    ClickSomNumber { number: u32 },
+    /// Snap active window (left, right, top, bottom, maximize, minimize)
+    SnapWindow { direction: String },
+    /// Control hardware settings (volume, mute, brightness)
+    ControlHardware { setting: String, action: String, value: Option<i64> },
+    /// Spoken text manipulation (select all, delete line, indent, casing)
+    VoiceTextEdit { action: String, target: Option<String>, replacement: Option<String> },
     /// Cancel active voice/agent operation
     Cancel,
 }
@@ -119,6 +129,105 @@ impl VoiceRouter {
             };
         }
 
+        // Set-of-Mark: Show Numbers
+        if lower == "show numbers"
+            || lower == "show badges"
+            || lower == "show click targets"
+            || lower == "show som numbers"
+            || lower == "display numbers"
+        {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ShowSomNumbers,
+                confirmation_message: "Displaying interactive numbers.".to_string(),
+            };
+        }
+
+        // Set-of-Mark: Click Number ("click 14", "click number 14", "press 7", "badge 5", "tap 12")
+        if let Some(num) = Self::extract_badge_number(&lower) {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ClickSomNumber { number: num },
+                confirmation_message: format!("Clicking #{num}."),
+            };
+        }
+
+        // Window Snapping ("snap left", "snap right", "maximize window", "minimize window")
+        if lower == "snap left" || lower == "snap window left" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SnapWindow { direction: "left".to_string() },
+                confirmation_message: "Snapping window left.".to_string(),
+            };
+        }
+        if lower == "snap right" || lower == "snap window right" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SnapWindow { direction: "right".to_string() },
+                confirmation_message: "Snapping window right.".to_string(),
+            };
+        }
+        if lower == "maximize" || lower == "maximize window" || lower == "full screen" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SnapWindow { direction: "maximize".to_string() },
+                confirmation_message: "Maximizing window.".to_string(),
+            };
+        }
+        if lower == "minimize" || lower == "minimize window" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SnapWindow { direction: "minimize".to_string() },
+                confirmation_message: "Minimizing window.".to_string(),
+            };
+        }
+
+        // Hardware Controls ("mute", "unmute", "volume up", "volume down", "brightness up", "brightness down")
+        if lower == "mute" || lower == "mute audio" || lower == "mute system" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ControlHardware { setting: "volume".to_string(), action: "mute".to_string(), value: None },
+                confirmation_message: "Muted audio.".to_string(),
+            };
+        }
+        if lower == "unmute" || lower == "unmute audio" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ControlHardware { setting: "volume".to_string(), action: "unmute".to_string(), value: None },
+                confirmation_message: "Unmuted audio.".to_string(),
+            };
+        }
+        if lower == "volume up" || lower == "turn volume up" || lower == "louder" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ControlHardware { setting: "volume".to_string(), action: "increase".to_string(), value: Some(10) },
+                confirmation_message: "Increasing volume.".to_string(),
+            };
+        }
+        if lower == "volume down" || lower == "turn volume down" || lower == "quieter" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ControlHardware { setting: "volume".to_string(), action: "decrease".to_string(), value: Some(10) },
+                confirmation_message: "Decreasing volume.".to_string(),
+            };
+        }
+
+        // Voice Text Editing ("select all", "delete line", "indent line", "unindent line")
+        if lower == "select all" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::VoiceTextEdit { action: "select_all".to_string(), target: None, replacement: None },
+                confirmation_message: "Selecting all text.".to_string(),
+            };
+        }
+        if lower == "delete line" || lower == "delete this line" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::VoiceTextEdit { action: "delete_line".to_string(), target: None, replacement: None },
+                confirmation_message: "Deleting line.".to_string(),
+            };
+        }
+        if lower == "indent" || lower == "indent line" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::VoiceTextEdit { action: "indent".to_string(), target: None, replacement: None },
+                confirmation_message: "Indenting line.".to_string(),
+            };
+        }
+        if lower == "unindent" || lower == "unindent line" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::VoiceTextEdit { action: "unindent".to_string(), target: None, replacement: None },
+                confirmation_message: "Unindenting line.".to_string(),
+            };
+        }
+
         // Open App ("open <app>", "launch <app>", "start <app>")
         for prefix in ["open ", "launch ", "start "] {
             if lower.starts_with(prefix) {
@@ -151,8 +260,8 @@ impl VoiceRouter {
             }
         }
 
-        // Focus App ("focus <app>", "switch to <app>", "go to <app>")
-        for prefix in ["focus ", "switch to ", "go to "] {
+        // Focus App ("switch to <app>", "focus <app>", "bring up <app>")
+        for prefix in ["switch to ", "focus ", "bring up "] {
             if lower.starts_with(prefix) {
                 let target = cleaned[prefix.len()..].trim().trim_matches(['.', '!', '?']).to_string();
                 if !target.is_empty() && !Self::is_vague_target(&target) {
@@ -161,109 +270,93 @@ impl VoiceRouter {
                         action: DeterministicAction::FocusApp {
                             app_name: formatted_app.clone(),
                         },
-                        confirmation_message: format!("Switching to {formatted_app}."),
+                        confirmation_message: format!("Focusing {formatted_app}."),
                     };
                 }
             }
         }
 
-        // 4. Default: Safe fallback to Execution Engine
+        // Fallback to Execution Engine
         RoutingDecision::ExecutionEngine {
             prompt: raw.to_string(),
         }
     }
 
-    /// Strip polite courtesy prefixes ("please", "can you", "hey dex")
-    fn strip_courtesy_prefixes(input: &str) -> &str {
-        let mut s = input.trim();
+    /// Extract numeric badge from phrases like "click 14", "click number 14", "badge 5", "tap 12"
+    fn extract_badge_number(lower: &str) -> Option<u32> {
+        let prefixes = ["click number ", "click badge ", "click ", "press ", "tap ", "badge "];
+        for prefix in prefixes {
+            if lower.starts_with(prefix) {
+                let remainder = lower[prefix.len()..].trim();
+                if let Ok(num) = remainder.parse::<u32>() {
+                    return Some(num);
+                }
+            }
+        }
+        None
+    }
+
+    fn strip_courtesy_prefixes(s: &str) -> &str {
+        let mut cur = s.trim();
         let prefixes = [
-            "please ",
-            "can you please ",
-            "could you please ",
-            "can you ",
-            "could you ",
-            "hey dex, ",
-            "hey dex ",
-            "dex, ",
-            "dex ",
-            "would you ",
+            "dex, ", "dex ", "hey dex, ", "hey dex ", "please ", "can you ", "could you ",
+            "would you ", "i want to ", "i'd like to ", "tell me how to ",
         ];
 
         let mut changed = true;
         while changed {
             changed = false;
-            let lower = s.to_lowercase();
-            for prefix in prefixes {
-                if lower.starts_with(prefix) {
-                    s = s[prefix.len()..].trim();
+            let lower = cur.to_lowercase();
+            for p in &prefixes {
+                if lower.starts_with(p) {
+                    cur = cur[p.len()..].trim();
                     changed = true;
                     break;
                 }
             }
         }
-        s
+        cur
     }
 
-    /// Detect multi-clause compound sentences ("open X and tell me Y", "close X but keep Y")
     fn is_compound_utterance(lower: &str) -> bool {
         let conjunctions = [
-            " and ",
-            " but ",
-            " then ",
-            " after that ",
-            " also ",
-            " while ",
-            " because ",
-            " so that ",
-            " or else ",
+            " and ", " then ", " but ", " after that ", " if ", " while ", " before ",
+            " also ", " or ", " because ", " so that ", " with ",
         ];
-        conjunctions.iter().any(|c| lower.contains(c))
+        conjunctions.iter().any(|cfx| lower.contains(cfx))
     }
 
-    /// Detect explanatory / interrogative queries that should NOT execute side effects
     fn is_meta_or_explanatory_question(lower: &str) -> bool {
-        let meta_prefixes = [
-            "why did you ",
-            "why did dex ",
-            "why did ",
-            "how do i ",
-            "how to ",
-            "what does ",
-            "explain ",
-            "what happened when ",
+        let meta_indicators = [
+            "why did you", "what did you", "how do i", "how can i", "why is", "what is the difference",
+            "explain", "what does", "who are you", "what can you do", "help me",
         ];
-        meta_prefixes.iter().any(|p| lower.starts_with(p))
+        meta_indicators.iter().any(|indfx| lower.starts_with(indfx))
     }
 
-    /// Check if target name is too vague to be a distinct application
     fn is_vague_target(target: &str) -> bool {
         let lower = target.to_lowercase();
         let vague = [
-            "it",
-            "this",
-            "that",
-            "something",
-            "everything",
-            "the window",
-            "the file",
-            "the app",
-            "a file",
+            "something", "the window", "this", "that", "it", "an app", "application",
+            "program", "file", "all", "everything",
         ];
         vague.contains(&lower.as_str())
     }
 
-    /// Format and normalize common application names for Win32 lookup
-    fn normalize_app_name(raw: &str) -> String {
-        let lower = raw.to_lowercase();
+    fn normalize_app_name(target: &str) -> String {
+        let lower = target.to_lowercase();
         match lower.as_str() {
-            "vs code" | "vscode" | "visual studio code" | "code" => "Visual Studio Code".to_string(),
+            "code" | "vscode" | "vs code" | "visual studio code" => "Visual Studio Code".to_string(),
             "chrome" | "google chrome" => "Google Chrome".to_string(),
             "edge" | "microsoft edge" => "Microsoft Edge".to_string(),
-            "notepad" => "Notepad".to_string(),
+            "terminal" | "windows terminal" | "powershell" => "PowerShell".to_string(),
+            "cmd" | "command prompt" => "Command Prompt".to_string(),
             "spotify" => "Spotify".to_string(),
-            "terminal" | "cmd" | "powershell" => "Windows Terminal".to_string(),
-            "explorer" | "file explorer" | "files" => "File Explorer".to_string(),
-            _ => raw.to_string(),
+            "discord" => "Discord".to_string(),
+            "slack" => "Slack".to_string(),
+            "notepad" => "Notepad".to_string(),
+            "calculator" | "calc" => "Calculator".to_string(),
+            _ => target.to_string(),
         }
     }
 }

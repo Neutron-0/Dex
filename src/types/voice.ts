@@ -24,6 +24,20 @@ export type VoiceState =
   | 'cancelled'
   | 'error';
 
+export interface SomBadgeItem {
+  number: number;
+  element_id: string;
+  name: string;
+  center_x: number;
+  center_y: number;
+  bounds: {
+    left: number;
+    top: number;
+    width: number;
+    height: number;
+  };
+}
+
 export interface VoiceLatencyMetrics {
   capture_finalization_ms: number;
   vad_ms: number;

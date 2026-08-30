@@ -174,7 +174,12 @@ impl ExecutionRuntime {
                                         reason: "Dynamic replan after step failure".to_string(),
                                         timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
                                     });
-                                    step_idx += 1;
+                                    // Reset step_idx to the first unexecuted/pending step in the new plan
+                                    step_idx = exec
+                                        .steps
+                                        .iter()
+                                        .position(|s| s.status == StepStatus::Pending || s.status == StepStatus::WaitingApproval)
+                                        .unwrap_or(exec.steps.len());
                                     continue;
                                 }
                             }

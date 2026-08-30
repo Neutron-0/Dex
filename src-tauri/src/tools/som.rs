@@ -1,4 +1,7 @@
 //! Set-of-Mark (SOM) Visual Grid Tools
+//!
+//! Generates numbered badges over interactive UI elements and performs
+//! DPI-aware coordinate mouse clicks based on spoken badge numbers.
 
 use super::registry::{Tool, ToolCategory, ToolError, ToolOutput};
 use crate::native::som::SomOverlayMap;
@@ -9,6 +12,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN,
     MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEINPUT,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
 
 static SOM_INSTANCE: std::sync::OnceLock<SomOverlayMap> = std::sync::OnceLock::new();
 
@@ -98,9 +102,19 @@ impl Tool for ClickSomNumberTool {
             .get_badge_target(badge_num)
             .ok_or_else(|| ToolError::ExecutionFailed(format!("Badge number {} not found on screen", badge_num)))?;
 
-        // Calculate Win32 normalized coordinates
-        let norm_x = ((badge.center_x as f64 * 65535.0) / 1920.0).round() as i32;
-        let norm_y = ((badge.center_y as f64 * 65535.0) / 1080.0).round() as i32;
+        // Dynamically query actual screen resolution instead of hardcoding 1920x1080
+        let (screen_w, screen_h) = unsafe {
+            let cx = GetSystemMetrics(SM_CXSCREEN);
+            let cy = GetSystemMetrics(SM_CYSCREEN);
+            (
+                if cx > 0 { cx as f64 } else { 1920.0 },
+                if cy > 0 { cy as f64 } else { 1080.0 },
+            )
+        };
+
+        // Calculate Win32 normalized absolute coordinates (0..65535)
+        let norm_x = ((badge.center_x as f64 * 65535.0) / screen_w).round() as i32;
+        let norm_y = ((badge.center_y as f64 * 65535.0) / screen_h).round() as i32;
 
         unsafe {
             let inputs = [

@@ -97,6 +97,50 @@ fn test_deterministic_cancel() {
 }
 
 #[test]
+fn test_deterministic_som_numbers_and_controls() {
+    // 1. Show numbers
+    let r1 = VoiceRouter::route("Show numbers");
+    assert!(matches!(r1, RoutingDecision::Deterministic { action: DeterministicAction::ShowSomNumbers, .. }));
+
+    // 2. Click number
+    let r2 = VoiceRouter::route("Click 14");
+    assert_eq!(
+        r2,
+        RoutingDecision::Deterministic {
+            action: DeterministicAction::ClickSomNumber { number: 14 },
+            confirmation_message: "Clicking #14.".to_string(),
+        }
+    );
+
+    let r3 = VoiceRouter::route("click number 7");
+    assert_eq!(
+        r3,
+        RoutingDecision::Deterministic {
+            action: DeterministicAction::ClickSomNumber { number: 7 },
+            confirmation_message: "Clicking #7.".to_string(),
+        }
+    );
+
+    // 3. Window Snapping
+    let r4 = VoiceRouter::route("snap left");
+    assert_eq!(
+        r4,
+        RoutingDecision::Deterministic {
+            action: DeterministicAction::SnapWindow { direction: "left".to_string() },
+            confirmation_message: "Snapping window left.".to_string(),
+        }
+    );
+
+    // 4. Hardware Controls
+    let r5 = VoiceRouter::route("mute audio");
+    assert!(matches!(r5, RoutingDecision::Deterministic { action: DeterministicAction::ControlHardware { .. }, .. }));
+
+    // 5. Voice Text Edit
+    let r6 = VoiceRouter::route("select all");
+    assert!(matches!(r6, RoutingDecision::Deterministic { action: DeterministicAction::VoiceTextEdit { .. }, .. }));
+}
+
+#[test]
 fn test_compound_and_conditional_fallback_to_execution_engine() {
     // Compound commands MUST NOT partially execute
     let r1 = VoiceRouter::route("Open VS Code and tell me what changed");

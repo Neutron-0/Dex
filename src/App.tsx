@@ -15,6 +15,8 @@ import { useProactiveStore } from './stores/proactiveStore';
 import { useModelStore } from './stores/modelStore';
 import { ExecutionEvent } from './types/execution';
 
+import { SomOverlay } from './features/som/SomOverlay';
+
 export const App: React.FC = () => {
   const processExecutionEvent = useExecutionStore((s) => s.processEvent);
   const processChatEvent = useChatStore((s) => s.processEvent);
@@ -143,6 +145,7 @@ export const App: React.FC = () => {
     <>
       <AppLayout />
       <DictationHUD />
+      <SomOverlay />
     </>
   );
 };

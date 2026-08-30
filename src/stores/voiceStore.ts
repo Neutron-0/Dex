@@ -5,6 +5,7 @@ import { safeInvoke, safeListen } from '../services/tauriBridge';
 import type {
   DictationMode,
   LanguageProfile,
+  SomBadgeItem,
   VoiceEvent,
   VoiceLatencyMetrics,
   VoiceSessionType,
@@ -24,12 +25,15 @@ interface VoiceStoreState {
   error: string | null;
   dictionary: string[];
   profile: LanguageProfile;
+  somBadges: SomBadgeItem[];
 
   // Actions
   startDictation: (mode?: DictationMode) => Promise<void>;
   startAssistant: (mode?: DictationMode) => Promise<void>;
   stopDictation: () => Promise<void>;
   cancelDictation: () => Promise<void>;
+  setSomBadges: (badges: SomBadgeItem[]) => void;
+  clearSomBadges: () => void;
   handleVoiceEvent: (event: VoiceEvent) => void;
   fetchDictionary: () => Promise<void>;
   addDictionaryTerm: (term: string) => Promise<void>;
@@ -60,6 +64,10 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   error: null,
   dictionary: [],
   profile: defaultProfile,
+  somBadges: [],
+
+  setSomBadges: (badges) => set({ somBadges: badges }),
+  clearSomBadges: () => set({ somBadges: [] }),
 
   startDictation: async (mode = 'push_to_talk') => {
     try {

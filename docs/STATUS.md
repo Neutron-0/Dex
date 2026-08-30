@@ -1,7 +1,7 @@
 # DEX — System Capabilities & Verification Status
 
 > **Release Version**: `v0.3.0 Hands-Free Zero-Touch Computing Release`  
-> **Rust Unit & Integration Tests**: 112 Passed, 0 Failed, 0 Ignored (19 Test Suites)  
+> **Rust Unit & Integration Tests**: 113 Passed, 0 Failed, 0 Ignored (19 Test Suites)  
 > **Frontend TypeScript**: Clean Build (0 Errors, Vite Production Bundle)  
 > **Security Audit**: 0 Secrets Leaked (`check-secrets.ps1` Passed)  
 
@@ -55,7 +55,7 @@ flowchart TD
 | `tests/uia_som_tests.rs` | 2 | ✅ Pass | Multi-monitor DPI coordinate normalization, SOM badge generation. |
 | `tests/uia_som_tools_tests.rs` | 4 | ✅ Pass | UIA tools inspection, SOM tool execution, voice text editor, window snapping. |
 | `tests/vlm_perception_tests.rs` | 2 | ✅ Pass | Dual-path VLM perception, visual grounding, describe screen tools. |
-| `tests/voice_assistant_tests.rs` | 10 | ✅ Pass | Deterministic router benchmark (<0.05ms), app launching, fallback. |
+| `tests/voice_assistant_tests.rs` | 11 | ✅ Pass | Deterministic router benchmark (<0.05ms), SOM numbers, window snapping, hardware controls. |
 | `tests/voice_tests.rs` | 7 | ✅ Pass | WASAPI resampler, VAD levels, mock ASR benchmark, voice events. |
 | `tests/wakeword_aec_tests.rs` | 4 | ✅ Pass | Acoustic echo cancellation filter, wake word engine, conversational barge-in. |
-| **Total** | **112** | **✅ 100% Pass** | **Repository-wide green baseline (19 test suites, 0 failures)** |
+| **Total** | **113** | **✅ 100% Pass** | **Repository-wide green baseline (19 test suites, 0 failures)** |

@@ -473,6 +473,57 @@ impl VoicePipeline {
                 }
                 Ok(format!("Closed {app_name}"))
             }
+            DeterministicAction::ShowSomNumbers => {
+                let res = self
+                    .tools
+                    .execute("show_som_numbers", json!({}))
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(format!("Numbers displayed: {}", res.summary))
+            }
+            DeterministicAction::ClickSomNumber { number } => {
+                let res = self
+                    .tools
+                    .execute("click_som_number", json!({ "badge_number": number }))
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(format!("Clicked: {}", res.summary))
+            }
+            DeterministicAction::SnapWindow { direction } => {
+                let res = self
+                    .tools
+                    .execute("snap_window", json!({ "direction": direction }))
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(format!("Window snapped: {}", res.summary))
+            }
+            DeterministicAction::ControlHardware { setting, action, value } => {
+                let mut args = json!({ "setting": setting, "action": action });
+                if let Some(v) = value {
+                    args["value"] = json!(v);
+                }
+                let res = self
+                    .tools
+                    .execute("control_hardware_setting", args)
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(format!("Hardware updated: {}", res.summary))
+            }
+            DeterministicAction::VoiceTextEdit { action, target, replacement } => {
+                let mut args = json!({ "action": action });
+                if let Some(t) = target {
+                    args["target"] = json!(t);
+                }
+                if let Some(r) = replacement {
+                    args["replacement"] = json!(r);
+                }
+                let res = self
+                    .tools
+                    .execute("voice_text_edit", args)
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(format!("Text edited: {}", res.summary))
+            }
             DeterministicAction::Cancel => {
                 if let Some(ref runtime) = self.runtime {
                     let active = runtime.get_history(1).await;
