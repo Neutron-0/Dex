@@ -1,5 +1,6 @@
 //! Tools module and default registry constructor
 
+pub mod browser;
 pub mod code;
 pub mod files;
 pub mod git;
@@ -9,6 +10,7 @@ pub mod screen;
 pub mod som;
 pub mod system;
 pub mod terminal;
+pub mod terminal_session;
 pub mod text_edit;
 pub mod uia;
 pub mod web;
@@ -30,6 +32,12 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(windows::SnapWindowTool));
     reg.register(Arc::new(windows::ControlHardwareSettingTool));
 
+    // ConPTY Interactive Terminal Sessions
+    reg.register(Arc::new(terminal_session::TerminalSessionCreateTool));
+    reg.register(Arc::new(terminal_session::TerminalSessionSendTool));
+    reg.register(Arc::new(terminal_session::TerminalSessionReadTool));
+    reg.register(Arc::new(terminal_session::TerminalSessionCloseTool));
+
     // Screen & Set-of-Mark (SOM)
     reg.register(Arc::new(screen::TakeScreenshotTool));
     reg.register(Arc::new(som::ShowSomNumbersTool));
@@ -39,6 +47,11 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(uia::FindUiElementTool));
     reg.register(Arc::new(uia::UiAutomationActuatorTool));
     reg.register(Arc::new(uia::DumpWindowAccessibilityTreeTool));
+
+    // Browser Automation & DOM Tree Bridge
+    reg.register(Arc::new(browser::BrowserDomInspectTool));
+    reg.register(Arc::new(browser::BrowserActuateTool));
+    reg.register(Arc::new(browser::BrowserTabsTool));
 
     // Files & Code
     reg.register(Arc::new(files::ReadFileTool));
@@ -63,5 +76,6 @@ pub fn create_default_tool_registry() -> ToolRegistry {
 
     reg
 }
+
 
 

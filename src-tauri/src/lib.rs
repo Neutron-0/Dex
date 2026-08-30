@@ -14,6 +14,7 @@ pub mod privacy;
 pub mod proactive;
 pub mod state;
 pub mod storage;
+pub mod terminal;
 pub mod tools;
 pub mod voice;
 

@@ -1,5 +1,6 @@
 //! Native Windows subsystems and OS integration
 
+pub mod browser_bridge;
 pub mod dpi;
 pub mod files;
 pub mod memory;
