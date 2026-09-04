@@ -32,6 +32,12 @@ pub enum DeterministicAction {
     ControlHardware { setting: String, action: String, value: Option<i64> },
     /// Spoken text manipulation (select all, delete line, indent, casing)
     VoiceTextEdit { action: String, target: Option<String>, replacement: Option<String> },
+    /// Scroll mouse wheel (lines up/down)
+    ScrollMouse { delta_lines: i32 },
+    /// Send keyboard hotkey/shortcut
+    SendHotkey { combination: String },
+    /// Autonomous Deep Web Research
+    DeepResearch { topic: String },
     /// Cancel active voice/agent operation
     Cancel,
 }
@@ -244,6 +250,83 @@ impl VoiceRouter {
                 action: DeterministicAction::VoiceTextEdit { action: "unindent".to_string(), target: None, replacement: None },
                 confirmation_message: "Unindenting line.".to_string(),
             };
+        }
+
+        // Mouse Scrolling ("scroll down", "scroll up", "page down", "page up")
+        if lower == "scroll down" || lower == "scroll down a bit" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ScrollMouse { delta_lines: -5 },
+                confirmation_message: "Scrolling down.".to_string(),
+            };
+        }
+        if lower == "scroll up" || lower == "scroll up a bit" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ScrollMouse { delta_lines: 5 },
+                confirmation_message: "Scrolling up.".to_string(),
+            };
+        }
+        if lower == "page down" || lower == "scroll page down" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ScrollMouse { delta_lines: -12 },
+                confirmation_message: "Scrolling down a page.".to_string(),
+            };
+        }
+        if lower == "page up" || lower == "scroll page up" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ScrollMouse { delta_lines: 12 },
+                confirmation_message: "Scrolling up a page.".to_string(),
+            };
+        }
+
+        // Spoken Hotkeys ("press enter", "press escape", "save file", "copy this", "paste this")
+        if lower == "press enter" || lower == "hit enter" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SendHotkey { combination: "Enter".to_string() },
+                confirmation_message: "Pressed Enter.".to_string(),
+            };
+        }
+        if lower == "press escape" || lower == "hit escape" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SendHotkey { combination: "Escape".to_string() },
+                confirmation_message: "Pressed Escape.".to_string(),
+            };
+        }
+        if lower == "save file" || lower == "save this" || lower == "press ctrl s" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SendHotkey { combination: "Ctrl+S".to_string() },
+                confirmation_message: "Saved file (Ctrl+S).".to_string(),
+            };
+        }
+        if lower == "copy this" || lower == "copy selection" || lower == "press ctrl c" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SendHotkey { combination: "Ctrl+C".to_string() },
+                confirmation_message: "Copied (Ctrl+C).".to_string(),
+            };
+        }
+        if lower == "paste this" || lower == "press ctrl v" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SendHotkey { combination: "Ctrl+V".to_string() },
+                confirmation_message: "Pasted (Ctrl+V).".to_string(),
+            };
+        }
+        if lower == "switch window" || lower == "next window" || lower == "press alt tab" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::SendHotkey { combination: "Alt+Tab".to_string() },
+                confirmation_message: "Switched window (Alt+Tab).".to_string(),
+            };
+        }
+
+        // Autonomous Deep Research ("deep research <topic>", "research <topic>", "investigate <topic>", "search the web for <topic>")
+        for prefix in ["deep research ", "research ", "investigate ", "search the web for "] {
+            if lower.starts_with(prefix) {
+                let topic = cleaned[prefix.len()..].trim().trim_matches(['.', '!', '?']).to_string();
+                if !topic.is_empty() && topic.len() > 2 {
+                    return RoutingDecision::Deterministic {
+                        action: DeterministicAction::DeepResearch { topic: topic.clone() },
+                        confirmation_message: format!("Researching {topic}."),
+                    };
+                }
+            }
         }
 
         // Open App ("open <app>", "launch <app>", "start <app>")

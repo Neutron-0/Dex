@@ -584,6 +584,30 @@ impl VoicePipeline {
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Text edited: {}", res.summary))
             }
+            DeterministicAction::ScrollMouse { delta_lines } => {
+                let res = self
+                    .tools
+                    .execute("scroll_mouse", json!({ "delta_lines": delta_lines }))
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(res.summary)
+            }
+            DeterministicAction::SendHotkey { combination } => {
+                let res = self
+                    .tools
+                    .execute("send_hotkey", json!({ "combination": combination }))
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(res.summary)
+            }
+            DeterministicAction::DeepResearch { topic } => {
+                let res = self
+                    .tools
+                    .execute("deep_research", json!({ "topic": topic }))
+                    .await
+                    .map_err(|e| format!("Tool error: {:?}", e))?;
+                Ok(res.summary)
+            }
             DeterministicAction::Cancel => {
                 if let Some(ref runtime) = self.runtime {
                     let active = runtime.get_history(1).await;

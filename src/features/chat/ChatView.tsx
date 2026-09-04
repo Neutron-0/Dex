@@ -1,17 +1,33 @@
 // Main Chat View Component
 
-import React, { useRef, useEffect } from 'react';
+import React, { useRef, useEffect, useState } from 'react';
 import { useChatStore } from '../../stores/chatStore';
 import { useExecutionStore } from '../../stores/executionStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { StepCard } from './StepCard';
 import { ApprovalModal } from './ApprovalModal';
 import { ProactiveSuggestionsFeed } from '../proactive/ProactiveSuggestionsFeed';
-import { Send, Sparkles, Terminal, HardDrive, Eye, Activity, Mic, MicOff, Bot } from 'lucide-react';
+import { ttsService } from '../../services/ttsService';
+import {
+  Send,
+  Sparkles,
+  Terminal,
+  HardDrive,
+  Eye,
+  Activity,
+  Mic,
+  MicOff,
+  Bot,
+  Volume2,
+  VolumeX,
+  Globe,
+  Hash,
+} from 'lucide-react';
 
 export const ChatView: React.FC = () => {
   const { messages, inputValue, setInputValue, addMessage } = useChatStore();
   const { startExecution, isExecuting } = useExecutionStore();
+  const [activeSpeakingId, setActiveSpeakingId] = useState<string | null>(null);
   const {
     state: voiceState,
     sessionType,
@@ -20,6 +36,15 @@ export const ChatView: React.FC = () => {
     stopDictation,
   } = useVoiceStore();
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const unsub = ttsService.onSpeakingChange((speaking) => {
+      if (!speaking) {
+        setActiveSpeakingId(null);
+      }
+    });
+    return () => unsub();
+  }, []);
 
   const isDictationActive = voiceState === 'listening' && sessionType === 'dictation';
   const isAssistantActive = voiceState === 'listening' && sessionType === 'assistant';
@@ -97,8 +122,32 @@ export const ChatView: React.FC = () => {
               }`}
             >
               {/* Message Header */}
-              <div className="flex items-center gap-1.5 text-[10px] text-gray-400 mb-1 font-medium">
-                {msg.role === 'user' ? 'You' : 'Dex'}
+              <div className="flex items-center justify-between gap-1.5 text-[10px] text-gray-400 mb-1 font-medium">
+                <div className="flex items-center gap-1.5">
+                  <span>{msg.role === 'user' ? 'You' : 'Dex'}</span>
+                </div>
+                {msg.role === 'assistant' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (activeSpeakingId === msg.id) {
+                        ttsService.stop();
+                        setActiveSpeakingId(null);
+                      } else {
+                        setActiveSpeakingId(msg.id);
+                        void ttsService.speak(msg.content);
+                      }
+                    }}
+                    className="p-1 rounded hover:bg-[#23263b] text-gray-400 hover:text-cyan-300 transition-colors"
+                    title="Listen with Human Neural Voice"
+                  >
+                    {activeSpeakingId === msg.id ? (
+                      <VolumeX className="w-3.5 h-3.5 text-cyan-400" />
+                    ) : (
+                      <Volume2 className="w-3.5 h-3.5" />
+                    )}
+                  </button>
+                )}
               </div>
 
               {/* Execution Steps Accordion (if multi-step agent run) */}
@@ -149,11 +198,27 @@ export const ChatView: React.FC = () => {
       {messages.length <= 1 && (
         <div className="px-4 py-2 border-t border-[#1e2030] bg-[#11121c] flex items-center gap-2 overflow-x-auto select-none shrink-0">
           <button
-            onClick={() => handleQuickPrompt('Check CPU and memory stats')}
+            onClick={() => handleQuickPrompt('Deep research latest quantum computing breakthroughs')}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
           >
-            <Activity className="w-3 h-3 text-cyan-400" />
-            <span>System Stats</span>
+            <Globe className="w-3 h-3 text-cyan-400" />
+            <span>Autonomous Web Research</span>
+          </button>
+
+          <button
+            onClick={() => handleQuickPrompt('Show interactive Set-of-Marks numbers')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
+          >
+            <Hash className="w-3 h-3 text-pink-400" />
+            <span>Show Numbers (Voice Access)</span>
+          </button>
+
+          <button
+            onClick={() => handleQuickPrompt('Check CPU temperature and system health')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
+          >
+            <Activity className="w-3 h-3 text-emerald-400" />
+            <span>System Stats & CPU Temp</span>
           </button>
 
           <button
@@ -162,24 +227,6 @@ export const ChatView: React.FC = () => {
           >
             <Eye className="w-3 h-3 text-violet-400" />
             <span>Screenshot</span>
-          </button>
-
-          <button
-            onClick={() => handleQuickPrompt('List open application windows')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
-          >
-            <HardDrive className="w-3 h-3 text-emerald-400" />
-            <span>List Windows</span>
-          </button>
-
-          <button
-            onClick={() =>
-              handleQuickPrompt('Search files in project directory for "main"')
-            }
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
-          >
-            <Terminal className="w-3 h-3 text-amber-400" />
-            <span>Search Files</span>
           </button>
         </div>
       )}
