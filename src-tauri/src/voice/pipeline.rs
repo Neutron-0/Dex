@@ -288,34 +288,72 @@ impl VoicePipeline {
                     });
 
                     self.reset_state();
-                    return Ok(Some(confirmation_message));
+                    return Ok(Some(summary));
                 }
                 RoutingDecision::ExecutionEngine { prompt } => {
                     let _ = self.event_tx.send(VoiceEvent::AssistantActionStarted {
                         session_id: session_id.clone(),
-                        action_text: "Working on it...".to_string(),
+                        action_text: "Thinking...".to_string(),
                         is_deterministic: false,
                     });
 
-                    if let Some(ref runtime) = self.runtime {
-                        let exec_id = runtime.start_execution(prompt.clone()).await?;
-                        let duration_ms = route_start.elapsed().as_millis() as u64;
+                    let llm = crate::engine::llm::LlmClient::from_settings();
+                    let sys_stats = crate::native::win32::get_system_stats();
+                    let temp_str = sys_stats
+                        .cpu_temp_c
+                        .map(|t| format!("({:.1}°C)", t))
+                        .unwrap_or_default();
+                    let context_info = format!(
+                        "CPU: {:.1}% {}, RAM: {}MB/{}MB",
+                        sys_stats.cpu_usage_pct, temp_str, sys_stats.memory_used_mb, sys_stats.memory_total_mb
+                    );
 
-                        let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
-                            session_id: session_id.clone(),
-                            action_text: format!("Routed to Execution Engine ({exec_id})"),
-                            result_summary: format!("Execution run {exec_id} started"),
-                            duration_ms,
-                        });
-                    } else {
-                        let _ = self.event_tx.send(VoiceEvent::Error {
-                            session_id: Some(session_id.clone()),
-                            error: "Execution Runtime not attached to VoicePipeline".to_string(),
-                        });
+                    let mut answered = false;
+                    let mut final_response = String::new();
+
+                    if llm.is_configured() {
+                        if let Ok(answer) = llm.answer_conversational_query(&prompt, &context_info).await {
+                            let duration_ms = route_start.elapsed().as_millis() as u64;
+                            let clean_answer = answer.trim().to_string();
+
+                            let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
+                                session_id: session_id.clone(),
+                                action_text: prompt.clone(),
+                                result_summary: clean_answer.clone(),
+                                duration_ms,
+                            });
+
+                            if let Some(ref runtime) = self.runtime {
+                                let _ = runtime.start_execution(prompt.clone()).await;
+                            }
+
+                            final_response = clean_answer;
+                            answered = true;
+                        }
+                    }
+
+                    if !answered {
+                        if let Some(ref runtime) = self.runtime {
+                            let exec_id = runtime.start_execution(prompt.clone()).await?;
+                            let duration_ms = route_start.elapsed().as_millis() as u64;
+
+                            let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
+                                session_id: session_id.clone(),
+                                action_text: format!("Started task ({exec_id})"),
+                                result_summary: format!("I'm working on: {prompt}"),
+                                duration_ms,
+                            });
+                            final_response = format!("Started execution run for {prompt}");
+                        } else {
+                            let _ = self.event_tx.send(VoiceEvent::Error {
+                                session_id: Some(session_id.clone()),
+                                error: "No AI provider configured and execution runtime not attached".to_string(),
+                            });
+                        }
                     }
 
                     self.reset_state();
-                    return Ok(Some(format!("[Execution Run] {prompt}")));
+                    return Ok(Some(final_response));
                 }
             }
         }
@@ -427,7 +465,30 @@ impl VoicePipeline {
                     .execute("get_system_stats", json!({}))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
-                Ok(format!("System stats: {}", res.summary))
+
+                if let Some(stats) = res.full_data.as_ref().and_then(|d| d.as_object()) {
+                    let cpu_pct = stats.get("cpu_usage_pct").and_then(|v| v.as_f64()).unwrap_or(0.0);
+                    let temp_part = if let Some(temp) = stats.get("cpu_temp_c").and_then(|v| v.as_f64()) {
+                        format!(" at {:.0}°C", temp)
+                    } else {
+                        String::new()
+                    };
+                    let mem_used = stats.get("memory_used_mb").and_then(|v| v.as_u64()).unwrap_or(0);
+                    let mem_total = stats.get("memory_total_mb").and_then(|v| v.as_u64()).unwrap_or(1);
+                    let mem_pct = (mem_used as f64 / mem_total as f64 * 100.0).round();
+                    let battery_part = if let Some(bat) = stats.get("battery_pct").and_then(|v| v.as_u64()) {
+                        format!(", battery is {}%", bat)
+                    } else {
+                        String::new()
+                    };
+
+                    Ok(format!(
+                        "Your CPU is at {:.1}%{}{}, and memory usage is {}%.",
+                        cpu_pct, temp_part, battery_part, mem_pct
+                    ))
+                } else {
+                    Ok(format!("System stats: {}", res.summary))
+                }
             }
             DeterministicAction::TakeScreenshot => {
                 let res = self

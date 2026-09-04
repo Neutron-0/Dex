@@ -102,7 +102,7 @@ impl VoiceRouter {
             };
         }
 
-        // System Stats
+        // System Stats & Hardware Temperature
         if lower == "system stats"
             || lower == "get system stats"
             || lower == "show system stats"
@@ -110,10 +110,28 @@ impl VoiceRouter {
             || lower == "what is my ram usage"
             || lower == "check cpu usage"
             || lower == "check system resources"
+            || lower == "what is my cpu temp"
+            || lower == "what is my cpu temperature"
+            || lower == "what's my cpu temp"
+            || lower == "what's my cpu temperature"
+            || lower == "what is the cpu temp"
+            || lower == "what is the cpu temperature"
+            || lower == "cpu temp"
+            || lower == "cpu temperature"
+            || lower == "how hot is my cpu"
+            || lower == "how hot is my computer"
+            || lower == "how hot is my pc"
+            || lower == "system temperature"
+            || lower == "check temperature"
+            || lower == "pc temperature"
+            || lower == "check cpu temp"
+            || lower == "how is my pc running"
+            || lower == "check my computer"
+            || lower == "check my pc"
         {
             return RoutingDecision::Deterministic {
                 action: DeterministicAction::GetSystemStats,
-                confirmation_message: "Retrieving system statistics.".to_string(),
+                confirmation_message: "Checking system stats.".to_string(),
             };
         }
 

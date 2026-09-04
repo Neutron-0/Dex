@@ -48,7 +48,19 @@ export const FloatingWidget: React.FC = () => {
     } else if (assistantFeedback) {
       setBubbleText(assistantFeedback);
       setShowBubble(true);
-      const timer = setTimeout(() => setShowBubble(false), 5000);
+      // Audible spoken answer via Web Speech API
+      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+        try {
+          window.speechSynthesis.cancel();
+          const utterance = new SpeechSynthesisUtterance(assistantFeedback);
+          utterance.rate = 1.05;
+          utterance.pitch = 1.0;
+          window.speechSynthesis.speak(utterance);
+        } catch (e) {
+          console.warn('Speech synthesis unavailable:', e);
+        }
+      }
+      const timer = setTimeout(() => setShowBubble(false), 7000);
       return () => clearTimeout(timer);
     } else if (isListening) {
       setBubbleText(lastTranscript || (activeMode === 'assistant' ? 'Listening...' : 'Dictating...'));
@@ -118,13 +130,13 @@ export const FloatingWidget: React.FC = () => {
       <div
         data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        className={`h-14 flex items-end justify-center w-full px-3 mb-1 transition-all duration-300 ${
+        className={`min-h-[56px] max-h-[96px] flex items-end justify-center w-full px-2 mb-1 transition-all duration-300 ${
           showBubble && bubbleText ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'
         }`}
       >
         {bubbleText && (
-          <div className="relative max-w-[240px] px-3 py-1.5 rounded-2xl bg-[#131422]/95 border border-violet-500/40 shadow-xl backdrop-blur-md text-[11px] text-gray-100 text-center leading-snug">
-            <span className="line-clamp-2">{bubbleText}</span>
+          <div className="relative max-w-[244px] px-3 py-2 rounded-2xl bg-[#131422]/95 border border-violet-500/40 shadow-2xl backdrop-blur-md text-[11px] text-gray-100 text-center leading-snug">
+            <span className="line-clamp-3 overflow-y-auto block">{bubbleText}</span>
             {/* Speech bubble tail pointing down to pet */}
             <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-[#131422] border-r border-b border-violet-500/40 rotate-45" />
           </div>

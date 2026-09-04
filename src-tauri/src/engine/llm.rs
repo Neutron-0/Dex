@@ -67,6 +67,7 @@ impl LlmClient {
         }
 
         match self.provider.to_lowercase().as_str() {
+            "grok" if self.api_key.starts_with("gsk_") => "https://api.groq.com/openai/v1".to_string(),
             "grok" | "xai" => "https://api.x.ai/v1".to_string(),
             "groq" => "https://api.groq.com/openai/v1".to_string(),
             "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
@@ -83,9 +84,13 @@ impl LlmClient {
             return self.model.trim().to_string();
         }
 
+        if self.provider.to_lowercase() == "grok" && self.api_key.starts_with("gsk_") {
+            return "groq/compound-mini".to_string();
+        }
+
         match self.provider.to_lowercase().as_str() {
             "grok" | "xai" => "grok-2".to_string(),
-            "groq" => "llama-3.3-70b-versatile".to_string(),
+            "groq" => "groq/compound-mini".to_string(),
             "gemini" => "gemini-2.0-flash".to_string(),
             "deepseek" => "deepseek-chat".to_string(),
             "anthropic" => "claude-3-5-sonnet-20241022".to_string(),
@@ -222,6 +227,20 @@ impl LlmClient {
         }
 
         Err(format!("Unexpected response format from {}: {:?}", self.provider, resp_json))
+    }
+
+    /// Fast ambient conversational response for spoken voice assistant queries
+    pub async fn answer_conversational_query(&self, user_query: &str, system_context: &str) -> Result<String, String> {
+        let system_prompt = format!(
+            "You are Dex, a helpful, ambient AI desktop mascot and companion on Windows.\n\
+             The user is speaking to you via voice.\n\
+             Answer the user's question directly, accurately, and conversationally in 1 to 2 concise sentences.\n\
+             Avoid markdown headers, bullet lists, or code blocks unless explicitly requested, so your response is natural to read or speak.\n\n\
+             CURRENT SYSTEM CONTEXT:\n{}",
+            if system_context.is_empty() { "No extra context." } else { system_context }
+        );
+
+        self.complete_chat(&system_prompt, user_query).await
     }
 
     /// Fast ping to validate API Key and connection

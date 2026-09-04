@@ -25,7 +25,7 @@ import type { ProviderHealth } from '../../types/onboarding';
 
 const DEFAULT_MODELS: Record<string, string> = {
   grok: 'grok-2',
-  groq: 'llama-3.3-70b-versatile',
+  groq: 'groq/compound-mini',
   gemini: 'gemini-2.5-flash',
   deepseek: 'deepseek-chat',
   openai: 'gpt-4o-mini',
@@ -47,7 +47,7 @@ export const OnboardingWizard: React.FC = () => {
   const { policy, updatePolicy, fetchPolicy } = usePrivacyStore();
 
   const [apiKey, setApiKey] = useState('');
-  const [modelName, setModelName] = useState('grok-2');
+  const [modelName, setModelName] = useState('groq/compound-mini');
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
 

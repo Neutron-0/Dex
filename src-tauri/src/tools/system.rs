@@ -23,9 +23,13 @@ impl Tool for SystemStatsTool {
     async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let stats = win32::get_system_stats();
         let battery_str = stats.battery_pct.map(|p| format!(", Battery: {p}%")).unwrap_or_default();
+        let temp_str = stats
+            .cpu_temp_c
+            .map(|t| format!(" ({:.1}°C)", t))
+            .unwrap_or_default();
         let summary = format!(
-            "CPU: {:.1}%, Memory: {}MB / {}MB{}",
-            stats.cpu_usage_pct, stats.memory_used_mb, stats.memory_total_mb, battery_str
+            "CPU: {:.1}%{}, Memory: {}MB / {}MB{}",
+            stats.cpu_usage_pct, temp_str, stats.memory_used_mb, stats.memory_total_mb, battery_str
         );
         Ok(ToolOutput::with_data(summary, serde_json::to_value(&stats).unwrap_or_default()))
     }

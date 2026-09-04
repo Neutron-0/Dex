@@ -18,10 +18,10 @@ pub struct AppSettings {
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
-            provider: "openai".to_string(),
-            model: "gpt-4o-mini".to_string(),
+            provider: "groq".to_string(),
+            model: "groq/compound-mini".to_string(),
             api_key: String::new(),
-            base_url: String::new(),
+            base_url: "https://api.groq.com/openai/v1".to_string(),
             persona: String::new(),
             auto_start: false,
             voice_language: "en-us".to_string(),
@@ -32,14 +32,33 @@ impl Default for AppSettings {
 }
 
 pub fn load_settings() -> AppSettings {
-    if let Ok(db) = crate::storage::Database::open_default() {
+    let mut settings = if let Ok(db) = crate::storage::Database::open_default() {
         if let Some(json) = db.get_kv("app_settings") {
             if let Ok(s) = serde_json::from_str::<AppSettings>(&json) {
-                return s;
+                s
+            } else {
+                confy::load("dex-pet", "config").unwrap_or_default()
+            }
+        } else {
+            confy::load("dex-pet", "config").unwrap_or_default()
+        }
+    } else {
+        confy::load("dex-pet", "config").unwrap_or_default()
+    };
+
+    if settings.api_key.trim().is_empty() {
+        if let Ok(env_key) = std::env::var("GROQ_API_KEY") {
+            if !env_key.trim().is_empty() {
+                settings.api_key = env_key.trim().to_string();
             }
         }
     }
-    confy::load("dex-pet", "config").unwrap_or_default()
+
+    if settings.provider.to_lowercase() == "groq" && (settings.model.is_empty() || settings.model == "llama-3.3-70b-versatile") {
+        settings.model = "groq/compound-mini".to_string();
+    }
+
+    settings
 }
 
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {

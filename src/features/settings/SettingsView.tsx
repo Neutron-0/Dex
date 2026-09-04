@@ -43,9 +43,9 @@ const PROVIDER_PRESETS: Record<
   groq: {
     name: 'groq',
     label: 'Groq LPU',
-    defaultModel: 'llama-3.3-70b-versatile',
+    defaultModel: 'groq/compound-mini',
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
-    tag: 'Fast Whisper',
+    tag: 'Ultra Fast',
   },
   gemini: {
     name: 'gemini',
@@ -88,10 +88,10 @@ const PROVIDER_PRESETS: Record<
 
 export const SettingsView: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>({
-    provider: 'grok',
-    model: 'grok-2',
+    provider: 'groq',
+    model: 'groq/compound-mini',
     api_key: '',
-    base_url: 'https://api.x.ai/v1',
+    base_url: 'https://api.groq.com/openai/v1',
     persona: '',
     auto_start: false,
     voice_language: 'en-us',

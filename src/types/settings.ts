@@ -22,4 +22,5 @@ export interface SystemStats {
   memory_total_mb: number;
   battery_pct?: number | null;
   is_charging?: boolean | null;
+  cpu_temp_c?: number | null;
 }

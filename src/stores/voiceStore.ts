@@ -191,7 +191,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
 
       case 'AssistantActionCompleted':
         set({
-          assistantFeedback: `Completed: ${event.payload.result_summary}`,
+          assistantFeedback: event.payload.result_summary,
           state: 'idle',
         });
         break;
