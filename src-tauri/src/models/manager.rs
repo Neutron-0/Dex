@@ -234,6 +234,25 @@ impl ModelManager {
                     }
                 }
                 let _ = std::fs::remove_file(&temp_dest);
+
+                // Auto-flatten if archive contained an enclosing root folder
+                if !final_dest.join("am").exists() {
+                    if let Ok(entries) = std::fs::read_dir(&final_dest) {
+                        for entry in entries.flatten() {
+                            let p = entry.path();
+                            if p.is_dir() && p.join("am").exists() {
+                                if let Ok(inner) = std::fs::read_dir(&p) {
+                                    for sub in inner.flatten() {
+                                        let target = final_dest.join(sub.file_name());
+                                        let _ = std::fs::rename(sub.path(), target);
+                                    }
+                                }
+                                let _ = std::fs::remove_dir_all(&p);
+                                break;
+                            }
+                        }
+                    }
+                }
             } else {
                 // Rename temp download to final destination
                 let _ = std::fs::rename(&temp_dest, &final_dest);

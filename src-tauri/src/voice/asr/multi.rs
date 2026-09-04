@@ -20,12 +20,52 @@ pub struct MultiAsrEngine {
 
 impl MultiAsrEngine {
     pub fn new(model_dir: PathBuf) -> Self {
-        let vosk = Arc::new(VoskEngine::new(model_dir.clone()));
-        Self { vosk, model_dir }
+        let resolved = Self::find_vosk_model_path().unwrap_or_else(|| model_dir.clone());
+        let vosk = Arc::new(VoskEngine::new(resolved.clone()));
+        Self { vosk, model_dir: resolved }
+    }
+
+    /// Recursively and robustly locate any installed Vosk acoustic model on disk
+    pub fn find_vosk_model_path() -> Option<PathBuf> {
+        let candidates = [
+            PathBuf::from("models/vosk-model-small-en-us-0.15"),
+            PathBuf::from("models/vosk-model-small-en-us-0.15/vosk-model-small-en-us-0.15"),
+            PathBuf::from("src-tauri/models/vosk-model-small-en-us-0.15"),
+            PathBuf::from("src-tauri/models/vosk-model-small-en-us-0.15/vosk-model-small-en-us-0.15"),
+            PathBuf::from("../models/vosk-model-small-en-us-0.15"),
+            PathBuf::from("../models/vosk-model-small-en-us-0.15/vosk-model-small-en-us-0.15"),
+            PathBuf::from("models/vosk-model-en-us-0.22"),
+            PathBuf::from("models/vosk-model-en-us-0.22/vosk-model-en-us-0.22"),
+            PathBuf::from("src-tauri/models/vosk-model-en-us-0.22"),
+            PathBuf::from("src-tauri/models/vosk-model-en-us-0.22/vosk-model-en-us-0.22"),
+            PathBuf::from("../models/vosk-model-en-us-0.22"),
+        ];
+
+        for c in &candidates {
+            if c.exists() && c.join("am").exists() {
+                return Some(c.clone());
+            }
+        }
+
+        // Also check in %APPDATA%/Dex/models
+        if let Some(data) = dirs::data_dir() {
+            let appdata_candidates = [
+                data.join("Dex").join("models").join("vosk-model-small-en-us-0.15"),
+                data.join("Dex").join("models").join("vosk-model-small-en-us-0.15").join("vosk-model-small-en-us-0.15"),
+                data.join("Dex").join("models").join("vosk-model-en-us-0.22"),
+            ];
+            for c in &appdata_candidates {
+                if c.exists() && c.join("am").exists() {
+                    return Some(c.clone());
+                }
+            }
+        }
+
+        None
     }
 
     pub fn is_offline_ready(&self) -> bool {
-        self.model_dir.exists() && self.model_dir.join("am").exists()
+        Self::find_vosk_model_path().is_some()
     }
 }
 
@@ -49,14 +89,15 @@ impl AsrEngine for MultiAsrEngine {
     }
 
     fn warmup(&self) -> Result<(), String> {
-        if self.is_offline_ready() {
+        if let Some(path) = Self::find_vosk_model_path() {
+            self.vosk.reload_if_needed(&path);
             self.vosk.warmup()
         } else {
             let settings = load_settings();
             if !settings.api_key.trim().is_empty() {
                 Ok(())
             } else {
-                Err("No speech-to-text model configured. Download Vosk or enter an API key in Settings.".to_string())
+                Err("No speech-to-text model configured. Download Vosk in Local Models or enter an API key in Settings.".to_string())
             }
         }
     }
@@ -66,8 +107,9 @@ impl AsrEngine for MultiAsrEngine {
     }
 
     fn transcribe(&self, audio: &[f32], options: &AsrOptions) -> Result<Transcript, String> {
-        // Priority 1: Local offline Vosk if present
-        if self.is_offline_ready() {
+        // Priority 1: Local offline Vosk if present on disk
+        if let Some(path) = Self::find_vosk_model_path() {
+            self.vosk.reload_if_needed(&path);
             return self.vosk.transcribe(audio, options);
         }
 
@@ -77,29 +119,28 @@ impl AsrEngine for MultiAsrEngine {
         let provider = settings.provider.to_lowercase();
 
         if !api_key.is_empty() {
-            let engine = if provider == "groq" {
-                CloudWhisperEngine::for_groq(api_key.to_string())
-            } else {
-                // Default to OpenAI or Groq endpoint
-                CloudWhisperEngine::for_openai(api_key.to_string())
-            };
-
-            match engine.transcribe(audio, options) {
-                Ok(t) => return Ok(t),
-                Err(e) => {
-                    // If OpenAI fails or returns quota error and provider is Groq, try Groq
-                    if provider == "groq" {
-                        return Err(format!("Groq Whisper STT failed: {e}"));
-                    } else {
-                        return Err(format!("Cloud Whisper STT failed: {e}"));
-                    }
-                }
+            // Groq Whisper supports <150ms transcription
+            if provider == "groq" || api_key.starts_with("gsk_") {
+                let engine = CloudWhisperEngine::for_groq(api_key.to_string());
+                return engine.transcribe(audio, options);
             }
+
+            // OpenAI Whisper
+            if provider == "openai" || api_key.starts_with("sk-") {
+                let engine = CloudWhisperEngine::for_openai(api_key.to_string());
+                return engine.transcribe(audio, options);
+            }
+
+            // Provider is Grok / Anthropic / Ollama without direct audio transcription endpoint
+            return Err(
+                "Speech recognition requires an acoustic model: please download 'Vosk Small English' in the Local Models tab (runs 100% offline), or provide a Groq API key for real-time Cloud Whisper."
+                    .to_string(),
+            );
         }
 
         // Neither offline model nor API key is configured
         Err(
-            "Speech recognition requires an ASR engine: either download the offline Vosk model in Local Models or set an API key in Settings."
+            "Speech recognition requires an ASR model: download the offline Vosk model in the Local Models tab or add a Groq/OpenAI key in Settings."
                 .to_string(),
         )
     }

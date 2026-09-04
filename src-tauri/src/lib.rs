@@ -265,23 +265,30 @@ pub fn run() {
             }
 
             // 2. Register Global Hotkeys (F8: Dictation, F9: Assistant)
+            // Register both bare function keys (F8, F9) and universal modifier fallbacks (Alt+V, Alt+A)
             let app_handle_f8 = app.handle().clone();
             let app_handle_f9 = app.handle().clone();
 
-            if let Ok(shortcut_f8) = "F8".parse::<Shortcut>() {
-                let _ = app.global_shortcut().on_shortcut(shortcut_f8, move |_app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        let _ = app_handle_f8.emit("hotkey:trigger", "dictation");
-                    }
-                });
+            for key in &["F8", "Alt+V"] {
+                if let Ok(sc) = key.parse::<Shortcut>() {
+                    let handle = app_handle_f8.clone();
+                    let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                        if event.state == ShortcutState::Pressed {
+                            let _ = handle.emit("hotkey:trigger", "dictation");
+                        }
+                    });
+                }
             }
 
-            if let Ok(shortcut_f9) = "F9".parse::<Shortcut>() {
-                let _ = app.global_shortcut().on_shortcut(shortcut_f9, move |_app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        let _ = app_handle_f9.emit("hotkey:trigger", "assistant");
-                    }
-                });
+            for key in &["F9", "Alt+A", "Ctrl+Shift+A"] {
+                if let Ok(sc) = key.parse::<Shortcut>() {
+                    let handle = app_handle_f9.clone();
+                    let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                        if event.state == ShortcutState::Pressed {
+                            let _ = handle.emit("hotkey:trigger", "assistant");
+                        }
+                    });
+                }
             }
 
             Ok(())

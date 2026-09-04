@@ -114,7 +114,7 @@ export const App: React.FC = () => {
     };
   }, [processExecutionEvent, processChatEvent, processGraphEvent, processPetEvent]);
 
-  // System-wide Native Global Hotkey Listener (F8 / F9 from anywhere in Windows)
+  // System-wide Native Global Hotkey Listener (F8 / F9 / Alt+V / Alt+A from anywhere in Windows)
   useEffect(() => {
     let unlisten: (() => void) | undefined;
 
@@ -122,14 +122,22 @@ export const App: React.FC = () => {
       try {
         unlisten = await safeListen<string>('hotkey:trigger', (event) => {
           const action = event.payload;
+          const {
+            state: currentVoiceState,
+            sessionType: currentSessionType,
+            startDictation,
+            startAssistant,
+            stopDictation,
+          } = useVoiceStore.getState();
+
           if (action === 'dictation') {
-            if (voiceState === 'listening' && sessionType === 'dictation') {
+            if (currentVoiceState === 'listening' && currentSessionType === 'dictation') {
               void stopDictation();
             } else {
               void startDictation('toggle');
             }
           } else if (action === 'assistant') {
-            if (voiceState === 'listening' && sessionType === 'assistant') {
+            if (currentVoiceState === 'listening' && currentSessionType === 'assistant') {
               void stopDictation();
             } else {
               void startAssistant('toggle');
@@ -146,29 +154,47 @@ export const App: React.FC = () => {
     return () => {
       if (unlisten) unlisten();
     };
-  }, [voiceState, sessionType, startDictation, startAssistant, stopDictation]);
+  }, []);
 
   // Window Focus Fallback Keyboard Shortcuts
   // F8 / Alt+V: Dictation Toggle
-  // F9 / Ctrl+Shift+A: Voice Assistant Toggle
+  // F9 / Alt+A / Ctrl+Shift+A: Voice Assistant Toggle
   // Escape: Cancel active voice/execution
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      const {
+        state: currentVoiceState,
+        sessionType: currentSessionType,
+        startDictation,
+        startAssistant,
+        stopDictation,
+        cancelDictation,
+      } = useVoiceStore.getState();
+
       if (e.key === 'F8' || (e.altKey && e.key.toLowerCase() === 'v')) {
         e.preventDefault();
-        if (voiceState === 'listening' && sessionType === 'dictation') {
+        if (currentVoiceState === 'listening' && currentSessionType === 'dictation') {
           void stopDictation();
         } else {
           void startDictation('toggle');
         }
-      } else if (e.key === 'F9' || (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a')) {
+      } else if (
+        e.key === 'F9' ||
+        (e.altKey && e.key.toLowerCase() === 'a') ||
+        (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a')
+      ) {
         e.preventDefault();
-        if (voiceState === 'listening' && sessionType === 'assistant') {
+        if (currentVoiceState === 'listening' && currentSessionType === 'assistant') {
           void stopDictation();
         } else {
           void startAssistant('toggle');
         }
-      } else if (e.key === 'Escape' && (voiceState === 'listening' || voiceState === 'transcribing' || voiceState === 'routing')) {
+      } else if (
+        e.key === 'Escape' &&
+        (currentVoiceState === 'listening' ||
+          currentVoiceState === 'transcribing' ||
+          currentVoiceState === 'routing')
+      ) {
         e.preventDefault();
         void cancelDictation();
       }
@@ -176,13 +202,12 @@ export const App: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [voiceState, sessionType, startDictation, startAssistant, stopDictation, cancelDictation]);
+  }, []);
 
   if (windowLabel === 'widget') {
     return (
-      <div className="w-full h-full flex items-center justify-center bg-transparent">
+      <div className="w-full h-full flex items-center justify-center bg-transparent overflow-hidden">
         <FloatingWidget />
-        <DictationHUD />
       </div>
     );
   }

@@ -1,5 +1,6 @@
-// Floating Desktop Assistant Widget
-// Compact, transparent, draggable companion inspired by desktop AI pets.
+// Pure Floating Desktop Assistant Companion
+// Completely transparent, frameless pet overlay inspired by desktop AI companions.
+// Only the animated character floats on the desktop. No card boxes or window frames.
 
 import React, { useState, useEffect } from 'react';
 import {
@@ -8,11 +9,9 @@ import {
   Maximize2,
   Settings,
   Sparkles,
-  Volume2,
+  Minus,
   Bot,
   FileText,
-  X,
-  Minus,
 } from 'lucide-react';
 import { PetCanvas } from '../pet/PetCanvas';
 import { usePetStore } from '../../stores/petStore';
@@ -31,23 +30,41 @@ export const FloatingWidget: React.FC = () => {
     startDictation,
     startAssistant,
     stopDictation,
-    cancelDictation,
   } = useVoiceStore();
 
   const [activeMode, setActiveMode] = useState<'assistant' | 'dictation'>('assistant');
-  const [bubbleDismissed, setBubbleDismissed] = useState(false);
-
-  // Auto-clear bubble dismissed when new message arrives
-  useEffect(() => {
-    if (lastTranscript || assistantFeedback) {
-      setBubbleDismissed(false);
-    }
-  }, [lastTranscript, assistantFeedback]);
+  const [bubbleText, setBubbleText] = useState<string | null>(null);
+  const [showBubble, setShowBubble] = useState(false);
+  const [isHovered, setIsHovered] = useState(false);
 
   const isListening = voiceState === 'listening';
   const isBusy = voiceState === 'transcribing' || voiceState === 'routing';
 
-  const handleMicToggle = async () => {
+  // Reactively update speech bubble
+  useEffect(() => {
+    if (voiceError) {
+      setBubbleText(voiceError);
+      setShowBubble(true);
+    } else if (assistantFeedback) {
+      setBubbleText(assistantFeedback);
+      setShowBubble(true);
+      const timer = setTimeout(() => setShowBubble(false), 5000);
+      return () => clearTimeout(timer);
+    } else if (isListening) {
+      setBubbleText(lastTranscript || (activeMode === 'assistant' ? 'Listening...' : 'Dictating...'));
+      setShowBubble(true);
+    } else if (isBusy) {
+      setBubbleText('Thinking...');
+      setShowBubble(true);
+    } else {
+      // Auto-hide bubble when idle after a short delay
+      const timer = setTimeout(() => setShowBubble(false), 2000);
+      return () => clearTimeout(timer);
+    }
+  }, [voiceError, assistantFeedback, isListening, isBusy, lastTranscript, activeMode]);
+
+  const handlePetClick = async () => {
+    interact();
     if (isListening) {
       await stopDictation();
     } else {
@@ -59,12 +76,16 @@ export const FloatingWidget: React.FC = () => {
     }
   };
 
-  const handlePetClick = async () => {
-    interact();
+  const handleMicToggle = async (e: React.MouseEvent) => {
+    e.stopPropagation();
     if (isListening) {
       await stopDictation();
     } else {
-      await startAssistant('toggle');
+      if (activeMode === 'assistant') {
+        await startAssistant('toggle');
+      } else {
+        await startDictation('toggle');
+      }
     }
   };
 
@@ -86,195 +107,132 @@ export const FloatingWidget: React.FC = () => {
     }
   };
 
-  // Compute status badge
-  const getStatusInfo = () => {
-    if (isListening) {
-      return {
-        text: activeMode === 'assistant' ? 'Listening...' : 'Dictating...',
-        color: 'bg-rose-500 shadow-rose-500/50 animate-pulse',
-      };
-    }
-    if (isBusy) {
-      return {
-        text: 'Thinking...',
-        color: 'bg-amber-400 shadow-amber-400/50 animate-ping',
-      };
-    }
-    if (voiceError) {
-      return {
-        text: 'Error',
-        color: 'bg-rose-600 shadow-rose-600/50',
-      };
-    }
-    return {
-      text: mood === 'happy' ? 'Happy' : mood === 'thinking' ? 'Thinking' : 'Ready',
-      color: 'bg-emerald-400 shadow-emerald-400/50',
-    };
-  };
-
-  const statusInfo = getStatusInfo();
-
-  // Speech bubble text
-  const currentBubbleText =
-    voiceError ||
-    assistantFeedback ||
-    (isListening ? lastTranscript || (activeMode === 'assistant' ? 'Listening for request...' : 'Dictating...') : null) ||
-    (!bubbleDismissed ? 'Tap me to talk or drag me anywhere!' : null);
-
   return (
     <div
-      className="w-[260px] h-[320px] select-none rounded-3xl p-3 flex flex-col justify-between overflow-hidden relative border border-[#2d2f4d]/80 bg-[#0d0e18]/92 backdrop-blur-xl shadow-[0_16px_40px_rgba(0,0,0,0.7)] text-gray-100"
+      onMouseEnter={() => setIsHovered(true)}
+      onMouseLeave={() => setIsHovered(false)}
+      className="w-[260px] h-[320px] select-none flex flex-col items-center justify-center relative bg-transparent overflow-hidden"
       style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
-      {/* Top Header / Drag Bar */}
-      <div
-        data-tauri-drag-region
-        className="flex items-center justify-between px-1.5 py-1 cursor-move"
-      >
-        {/* Status Indicator */}
-        <div className="flex items-center gap-2">
-          <div className={`w-2 h-2 rounded-full ${statusInfo.color} shadow-sm`} />
-          <span className="text-[11px] font-semibold text-gray-300 tracking-wide flex items-center gap-1">
-            Dex <span className="text-[10px] text-gray-400 font-normal">({statusInfo.text})</span>
-          </span>
-        </div>
-
-        {/* Quick Top Window Controls */}
-        <div
-          data-tauri-drag-region="false"
-          className="flex items-center gap-1"
-          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        >
-          <button
-            onClick={() => void handleOpenDashboard('chat')}
-            title="Open Full Dashboard"
-            className="w-6 h-6 rounded-lg bg-[#18192b] hover:bg-violet-600/30 text-gray-400 hover:text-violet-200 flex items-center justify-center transition-colors border border-[#2b2d45]"
-          >
-            <Maximize2 className="w-3 h-3" />
-          </button>
-          <button
-            onClick={() => void handleOpenDashboard('settings')}
-            title="Settings"
-            className="w-6 h-6 rounded-lg bg-[#18192b] hover:bg-violet-600/30 text-gray-400 hover:text-violet-200 flex items-center justify-center transition-colors border border-[#2b2d45]"
-          >
-            <Settings className="w-3 h-3" />
-          </button>
-          <button
-            onClick={() => void handleMinimize()}
-            title="Minimize"
-            className="w-6 h-6 rounded-lg bg-[#18192b] hover:bg-rose-500/20 text-gray-400 hover:text-rose-300 flex items-center justify-center transition-colors border border-[#2b2d45]"
-          >
-            <Minus className="w-3 h-3" />
-          </button>
-        </div>
-      </div>
-
-      {/* Speech Bubble / Dynamic Feedback */}
+      {/* 1. Dynamic Floating Speech Bubble (Only appears when talking, listening, or on feedback) */}
       <div
         data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        className="min-h-[44px] flex items-center justify-center px-1"
+        className={`h-14 flex items-end justify-center w-full px-3 mb-1 transition-all duration-300 ${
+          showBubble && bubbleText ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'
+        }`}
       >
-        {currentBubbleText && (
-          <div className="relative group w-full bg-[#17182a]/95 border border-[#303352] rounded-2xl px-3 py-1.5 shadow-lg text-[11px] leading-snug text-gray-200 text-center animate-fade-in">
-            <span className="line-clamp-2">{currentBubbleText}</span>
-            <button
-              onClick={() => setBubbleDismissed(true)}
-              className="absolute -top-1.5 -right-1.5 w-4 h-4 rounded-full bg-[#24263f] hover:bg-rose-500 text-gray-400 hover:text-white items-center justify-center hidden group-hover:flex transition-colors text-[9px]"
-              title="Dismiss"
-            >
-              ×
-            </button>
+        {bubbleText && (
+          <div className="relative max-w-[240px] px-3 py-1.5 rounded-2xl bg-[#131422]/95 border border-violet-500/40 shadow-xl backdrop-blur-md text-[11px] text-gray-100 text-center leading-snug">
+            <span className="line-clamp-2">{bubbleText}</span>
+            {/* Speech bubble tail pointing down to pet */}
+            <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-[#131422] border-r border-b border-violet-500/40 rotate-45" />
           </div>
         )}
       </div>
 
-      {/* Mascot Center Zone */}
+      {/* 2. Living Animated Character / Mascot (Draggable & Tap-to-Talk) */}
       <div
-        data-tauri-drag-region="false"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        className="relative flex items-center justify-center my-0.5 cursor-pointer"
+        data-tauri-drag-region
         onClick={() => void handlePetClick()}
-        title="Tap Dex to talk!"
+        className="relative flex items-center justify-center cursor-move my-1 group"
+        title="Tap Dex to talk or drag to move!"
       >
-        {/* Animated listening ring */}
-        {isListening && (
+        {/* Ambient reactive glow behind pet */}
+        {isListening ? (
           <div
-            className="absolute rounded-full border-2 border-rose-500/40 animate-ping pointer-events-none"
+            className="absolute rounded-full border-2 border-rose-500/50 animate-ping pointer-events-none"
             style={{
-              width: `${110 + audioLevel * 60}px`,
-              height: `${110 + audioLevel * 60}px`,
+              width: `${120 + audioLevel * 70}px`,
+              height: `${120 + audioLevel * 70}px`,
             }}
           />
+        ) : (
+          <div className="absolute w-28 h-28 rounded-full bg-violet-600/25 blur-xl pointer-events-none group-hover:bg-violet-600/40 transition-colors" />
         )}
-        <div className="relative transform transition-transform hover:scale-105 active:scale-95">
-          <PetCanvas size={120} interactive={false} />
+
+        {/* Mascot Canvas */}
+        <div className="relative transform transition-transform group-hover:scale-110 active:scale-95 drop-shadow-[0_10px_20px_rgba(147,51,234,0.35)]">
+          <PetCanvas size={135} interactive={false} />
         </div>
       </div>
 
-      {/* Bottom Floating Control Bar */}
+      {/* 3. Subtle Floating Tool Pill (Smoothly appears on hover or when listening) */}
       <div
         data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        className="flex flex-col gap-2 pt-1"
+        className={`mt-1 flex items-center gap-1.5 px-2.5 py-1 rounded-2xl bg-[#111220]/90 border border-violet-500/30 shadow-lg backdrop-blur-md transition-all duration-200 ${
+          isHovered || isListening || isBusy
+            ? 'opacity-100 translate-y-0 pointer-events-auto'
+            : 'opacity-0 translate-y-2 pointer-events-none'
+        }`}
       >
-        {/* Mode Selector Switch (Assistant vs Dictate) */}
-        <div className="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-[#141525] border border-[#26283d] text-[10px]">
-          <button
-            onClick={() => setActiveMode('assistant')}
-            className={`flex items-center justify-center gap-1 py-1 rounded-lg transition-all font-medium ${
-              activeMode === 'assistant'
-                ? 'bg-violet-600 text-white shadow-sm'
-                : 'text-gray-400 hover:text-gray-200'
-            }`}
-          >
-            <Bot className="w-3 h-3" />
-            <span>Assistant</span>
-          </button>
-          <button
-            onClick={() => setActiveMode('dictation')}
-            className={`flex items-center justify-center gap-1 py-1 rounded-lg transition-all font-medium ${
-              activeMode === 'dictation'
-                ? 'bg-violet-600 text-white shadow-sm'
-                : 'text-gray-400 hover:text-gray-200'
-            }`}
-          >
-            <FileText className="w-3 h-3" />
-            <span>Dictate</span>
-          </button>
-        </div>
+        {/* Mode Toggle (Assistant vs Dictate) */}
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            setActiveMode((prev) => (prev === 'assistant' ? 'dictation' : 'assistant'));
+          }}
+          title={`Mode: ${activeMode === 'assistant' ? 'Voice Assistant' : 'Dictation'}`}
+          className={`p-1 rounded-lg text-xs transition-colors ${
+            activeMode === 'assistant'
+              ? 'bg-violet-600/40 text-violet-200'
+              : 'bg-cyan-600/40 text-cyan-200'
+          }`}
+        >
+          {activeMode === 'assistant' ? <Bot className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
+        </button>
 
-        {/* Action Controls */}
-        <div className="flex items-center justify-center gap-3">
-          {/* Main Tap-to-Talk Mic Button */}
-          <button
-            onClick={() => void handleMicToggle()}
-            className={`relative flex items-center justify-center gap-2 px-6 py-2 rounded-2xl font-semibold text-xs transition-all shadow-lg cursor-pointer ${
-              isListening
-                ? 'bg-rose-600 hover:bg-rose-500 text-white shadow-rose-600/30 animate-pulse'
-                : isBusy
-                ? 'bg-amber-600 text-white cursor-wait'
-                : 'bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-500 hover:to-indigo-500 text-white shadow-violet-600/30 hover:scale-[1.02] active:scale-[0.98]'
-            }`}
-          >
-            {isListening ? (
-              <>
-                <MicOff className="w-4 h-4" />
-                <span>Stop</span>
-              </>
-            ) : isBusy ? (
-              <>
-                <Sparkles className="w-4 h-4 animate-spin" />
-                <span>Thinking</span>
-              </>
-            ) : (
-              <>
-                <Mic className="w-4 h-4" />
-                <span>Tap to Talk</span>
-              </>
-            )}
-          </button>
-        </div>
+        {/* Quick Mic Button */}
+        <button
+          onClick={(e) => void handleMicToggle(e)}
+          title={isListening ? 'Stop Listening' : 'Tap to Talk'}
+          className={`p-1.5 rounded-xl transition-all shadow-md cursor-pointer ${
+            isListening
+              ? 'bg-rose-600 text-white animate-pulse shadow-rose-600/40'
+              : isBusy
+              ? 'bg-amber-600 text-white animate-spin'
+              : 'bg-violet-600 hover:bg-violet-500 text-white shadow-violet-600/40'
+          }`}
+        >
+          {isListening ? <MicOff className="w-3.5 h-3.5" /> : isBusy ? <Sparkles className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+        </button>
+
+        {/* Open Dashboard Button */}
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleOpenDashboard('chat');
+          }}
+          title="Open Dashboard"
+          className="p-1 rounded-lg text-gray-400 hover:text-violet-300 hover:bg-violet-600/20 transition-colors"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Settings Button */}
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleOpenDashboard('settings');
+          }}
+          title="Settings"
+          className="p-1 rounded-lg text-gray-400 hover:text-violet-300 hover:bg-violet-600/20 transition-colors"
+        >
+          <Settings className="w-3.5 h-3.5" />
+        </button>
+
+        {/* Minimize Button */}
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            void handleMinimize();
+          }}
+          title="Minimize"
+          className="p-1 rounded-lg text-gray-400 hover:text-rose-300 hover:bg-rose-500/20 transition-colors"
+        >
+          <Minus className="w-3.5 h-3.5" />
+        </button>
       </div>
     </div>
   );

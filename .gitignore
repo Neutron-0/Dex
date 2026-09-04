@@ -21,6 +21,8 @@ dist-ssr/
 # Local downloaded models
 models/*
 !models/.gitkeep
+src-tauri/models/*
+!src-tauri/models/.gitkeep
 
 # OS / editor
 Thumbs.db

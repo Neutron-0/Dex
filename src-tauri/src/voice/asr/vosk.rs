@@ -5,31 +5,48 @@
 use super::{AsrCapabilities, AsrEngine, AsrOptions, Transcript};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 pub struct VoskEngine {
     model_path: PathBuf,
-    model: Option<vosk::Model>,
+    model: Mutex<Option<vosk::Model>>,
     cancel_flag: Arc<AtomicBool>,
 }
 
 impl VoskEngine {
     pub fn new(model_path: PathBuf) -> Self {
-        let model = if model_path.exists() {
+        let loaded = if model_path.exists() && model_path.join("am").exists() {
             vosk::Model::new(model_path.to_str().unwrap_or_default())
         } else {
             None
         };
         Self {
             model_path,
-            model,
+            model: Mutex::new(loaded),
             cancel_flag: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn is_available(&self) -> bool {
-        self.model.is_some()
+        self.model.lock().map(|m| m.is_some()).unwrap_or(false)
+    }
+
+    pub fn reload_if_needed(&self, path: &std::path::Path) -> bool {
+        let mut guard = match self.model.lock() {
+            Ok(g) => g,
+            Err(_) => return false,
+        };
+        if guard.is_some() {
+            return true;
+        }
+        if path.exists() && path.join("am").exists() {
+            if let Some(m) = vosk::Model::new(path.to_str().unwrap_or_default()) {
+                *guard = Some(m);
+                return true;
+            }
+        }
+        false
     }
 }
 
@@ -49,7 +66,8 @@ impl AsrEngine for VoskEngine {
     }
 
     fn warmup(&self) -> Result<(), String> {
-        if self.model.is_none() {
+        let guard = self.model.lock().map_err(|e| e.to_string())?;
+        if guard.is_none() {
             Err(format!(
                 "Vosk model not found at {}. Please download it from Local Models tab.",
                 self.model_path.display()
@@ -71,8 +89,8 @@ impl AsrEngine for VoskEngine {
         let start = Instant::now();
         self.cancel_flag.store(false, Ordering::SeqCst);
 
-        let model = self
-            .model
+        let guard = self.model.lock().map_err(|e| e.to_string())?;
+        let model = guard
             .as_ref()
             .ok_or_else(|| format!("Vosk model not loaded from {}", self.model_path.display()))?;
 
