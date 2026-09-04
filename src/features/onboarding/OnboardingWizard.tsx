@@ -1,6 +1,8 @@
-import React, { useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useOnboardingStore } from '../../stores/onboardingStore';
 import { usePrivacyStore } from '../../stores/privacyStore';
+import { tauriService } from '../../services/tauri';
+import { safeInvoke } from '../../services/tauriBridge';
 import {
   ShieldCheck,
   Mic,
@@ -15,8 +17,21 @@ import {
   Eye,
   Server,
   Terminal,
+  Key,
+  Loader2,
+  Check,
 } from 'lucide-react';
 import type { ProviderHealth } from '../../types/onboarding';
+
+const DEFAULT_MODELS: Record<string, string> = {
+  grok: 'grok-2',
+  groq: 'llama-3.3-70b-versatile',
+  gemini: 'gemini-2.5-flash',
+  deepseek: 'deepseek-chat',
+  openai: 'gpt-4o-mini',
+  anthropic: 'claude-3-5-sonnet-20241022',
+  ollama: 'llama3',
+};
 
 export const OnboardingWizard: React.FC = () => {
   const {
@@ -31,10 +46,91 @@ export const OnboardingWizard: React.FC = () => {
 
   const { policy, updatePolicy, fetchPolicy } = usePrivacyStore();
 
+  const [apiKey, setApiKey] = useState('');
+  const [modelName, setModelName] = useState('grok-2');
+  const [testingKey, setTestingKey] = useState(false);
+  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+
   useEffect(() => {
     void fetchReport();
     void fetchPolicy();
-  }, [fetchReport, fetchPolicy]);
+    tauriService.getAppSettings().then((s) => {
+      if (s) {
+        if (s.api_key) setApiKey(s.api_key);
+        if (s.model) setModelName(s.model);
+        if (s.provider) setSelectedProvider(s.provider);
+      }
+    });
+  }, [fetchReport, fetchPolicy, setSelectedProvider]);
+
+  const handleSelectProvider = (provId: string) => {
+    setSelectedProvider(provId);
+    if (DEFAULT_MODELS[provId]) {
+      setModelName(DEFAULT_MODELS[provId]);
+    }
+    setTestResult(null);
+  };
+
+  const handleTestKey = async () => {
+    setTestingKey(true);
+    setTestResult(null);
+    try {
+      const base_url =
+        selectedProvider === 'grok' ? 'https://api.x.ai/v1' :
+        selectedProvider === 'groq' ? 'https://api.groq.com/openai/v1' :
+        selectedProvider === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta/openai' :
+        selectedProvider === 'deepseek' ? 'https://api.deepseek.com/v1' :
+        selectedProvider === 'anthropic' ? 'https://api.anthropic.com/v1' :
+        selectedProvider === 'ollama' ? 'http://localhost:11434/v1' : '';
+
+      const res = await safeInvoke<string>('test_llm_connection', {
+        settings: {
+          provider: selectedProvider,
+          model: modelName,
+          api_key: apiKey,
+          base_url,
+          persona: '',
+          auto_start: false,
+          voice_language: 'en-us',
+          hotkey: 'Ctrl+Shift+D',
+          voice_hotkey: 'Ctrl+Shift+V',
+        },
+      });
+      setTestResult({ success: true, message: res || 'API Key is valid and working!' });
+    } catch (err: unknown) {
+      setTestResult({ success: false, message: String(err) });
+    } finally {
+      setTestingKey(false);
+    }
+  };
+
+  const saveWizardSettings = async () => {
+    try {
+      const currentSettings = await tauriService.getAppSettings();
+      const base_url =
+        selectedProvider === 'grok' ? 'https://api.x.ai/v1' :
+        selectedProvider === 'groq' ? 'https://api.groq.com/openai/v1' :
+        selectedProvider === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta/openai' :
+        selectedProvider === 'deepseek' ? 'https://api.deepseek.com/v1' :
+        selectedProvider === 'anthropic' ? 'https://api.anthropic.com/v1' :
+        selectedProvider === 'ollama' ? 'http://localhost:11434/v1' :
+        currentSettings.base_url;
+
+      await tauriService.saveAppSettings({
+        ...currentSettings,
+        provider: selectedProvider,
+        model: modelName || currentSettings.model,
+        api_key: apiKey || currentSettings.api_key,
+        base_url,
+      });
+
+      if (selectedProvider !== 'ollama' && selectedProvider !== 'local-react' && selectedProvider !== 'local-vosk') {
+        await updatePolicy({ local_only_mode: false, allow_cloud_egress: true });
+      }
+    } catch (err) {
+      console.warn('Failed to save wizard settings:', err);
+    }
+  };
 
   const totalSteps = 6;
 
@@ -233,11 +329,11 @@ export const OnboardingWizard: React.FC = () => {
                 </p>
               </div>
 
-              <div className="space-y-2.5">
+              <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
                 {report?.providers.map((prov) => (
                   <div
                     key={prov.id}
-                    onClick={() => setSelectedProvider(prov.id)}
+                    onClick={() => handleSelectProvider(prov.id)}
                     className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
                       selectedProvider === prov.id
                         ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
@@ -257,6 +353,76 @@ export const OnboardingWizard: React.FC = () => {
                   </div>
                 ))}
               </div>
+
+              {/* API Key & Model Configuration for Selected Provider */}
+              {selectedProvider !== 'local-react' && selectedProvider !== 'local-vosk' && (
+                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-3 pt-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-gray-200 flex items-center gap-1.5">
+                      <Key className="w-3.5 h-3.5 text-violet-400" />
+                      <span>Configure {selectedProvider.toUpperCase()} Credentials</span>
+                    </span>
+                    <span className="text-[10px] text-gray-400">Stored locally</span>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <div>
+                      <label className="text-[10px] text-gray-400 block mb-1">Model Name</label>
+                      <input
+                        type="text"
+                        value={modelName}
+                        onChange={(e) => setModelName(e.target.value)}
+                        placeholder="e.g. grok-2 or llama-3.3-70b"
+                        className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[10px] text-gray-400 block mb-1">API Key</label>
+                      <input
+                        type="password"
+                        value={apiKey}
+                        onChange={(e) => setApiKey(e.target.value)}
+                        placeholder="Paste API key here..."
+                        className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      disabled={testingKey || !apiKey.trim()}
+                      onClick={() => void handleTestKey()}
+                      className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#222438] hover:bg-violet-600/30 text-gray-300 text-xs font-medium border border-[#343752] transition-colors disabled:opacity-40 cursor-pointer"
+                    >
+                      {testingKey ? (
+                        <>
+                          <Loader2 className="w-3 h-3 animate-spin text-violet-400" />
+                          <span>Testing...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3 h-3 text-violet-400" />
+                          <span>Test API Key</span>
+                        </>
+                      )}
+                    </button>
+
+                    {testResult && (
+                      <span
+                        className={`text-[11px] font-medium flex items-center gap-1 px-2 py-0.5 rounded-md ${
+                          testResult.success
+                            ? 'text-emerald-300 bg-emerald-500/10'
+                            : 'text-rose-300 bg-rose-500/10'
+                        }`}
+                      >
+                        {testResult.success ? <Check className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
+                        <span className="truncate max-w-xs">{testResult.message}</span>
+                      </span>
+                    )}
+                  </div>
+                </div>
+              )}
             </div>
           )}
 
@@ -400,7 +566,13 @@ export const OnboardingWizard: React.FC = () => {
                 Skip Setup
               </button>
               <button
-                onClick={() => setStep(currentStep + 1)}
+                onClick={async () => {
+                  if (currentStep === 3) {
+                    await saveWizardSettings();
+                    await fetchReport();
+                  }
+                  setStep(currentStep + 1);
+                }}
                 className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg shadow-violet-600/25 transition-all cursor-pointer"
               >
                 <span>Continue</span>
@@ -409,8 +581,11 @@ export const OnboardingWizard: React.FC = () => {
             </div>
           ) : (
             <button
-              onClick={() => void completeOnboarding()}
-              className="flex items-center gap-1.5 px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-600/25 transition-all"
+              onClick={async () => {
+                await saveWizardSettings();
+                await completeOnboarding();
+              }}
+              className="flex items-center gap-1.5 px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-600/25 transition-all cursor-pointer"
             >
               <span>Get Started</span>
               <CheckCircle2 className="w-3.5 h-3.5" />

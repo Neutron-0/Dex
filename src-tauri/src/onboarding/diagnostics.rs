@@ -34,8 +34,96 @@ impl EnvironmentInspector {
             .map(|p| p.join(".claude").exists())
             .unwrap_or(false);
 
+        let settings = crate::state::settings::load_settings();
+        let has_cloud_stt_key = !settings.api_key.trim().is_empty();
+
         // 4. Provider Descriptors & Health
         let providers = vec![
+            ProviderDescriptor {
+                id: "grok".to_string(),
+                name: "xAI Grok Cloud Engine".to_string(),
+                health: if policy.local_only_mode {
+                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
+                } else if settings.provider == "grok" && has_cloud_stt_key {
+                    ProviderHealth::Ready
+                } else {
+                    ProviderHealth::NotConfigured
+                },
+                is_local: false,
+                models: vec!["grok-2".to_string(), "grok-beta".to_string()],
+            },
+            ProviderDescriptor {
+                id: "groq".to_string(),
+                name: "Groq Ultra-Fast LPU Engine".to_string(),
+                health: if policy.local_only_mode {
+                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
+                } else if settings.provider == "groq" && has_cloud_stt_key {
+                    ProviderHealth::Ready
+                } else {
+                    ProviderHealth::NotConfigured
+                },
+                is_local: false,
+                models: vec!["llama-3.3-70b-versatile".to_string(), "mixtral-8x7b-32768".to_string()],
+            },
+            ProviderDescriptor {
+                id: "gemini".to_string(),
+                name: "Google Gemini Cloud Engine".to_string(),
+                health: if policy.local_only_mode {
+                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
+                } else if settings.provider == "gemini" && has_cloud_stt_key {
+                    ProviderHealth::Ready
+                } else {
+                    ProviderHealth::NotConfigured
+                },
+                is_local: false,
+                models: vec!["gemini-2.5-flash".to_string(), "gemini-1.5-pro".to_string()],
+            },
+            ProviderDescriptor {
+                id: "deepseek".to_string(),
+                name: "DeepSeek Reasoning Engine".to_string(),
+                health: if policy.local_only_mode {
+                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
+                } else if settings.provider == "deepseek" && has_cloud_stt_key {
+                    ProviderHealth::Ready
+                } else {
+                    ProviderHealth::NotConfigured
+                },
+                is_local: false,
+                models: vec!["deepseek-chat".to_string(), "deepseek-reasoner".to_string()],
+            },
+            ProviderDescriptor {
+                id: "openai".to_string(),
+                name: "OpenAI Cloud Engine".to_string(),
+                health: if policy.local_only_mode {
+                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
+                } else if settings.provider == "openai" && has_cloud_stt_key {
+                    ProviderHealth::Ready
+                } else {
+                    ProviderHealth::NotConfigured
+                },
+                is_local: false,
+                models: vec!["gpt-4o-mini".to_string(), "gpt-4o".to_string()],
+            },
+            ProviderDescriptor {
+                id: "anthropic".to_string(),
+                name: "Anthropic Claude Cloud Engine".to_string(),
+                health: if policy.local_only_mode {
+                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
+                } else if settings.provider == "anthropic" && has_cloud_stt_key {
+                    ProviderHealth::Ready
+                } else {
+                    ProviderHealth::NotConfigured
+                },
+                is_local: false,
+                models: vec!["claude-3-5-sonnet".to_string()],
+            },
+            ProviderDescriptor {
+                id: "ollama".to_string(),
+                name: "Ollama Local Engine".to_string(),
+                health: ProviderHealth::Degraded("Local endpoint localhost:11434 idle".to_string()),
+                is_local: true,
+                models: vec!["llama3:8b".to_string(), "qwen2.5-coder:7b".to_string()],
+            },
             ProviderDescriptor {
                 id: "local-vosk".to_string(),
                 name: "Offline Vosk Speech Engine".to_string(),
@@ -54,41 +142,14 @@ impl EnvironmentInspector {
                 is_local: true,
                 models: vec!["rule-based-planner-v1".to_string()],
             },
-            ProviderDescriptor {
-                id: "ollama".to_string(),
-                name: "Ollama Local Engine".to_string(),
-                health: ProviderHealth::Degraded("Local endpoint localhost:11434 idle".to_string()),
-                is_local: true,
-                models: vec!["llama3:8b".to_string(), "qwen2.5-coder:7b".to_string()],
-            },
-            ProviderDescriptor {
-                id: "openai".to_string(),
-                name: "OpenAI Cloud Engine".to_string(),
-                health: if policy.local_only_mode {
-                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
-                } else {
-                    ProviderHealth::NotConfigured
-                },
-                is_local: false,
-                models: vec!["gpt-4o-mini".to_string(), "gpt-4o".to_string()],
-            },
-            ProviderDescriptor {
-                id: "anthropic".to_string(),
-                name: "Anthropic Claude Cloud Engine".to_string(),
-                health: if policy.local_only_mode {
-                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
-                } else {
-                    ProviderHealth::NotConfigured
-                },
-                is_local: false,
-                models: vec!["claude-3-5-sonnet".to_string()],
-            },
         ];
 
         // 5. Effective Capabilities (Backend-Owned Authority)
+        let stt_available = audio_device_available && (vosk_model_ready || has_cloud_stt_key || !policy.local_only_mode) && policy.allow_audio_capture;
+
         let effective_capabilities = EffectiveCapabilities {
-            dictation_available: audio_device_available && vosk_model_ready && policy.allow_audio_capture,
-            voice_assistant_available: audio_device_available && vosk_model_ready && policy.allow_audio_capture,
+            dictation_available: stt_available,
+            voice_assistant_available: stt_available,
             local_planning_available: true,
             cloud_planning_available: !policy.local_only_mode && policy.allow_cloud_egress,
             agent_monitoring_available: policy.allow_agent_observation && (cursor_detected || claude_detected),

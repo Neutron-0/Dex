@@ -49,5 +49,9 @@ pub trait AsrEngine: Send + Sync {
 
 pub mod vosk;
 pub mod benchmark;
+pub mod cloud_whisper;
+pub mod multi;
+
+pub use multi::MultiAsrEngine;
 #[cfg(feature = "whisper")]
 pub mod whisper;

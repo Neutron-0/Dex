@@ -1,11 +1,14 @@
-//! LLM Provider Integration for Dynamic Planning & Reasoning
+//! LLM Provider Integration for Dynamic Planning, Chat & Reasoning
 //!
 //! Supports:
-//! - OpenAI API (gpt-4o, gpt-4o-mini)
-//! - Local OpenAI-compatible endpoints (Ollama at http://localhost:11434/v1, LM Studio at http://localhost:1234/v1)
-//! - Groq, Together, Mistral, Perplexity, OpenRouter
-//! - Anthropic Claude API
-//! - Gemini REST API
+//! - Grok / xAI API (https://api.x.ai/v1, grok-2, grok-beta)
+//! - Groq API (https://api.groq.com/openai/v1, llama-3.3-70b-versatile)
+//! - Google Gemini OpenAI-compatible API (https://generativelanguage.googleapis.com/v1beta/openai)
+//! - DeepSeek API (https://api.deepseek.com/v1, deepseek-chat, deepseek-reasoner)
+//! - OpenAI API (https://api.openai.com/v1, gpt-4o, gpt-4o-mini)
+//! - Anthropic Claude API (https://api.anthropic.com/v1/messages, claude-3-5-sonnet)
+//! - Local Ollama (http://localhost:11434/v1) & LM Studio (http://localhost:1234/v1)
+//! - Custom OpenAI-compatible endpoints
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -22,10 +25,10 @@ pub struct PlanStepDto {
 
 #[derive(Debug, Clone)]
 pub struct LlmClient {
-    provider: String,
-    model: String,
-    api_key: String,
-    base_url: String,
+    pub provider: String,
+    pub model: String,
+    pub api_key: String,
+    pub base_url: String,
 }
 
 impl LlmClient {
@@ -49,7 +52,46 @@ impl LlmClient {
     }
 
     pub fn is_configured(&self) -> bool {
-        !self.api_key.trim().is_empty() || !self.base_url.trim().is_empty()
+        let p = self.provider.to_lowercase();
+        if p == "ollama" {
+            true // local ollama doesn't require an api key
+        } else {
+            !self.api_key.trim().is_empty() || !self.base_url.trim().is_empty()
+        }
+    }
+
+    /// Resolve effective base URL for current provider
+    pub fn resolve_base_url(&self) -> String {
+        if !self.base_url.trim().is_empty() {
+            return self.base_url.trim_end_matches('/').to_string();
+        }
+
+        match self.provider.to_lowercase().as_str() {
+            "grok" | "xai" => "https://api.x.ai/v1".to_string(),
+            "groq" => "https://api.groq.com/openai/v1".to_string(),
+            "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
+            "deepseek" => "https://api.deepseek.com/v1".to_string(),
+            "ollama" => "http://localhost:11434/v1".to_string(),
+            "anthropic" => "https://api.anthropic.com/v1".to_string(),
+            _ => "https://api.openai.com/v1".to_string(),
+        }
+    }
+
+    /// Resolve default model slug if empty
+    pub fn resolve_model(&self) -> String {
+        if !self.model.trim().is_empty() {
+            return self.model.trim().to_string();
+        }
+
+        match self.provider.to_lowercase().as_str() {
+            "grok" | "xai" => "grok-2".to_string(),
+            "groq" => "llama-3.3-70b-versatile".to_string(),
+            "gemini" => "gemini-2.0-flash".to_string(),
+            "deepseek" => "deepseek-chat".to_string(),
+            "anthropic" => "claude-3-5-sonnet-20241022".to_string(),
+            "ollama" => "llama3:8b".to_string(),
+            _ => "gpt-4o-mini".to_string(),
+        }
     }
 
     /// Query the LLM to generate a structured execution plan for a goal
@@ -110,65 +152,83 @@ impl LlmClient {
     /// Query the configured LLM endpoint
     pub async fn complete_chat(&self, system_prompt: &str, user_prompt: &str) -> Result<String, String> {
         let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
+            .timeout(Duration::from_secs(45))
             .build()
             .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
 
-        let (url, auth_header, body) = if self.provider == "anthropic" {
-            let url = "https://api.anthropic.com/v1/messages";
+        let provider_lower = self.provider.to_lowercase();
+        let model_name = self.resolve_model();
+        let base_url = self.resolve_base_url();
+
+        if provider_lower == "anthropic" {
+            let url = format!("{base_url}/messages");
             let body = json!({
-                "model": if self.model.is_empty() { "claude-3-5-sonnet-20241022" } else { &self.model },
+                "model": model_name,
                 "max_tokens": 1024,
                 "system": system_prompt,
                 "messages": [
                     { "role": "user", "content": user_prompt }
                 ]
             });
-            (url.to_string(), ("x-api-key", self.api_key.clone()), body)
-        } else {
-            // OpenAI or OpenAI-compatible (Ollama, LM Studio, Groq, vLLM)
-            let default_base = if self.base_url.is_empty() {
-                "https://api.openai.com/v1".to_string()
-            } else {
-                self.base_url.trim_end_matches('/').to_string()
-            };
-            let url = format!("{default_base}/chat/completions");
-            let model_name = if self.model.is_empty() { "gpt-4o-mini" } else { &self.model };
-            let body = json!({
-                "model": model_name,
-                "messages": [
-                    { "role": "system", "content": system_prompt },
-                    { "role": "user", "content": user_prompt }
-                ],
-                "temperature": 0.2
-            });
-            (url, ("Authorization", format!("Bearer {}", self.api_key)), body)
-        };
 
-        let mut req = client.post(&url).json(&body);
-        if self.provider == "anthropic" {
-            req = req.header("anthropic-version", "2023-06-01").header("x-api-key", &auth_header.1);
-        } else if !self.api_key.trim().is_empty() {
-            req = req.header("Authorization", &auth_header.1);
-        }
+            let resp = client
+                .post(&url)
+                .header("anthropic-version", "2023-06-01")
+                .header("x-api-key", &self.api_key)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("Anthropic request failed: {e}"))?;
 
-        let resp = req.send().await.map_err(|e| format!("LLM request failed: {e}"))?;
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let err_body = resp.text().await.unwrap_or_default();
-            return Err(format!("LLM provider returned HTTP {status}: {err_body}"));
-        }
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let err_body = resp.text().await.unwrap_or_default();
+                return Err(format!("Anthropic returned HTTP {status}: {err_body}"));
+            }
 
-        let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse LLM response JSON: {e}"))?;
-
-        if self.provider == "anthropic" {
+            let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse response: {e}"))?;
             if let Some(text) = resp_json["content"][0]["text"].as_str() {
                 return Ok(text.to_string());
             }
-        } else if let Some(text) = resp_json["choices"][0]["message"]["content"].as_str() {
+            return Err("Unexpected Anthropic response structure".to_string());
+        }
+
+        // Standard OpenAI-compatible format (Grok, Groq, Gemini, DeepSeek, OpenAI, Ollama)
+        let url = format!("{base_url}/chat/completions");
+        let body = json!({
+            "model": model_name,
+            "messages": [
+                { "role": "system", "content": system_prompt },
+                { "role": "user", "content": user_prompt }
+            ],
+            "temperature": 0.2
+        });
+
+        let mut req = client.post(&url).json(&body);
+        if !self.api_key.trim().is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", self.api_key.trim()));
+        }
+
+        let resp = req.send().await.map_err(|e| format!("LLM request to {} failed: {e}", url))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(format!("LLM provider ({}) returned HTTP {status}: {err_body}", self.provider));
+        }
+
+        let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse LLM JSON: {e}"))?;
+        if let Some(text) = resp_json["choices"][0]["message"]["content"].as_str() {
             return Ok(text.to_string());
         }
 
-        Err("Unexpected LLM response format".to_string())
+        Err(format!("Unexpected response format from {}: {:?}", self.provider, resp_json))
+    }
+
+    /// Fast ping to validate API Key and connection
+    pub async fn test_connection(&self) -> Result<String, String> {
+        let model = self.resolve_model();
+        let prompt = "Respond with 'Dex connected successfully.' and nothing else.";
+        let res = self.complete_chat("You are Dex assistant verification.", prompt).await?;
+        Ok(format!("Connected to {} ({model}): {}", self.provider, res.trim()))
     }
 }

@@ -36,7 +36,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::Mutex;
-use voice::asr::vosk::VoskEngine;
+use voice::asr::MultiAsrEngine;
 use voice::VoicePipeline;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -68,10 +68,10 @@ pub fn run() {
     // External Agent Monitor Subsystem
     let agent_monitor = Arc::new(Mutex::new(AgentMonitor::new(activity_bus.clone())));
 
-    // Default Vosk offline ASR engine
+    // Resilient Multi-Tier ASR engine (Vosk offline + Groq/OpenAI cloud Whisper fallback)
     let model_dir = PathBuf::from("models/vosk-model-small-en-us-0.15");
-    let vosk_engine = Arc::new(VoskEngine::new(model_dir));
-    let (mut voice_pipeline, mut voice_rx) = VoicePipeline::new(vosk_engine, -45.0, 600);
+    let asr_engine = Arc::new(MultiAsrEngine::new(model_dir));
+    let (mut voice_pipeline, mut voice_rx) = VoicePipeline::new(asr_engine, -45.0, 600);
     voice_pipeline.set_runtime(runtime_arc);
 
     let voice_handle = Arc::new(Mutex::new(voice_pipeline));
@@ -214,9 +214,10 @@ pub fn run() {
             });
 
             // 1. Setup System Tray
+            let show_widget_i = MenuItem::with_id(app, "show_widget", "Show Assistant Widget", true, None::<&str>)?;
+            let show_dashboard_i = MenuItem::with_id(app, "show_dashboard", "Open Full Dashboard", true, None::<&str>)?;
             let quit_i = MenuItem::with_id(app, "quit", "Quit Dex", true, None::<&str>)?;
-            let show_i = MenuItem::with_id(app, "show", "Show Dex Window", true, None::<&str>)?;
-            let tray_menu = Menu::with_items(app, &[&show_i, &quit_i])?;
+            let tray_menu = Menu::with_items(app, &[&show_widget_i, &show_dashboard_i, &quit_i])?;
 
             let tray_builder = TrayIconBuilder::new()
                 .menu(&tray_menu)
@@ -226,7 +227,13 @@ pub fn run() {
                         "quit" => {
                             app.exit(0);
                         }
-                        "show" => {
+                        "show_widget" => {
+                            if let Some(win) = app.get_webview_window("widget") {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
+                        }
+                        "show_dashboard" => {
                             if let Some(win) = app.get_webview_window("main") {
                                 let _ = win.show();
                                 let _ = win.set_focus();
@@ -238,7 +245,7 @@ pub fn run() {
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
                         let app = tray.app_handle();
-                        if let Some(win) = app.get_webview_window("main") {
+                        if let Some(win) = app.get_webview_window("widget") {
                             if let Ok(is_visible) = win.is_visible() {
                                 if is_visible {
                                     let _ = win.hide();
@@ -288,8 +295,12 @@ pub fn run() {
             commands::execution::get_payload,
             commands::settings::get_app_settings,
             commands::settings::save_app_settings,
+            commands::settings::test_llm_connection,
             commands::system::get_system_stats,
             commands::system::list_desktop_windows,
+            commands::system::show_main_window,
+            commands::system::hide_main_window,
+            commands::system::toggle_main_window,
             commands::voice::start_dictation,
             commands::voice::start_assistant,
             commands::voice::start_continuous_listening,

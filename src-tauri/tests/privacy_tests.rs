@@ -147,8 +147,8 @@ fn test_data_minimization_purpose_tagged_requests() {
 
 #[test]
 fn test_onboarding_manager_lifecycle() {
-    let temp_file = std::env::temp_dir().join(format!("dex_test_onboarding_{}.json", uuid::Uuid::new_v4()));
     let manager = OnboardingManager::new();
+    let _ = manager.reset_onboarding();
 
     let initial = manager.get_status();
     assert!(!initial.is_completed);
@@ -161,8 +161,6 @@ fn test_onboarding_manager_lifecycle() {
     manager.reset_onboarding().unwrap();
     let reset = manager.get_status();
     assert!(!reset.is_completed);
-
-    let _ = std::fs::remove_file(temp_file);
 }
 
 #[test]

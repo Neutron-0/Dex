@@ -21,9 +21,17 @@ export const AppLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
   const [splitView, setSplitView] = useState<boolean>(true);
   const { currentExecution, status } = useExecutionStore();
-  const { status: onboardingStatus } = useOnboardingStore(); // Removed fetchStatus - handled centrally
-
-  // No useEffect needed here - initialization is centralized in App.tsx
+  const { status: onboardingStatus } = useOnboardingStore();
+  useEffect(() => {
+    const handleNavigate = (e: Event) => {
+      const customEvent = e as CustomEvent<TabType>;
+      if (customEvent.detail) {
+        setActiveTab(customEvent.detail);
+      }
+    };
+    window.addEventListener('dex:navigate-tab', handleNavigate);
+    return () => window.removeEventListener('dex:navigate-tab', handleNavigate);
+  }, []);
 
   return (
     <div className="flex h-screen w-screen bg-[#0b0c10] text-[#c5c6c7] overflow-hidden relative">

@@ -12,7 +12,20 @@
   "app": {
     "windows": [
       {
-        "title": "Dex — Ambient Assistant",
+        "title": "Dex Assistant",
+        "label": "widget",
+        "width": 260,
+        "height": 320,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "shadow": false,
+        "resizable": false,
+        "skipTaskbar": false,
+        "visible": true
+      },
+      {
+        "title": "Dex — Ambient Assistant Dashboard",
         "label": "main",
         "width": 1280,
         "height": 860,
@@ -21,7 +34,8 @@
         "decorations": true,
         "transparent": false,
         "center": true,
-        "resizable": true
+        "resizable": true,
+        "visible": false
       }
     ],
     "security": {

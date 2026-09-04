@@ -1,10 +1,11 @@
 // Dex Main Application Root
 
-import React, { useEffect } from 'react';
+import React, { useState, useEffect } from 'react';
 import { AppLayout } from './layout/AppLayout';
 import { DictationHUD } from './features/voice/DictationHUD';
+import { FloatingWidget } from './features/widget/FloatingWidget';
 import { tauriService } from './services/tauri';
-import { safeListen } from './services/tauriBridge';
+import { safeListen, isTauri } from './services/tauriBridge';
 import { useExecutionStore } from './stores/executionStore';
 import { useChatStore } from './stores/chatStore';
 import { useGraphStore } from './stores/graphStore';
@@ -18,6 +19,9 @@ import { ExecutionEvent } from './types/execution';
 import { SomOverlay } from './features/som/SomOverlay';
 
 export const App: React.FC = () => {
+  const [windowLabel, setWindowLabel] = useState<string>('widget');
+  const [isReady, setIsReady] = useState<boolean>(false);
+
   const processExecutionEvent = useExecutionStore((s) => s.processEvent);
   const processChatEvent = useChatStore((s) => s.processEvent);
   const processGraphEvent = useGraphStore((s) => s.processEvent);
@@ -33,6 +37,39 @@ export const App: React.FC = () => {
   const { fetchStatus } = useOnboardingStore();
   const { fetchPetState } = useProactiveStore();
   const { fetchModels } = useModelStore();
+
+  // Window Identity Detection (Floating Widget vs Full Dashboard)
+  useEffect(() => {
+    const detectWindow = async () => {
+      if (isTauri()) {
+        try {
+          const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+          const win = getCurrentWebviewWindow();
+          setWindowLabel(win.label);
+          if (win.label === 'widget') {
+            document.documentElement.classList.add('widget-window');
+            document.body.classList.add('widget-window');
+          } else {
+            document.documentElement.classList.remove('widget-window');
+            document.body.classList.remove('widget-window');
+          }
+        } catch (e) {
+          console.warn('Failed to get current window label:', e);
+        }
+      } else {
+        const params = new URLSearchParams(window.location.search);
+        const requested = params.get('window') || 'widget';
+        setWindowLabel(requested);
+        if (requested === 'widget') {
+          document.documentElement.classList.add('widget-window');
+          document.body.classList.add('widget-window');
+        }
+      }
+      setIsReady(true);
+    };
+
+    void detectWindow();
+  }, []);
 
   // Centralized app initialization to prevent race conditions and redundant IPC calls
   useEffect(() => {
@@ -140,6 +177,15 @@ export const App: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [voiceState, sessionType, startDictation, startAssistant, stopDictation, cancelDictation]);
+
+  if (windowLabel === 'widget') {
+    return (
+      <div className="w-full h-full flex items-center justify-center bg-transparent">
+        <FloatingWidget />
+        <DictationHUD />
+      </div>
+    );
+  }
 
   return (
     <>

@@ -16,20 +16,82 @@ import {
   Terminal,
   RotateCcw,
   ShieldCheck,
+  Globe,
+  Loader2,
+  AlertCircle,
+  Sparkles,
 } from 'lucide-react';
 import { tauriService } from '../../services/tauri';
+import { safeInvoke } from '../../services/tauriBridge';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { usePrivacyStore } from '../../stores/privacyStore';
 import { useOnboardingStore } from '../../stores/onboardingStore';
 import { AppSettings } from '../../types/settings';
 import type { DevCaseMode } from '../../types/voice';
 
+const PROVIDER_PRESETS: Record<
+  string,
+  { name: string; label: string; defaultModel: string; defaultBaseUrl: string; tag?: string }
+> = {
+  grok: {
+    name: 'grok',
+    label: 'xAI Grok',
+    defaultModel: 'grok-2',
+    defaultBaseUrl: 'https://api.x.ai/v1',
+    tag: 'Primary',
+  },
+  groq: {
+    name: 'groq',
+    label: 'Groq LPU',
+    defaultModel: 'llama-3.3-70b-versatile',
+    defaultBaseUrl: 'https://api.groq.com/openai/v1',
+    tag: 'Fast Whisper',
+  },
+  gemini: {
+    name: 'gemini',
+    label: 'Google Gemini',
+    defaultModel: 'gemini-2.5-flash',
+    defaultBaseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+  },
+  deepseek: {
+    name: 'deepseek',
+    label: 'DeepSeek',
+    defaultModel: 'deepseek-chat',
+    defaultBaseUrl: 'https://api.deepseek.com/v1',
+  },
+  openai: {
+    name: 'openai',
+    label: 'OpenAI',
+    defaultModel: 'gpt-4o-mini',
+    defaultBaseUrl: 'https://api.openai.com/v1',
+  },
+  anthropic: {
+    name: 'anthropic',
+    label: 'Anthropic',
+    defaultModel: 'claude-3-5-sonnet-20241022',
+    defaultBaseUrl: 'https://api.anthropic.com/v1',
+  },
+  ollama: {
+    name: 'ollama',
+    label: 'Ollama Local',
+    defaultModel: 'llama3',
+    defaultBaseUrl: 'http://localhost:11434/v1',
+    tag: 'Offline',
+  },
+  custom: {
+    name: 'custom',
+    label: 'Custom / Proxy',
+    defaultModel: '',
+    defaultBaseUrl: '',
+  },
+};
+
 export const SettingsView: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>({
-    provider: 'openai',
-    model: 'gpt-4o-mini',
+    provider: 'grok',
+    model: 'grok-2',
     api_key: '',
-    base_url: '',
+    base_url: 'https://api.x.ai/v1',
     persona: '',
     auto_start: false,
     voice_language: 'en-us',
@@ -37,6 +99,8 @@ export const SettingsView: React.FC = () => {
     voice_hotkey: 'Ctrl+Shift+V',
   });
   const [saved, setSaved] = useState(false);
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [newTerm, setNewTerm] = useState('');
 
   const {
@@ -61,8 +125,38 @@ export const SettingsView: React.FC = () => {
     void fetchPolicy();
   }, [fetchDictionary, fetchProfile, fetchPolicy]);
 
+  const selectProvider = (p: string) => {
+    const preset = PROVIDER_PRESETS[p];
+    setSettings((prev) => ({
+      ...prev,
+      provider: p,
+      model: prev.provider === p ? prev.model : (preset?.defaultModel || prev.model),
+      base_url: prev.provider === p ? prev.base_url : (preset?.defaultBaseUrl || prev.base_url),
+    }));
+    setTestResult(null);
+  };
+
+  const handleTestConnection = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const res = await safeInvoke<string>('test_llm_connection', { settings });
+      setTestResult({ success: true, message: res || 'Connection verified successfully!' });
+    } catch (err: unknown) {
+      setTestResult({ success: false, message: String(err) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
   const handleSave = async () => {
     await tauriService.saveAppSettings(settings);
+    // If cloud provider configured with api key, permit cloud egress
+    if (settings.provider !== 'ollama' && settings.api_key.trim().length > 0) {
+      if (policy.local_only_mode || !policy.allow_cloud_egress) {
+        await updatePolicy({ local_only_mode: false, allow_cloud_egress: true });
+      }
+    }
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
   };
@@ -304,50 +398,121 @@ export const SettingsView: React.FC = () => {
 
         {/* Provider Selection */}
         <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
-          <label className="text-xs font-semibold text-gray-300 block">LLM Provider</label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            {(['openai', 'anthropic', 'gemini', 'ollama'] as const).map((p) => (
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-gray-300 block">AI Engine & Model Provider</label>
+            <span className="text-[11px] text-violet-400 font-medium">Native Routing Enabled</span>
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            {Object.entries(PROVIDER_PRESETS).map(([key, p]) => (
               <button
-                key={p}
+                key={key}
                 type="button"
-                onClick={() => setSettings({ ...settings, provider: p })}
-                className={`flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border text-xs font-medium transition-colors ${
-                  settings.provider === p
-                    ? 'bg-violet-600/15 border-violet-500 text-violet-300'
-                    : 'bg-[#1c1d2e] border-[#2d2f47] text-gray-400 hover:text-gray-200'
+                onClick={() => selectProvider(key)}
+                className={`flex flex-col items-center justify-center p-2.5 rounded-xl border text-xs font-medium transition-all relative ${
+                  settings.provider === key
+                    ? 'bg-violet-600/20 border-violet-500 text-violet-200 shadow-sm shadow-violet-500/20'
+                    : 'bg-[#1c1d2e] border-[#2d2f47] text-gray-400 hover:text-gray-200 hover:border-[#3d4160]'
                 }`}
               >
-                <Cpu className="w-3.5 h-3.5" />
-                <span className="capitalize">{p}</span>
+                {p.tag && (
+                  <span className="absolute top-1 right-1 text-[8px] uppercase tracking-wider px-1 rounded bg-violet-500/30 text-violet-300">
+                    {p.tag}
+                  </span>
+                )}
+                <Cpu className="w-4 h-4 mb-1 text-violet-400" />
+                <span className="font-semibold text-[11px]">{p.label}</span>
               </button>
             ))}
           </div>
         </div>
 
         {/* Model Slug */}
-        <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
-          <label className="text-xs font-semibold text-gray-300 block">Model Name / Slug</label>
+        <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-2">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-gray-300">Model Name / Slug</label>
+            <span className="text-[10px] text-gray-400 font-mono">e.g. grok-2, llama-3.3-70b, gemini-2.5-flash</span>
+          </div>
           <input
             type="text"
             value={settings.model}
             onChange={(e) => setSettings({ ...settings, model: e.target.value })}
-            placeholder="e.g. gpt-4o-mini or gemini-2.5-flash"
-            className="w-full px-3 py-2.5 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 focus:outline-none focus:border-violet-500 font-mono"
+            placeholder="e.g. grok-2"
+            className="w-full px-3 py-2.5 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 focus:outline-none focus:border-violet-500 font-mono text-xs"
+          />
+        </div>
+
+        {/* Base URL (Optional / Override) */}
+        <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-2">
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-gray-300 flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5 text-violet-400" />
+              <span>Base URL / Endpoint</span>
+            </label>
+            <span className="text-[10px] text-gray-400 font-mono">Auto-configured per provider</span>
+          </div>
+          <input
+            type="text"
+            value={settings.base_url}
+            onChange={(e) => setSettings({ ...settings, base_url: e.target.value })}
+            placeholder="https://api.x.ai/v1 or custom proxy"
+            className="w-full px-3 py-2.5 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 focus:outline-none focus:border-violet-500 font-mono text-xs"
           />
         </div>
 
         {/* API Key */}
         <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
-          <label className="text-xs font-semibold text-gray-300 block">API Key</label>
+          <div className="flex items-center justify-between">
+            <label className="text-xs font-semibold text-gray-300">API Key</label>
+            <span className="text-[10px] text-gray-400">Stored locally in encrypted settings</span>
+          </div>
           <div className="relative">
             <Key className="w-4 h-4 text-gray-500 absolute left-3.5 top-3" />
             <input
               type="password"
               value={settings.api_key}
               onChange={(e) => setSettings({ ...settings, api_key: e.target.value })}
-              placeholder="Paste API key here..."
-              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 focus:outline-none focus:border-violet-500 font-mono"
+              placeholder="Paste provider API key here..."
+              className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 focus:outline-none focus:border-violet-500 font-mono text-xs"
             />
+          </div>
+
+          {/* Test Connection Button & Status */}
+          <div className="pt-1 flex flex-col sm:flex-row sm:items-center gap-2.5">
+            <button
+              type="button"
+              disabled={testing}
+              onClick={() => void handleTestConnection()}
+              className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1c1d2e] hover:bg-[#272940] text-gray-200 text-xs font-medium border border-[#2c2f48] transition-colors disabled:opacity-50 cursor-pointer"
+            >
+              {testing ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400" />
+                  <span>Testing Connection...</span>
+                </>
+              ) : (
+                <>
+                  <Sparkles className="w-3.5 h-3.5 text-violet-400" />
+                  <span>Test API Connection</span>
+                </>
+              )}
+            </button>
+
+            {testResult && (
+              <div
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium ${
+                  testResult.success
+                    ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
+                    : 'bg-rose-500/15 text-rose-300 border border-rose-500/30'
+                }`}
+              >
+                {testResult.success ? (
+                  <Check className="w-3.5 h-3.5" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5" />
+                )}
+                <span className="truncate max-w-sm">{testResult.message}</span>
+              </div>
+            )}
           </div>
         </div>
 
@@ -359,7 +524,7 @@ export const SettingsView: React.FC = () => {
               <span className="text-[11px] text-gray-400 block mb-1">Smart Dictation</span>
               <input
                 type="text"
-                value="F8 (Push-to-Talk)"
+                value="F8 (Push-to-Talk / Toggle)"
                 readOnly
                 className="w-full px-3 py-2 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-400 font-mono text-xs cursor-not-allowed"
               />
@@ -380,7 +545,7 @@ export const SettingsView: React.FC = () => {
         <div className="pt-2">
           <button
             onClick={handleSave}
-            className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium transition-colors shadow-lg shadow-violet-600/30"
+            className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium transition-colors shadow-lg shadow-violet-600/30 cursor-pointer"
           >
             {saved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
             {saved ? 'Settings Saved' : 'Save Settings'}

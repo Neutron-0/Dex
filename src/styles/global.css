@@ -12,6 +12,12 @@
     color: #c5c6c7;
     overflow: hidden;
   }
+
+  html.widget-window,
+  body.widget-window {
+    background-color: transparent !important;
+    background: transparent !important;
+  }
 }
 
 /* Custom Scrollbars */
