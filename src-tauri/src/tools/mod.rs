@@ -32,6 +32,9 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(terminal::ExecuteTerminalTool));
     reg.register(Arc::new(windows::SnapWindowTool));
     reg.register(Arc::new(windows::ControlHardwareSettingTool));
+    reg.register(Arc::new(windows::LaunchAppTool));
+    reg.register(Arc::new(windows::SendHotkeyTool));
+    reg.register(Arc::new(windows::ScrollMouseTool));
 
     // ConPTY Interactive Terminal Sessions
     reg.register(Arc::new(terminal_session::TerminalSessionCreateTool));
@@ -73,6 +76,7 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     // Web
     reg.register(Arc::new(web::WebSearchTool));
     reg.register(Arc::new(web::FetchUrlTool));
+    reg.register(Arc::new(web::DeepResearchTool));
 
     // Memory
     reg.register(Arc::new(memory::RememberTool));

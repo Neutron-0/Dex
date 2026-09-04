@@ -1,7 +1,10 @@
 // Living Pet Presence Component — Canvas Vector Wisp Renderer
+// Full support for 5 living animation states: Idle, Listening Wave, Thinking Orbit, Speaking Mouth Sync, Celebration Bounce.
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { usePetStore } from '../../stores/petStore';
+import { useVoiceStore } from '../../stores/voiceStore';
+import { ttsService } from '../../services/ttsService';
 
 interface PetCanvasProps {
   size?: number;
@@ -16,6 +19,22 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { mood, interact } = usePetStore();
+  const { state: voiceState, audioLevel } = useVoiceStore();
+  const [ttsAmplitude, setTtsAmplitude] = useState<number>(0);
+  const [isSpeakingTts, setIsSpeakingTts] = useState<boolean>(false);
+
+  useEffect(() => {
+    const unsubAmp = ttsService.onAmplitude((amp) => {
+      setTtsAmplitude(amp);
+    });
+    const unsubSpeak = ttsService.onSpeakingChange((speaking) => {
+      setIsSpeakingTts(speaking);
+    });
+    return () => {
+      unsubAmp();
+      unsubSpeak();
+    };
+  }, []);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -24,7 +43,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     if (!ctx) return;
 
     let animFrameId: number;
-    let startTime = performance.now();
+    const startTime = performance.now();
 
     const render = (now: number) => {
       const elapsed = (now - startTime) / 1000;
@@ -33,41 +52,74 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
       const center = size / 2;
       const scale = size / 100;
 
-      // Bobbing oscillator
-      const bobFreq = mood === 'working' ? 4 : mood === 'thinking' ? 2 : 1.5;
-      const bobAmp = mood === 'working' ? 4 : 2.5;
+      const isListening = voiceState === 'listening';
+      const isThinking = voiceState === 'routing' || voiceState === 'transcribing' || mood === 'thinking';
+      const isSpeaking = isSpeakingTts || mood === 'working';
+      const isCelebration = mood === 'happy';
+
+      // 1. Dynamic Bobbing Oscillator
+      const bobFreq = isThinking ? 3.0 : isListening ? 2.5 : isCelebration ? 4.5 : 1.6;
+      const bobAmp = isCelebration ? 5.0 : isListening ? 3.0 : 2.0;
       const bob = Math.sin(elapsed * bobFreq) * bobAmp;
       const breathe = Math.sin(elapsed * 2) * 1.5;
 
-      // 1. Soft Outer Halo / Translucent Glow
-      const glowGrad = ctx.createRadialGradient(center, center + bob, 15 * scale, center, center + bob, 45 * scale);
+      // 2. Listening Waveform Ring or Thinking Orbital Sparks
+      if (isListening) {
+        // Pulsing cyan acoustic halo
+        const pulse = Math.abs(Math.sin(elapsed * 4)) * 6 * scale + (audioLevel * 12 * scale);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(center, center + bob, (38 * scale) + pulse, 0, Math.PI * 2);
+        ctx.strokeStyle = `rgba(6, 182, 212, ${0.4 + Math.min(0.5, audioLevel * 2)})`;
+        ctx.lineWidth = 2 * scale;
+        ctx.setLineDash([4 * scale, 3 * scale]);
+        ctx.stroke();
+        ctx.restore();
+      } else if (isThinking) {
+        // Orbiting glowing plasma particles
+        ctx.save();
+        for (let i = 0; i < 3; i++) {
+          const angle = elapsed * 3 + (i * (Math.PI * 2 / 3));
+          const orbitR = 34 * scale;
+          const ox = center + Math.cos(angle) * orbitR;
+          const oy = (center + bob) + Math.sin(angle) * (orbitR * 0.45);
+          ctx.beginPath();
+          ctx.arc(ox, oy, 2.5 * scale, 0, Math.PI * 2);
+          ctx.fillStyle = '#a855f7';
+          ctx.shadowColor = '#c084fc';
+          ctx.shadowBlur = 8;
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
+      // 3. Soft Ambient Outer Glow
+      const glowGrad = ctx.createRadialGradient(center, center + bob, 12 * scale, center, center + bob, 46 * scale);
       if (mood === 'error') {
         glowGrad.addColorStop(0, 'rgba(239, 68, 68, 0.45)');
         glowGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
-      } else if (mood === 'working') {
-        glowGrad.addColorStop(0, 'rgba(168, 85, 247, 0.55)');
-        glowGrad.addColorStop(1, 'rgba(168, 85, 247, 0)');
-      } else if (mood === 'happy') {
-        glowGrad.addColorStop(0, 'rgba(236, 72, 153, 0.5)');
+      } else if (isListening) {
+        glowGrad.addColorStop(0, 'rgba(6, 182, 212, 0.5)');
+        glowGrad.addColorStop(1, 'rgba(6, 182, 212, 0)');
+      } else if (isCelebration) {
+        glowGrad.addColorStop(0, 'rgba(236, 72, 153, 0.55)');
         glowGrad.addColorStop(1, 'rgba(236, 72, 153, 0)');
       } else {
-        glowGrad.addColorStop(0, 'rgba(147, 51, 234, 0.35)');
+        glowGrad.addColorStop(0, 'rgba(147, 51, 234, 0.4)');
         glowGrad.addColorStop(1, 'rgba(147, 51, 234, 0)');
       }
       ctx.fillStyle = glowGrad;
       ctx.beginPath();
-      ctx.arc(center, center + bob, 45 * scale, 0, Math.PI * 2);
+      ctx.arc(center, center + bob, 46 * scale, 0, Math.PI * 2);
       ctx.fill();
 
-      // 2. Flame / Teardrop Silhouette Body
+      // 4. Mascot Silhouette Body
       ctx.save();
       ctx.translate(center, center + bob);
 
       ctx.beginPath();
       ctx.moveTo(0, -28 * scale - breathe);
-      // Right curve
       ctx.bezierCurveTo(24 * scale + breathe, -10 * scale, 26 * scale, 24 * scale, 0, 30 * scale);
-      // Left curve
       ctx.bezierCurveTo(-26 * scale, 24 * scale, -24 * scale - breathe, -10 * scale, 0, -28 * scale - breathe);
       ctx.closePath();
 
@@ -76,6 +128,10 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
         bodyGrad.addColorStop(0, '#f87171');
         bodyGrad.addColorStop(0.5, '#dc2626');
         bodyGrad.addColorStop(1, '#450a0a');
+      } else if (isListening) {
+        bodyGrad.addColorStop(0, '#67e8f9');
+        bodyGrad.addColorStop(0.4, '#0891b2');
+        bodyGrad.addColorStop(1, '#0e2a38');
       } else {
         bodyGrad.addColorStop(0, '#c084fc');
         bodyGrad.addColorStop(0.4, '#9333ea');
@@ -84,20 +140,19 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
       ctx.fillStyle = bodyGrad;
       ctx.fill();
 
-      // 3. Near-black violet Shadow Core (Face Zone)
+      // 5. Face Zone
       ctx.beginPath();
       ctx.ellipse(0, 4 * scale, 14 * scale, 12 * scale, 0, 0, Math.PI * 2);
-      ctx.fillStyle = 'rgba(15, 7, 30, 0.85)';
+      ctx.fillStyle = 'rgba(15, 7, 30, 0.88)';
       ctx.fill();
 
-      // 4. Glowing Eyes
+      // 6. Glowing Eyes
       const blink = Math.sin(elapsed * 0.8) > 0.96;
       ctx.fillStyle = '#faf5ff';
       ctx.shadowColor = '#d8b4fe';
       ctx.shadowBlur = 8;
 
       if (blink || mood === 'sleeping') {
-        // Closed / sleepy eyes
         ctx.strokeStyle = '#e9d5ff';
         ctx.lineWidth = 2 * scale;
         ctx.beginPath();
@@ -106,8 +161,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
         ctx.beginPath();
         ctx.arc(6 * scale, 3 * scale, 3 * scale, 0.1 * Math.PI, 0.9 * Math.PI);
         ctx.stroke();
-      } else if (mood === 'happy') {
-        // Joyful arch eyes
+      } else if (isCelebration) {
         ctx.strokeStyle = '#ffffff';
         ctx.lineWidth = 2.5 * scale;
         ctx.beginPath();
@@ -117,7 +171,6 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
         ctx.arc(6 * scale, 4 * scale, 4 * scale, 1.1 * Math.PI, 1.9 * Math.PI);
         ctx.stroke();
       } else {
-        // Normal glowing oval eyes
         ctx.beginPath();
         ctx.ellipse(-6 * scale, 2 * scale, 2.8 * scale, 3.8 * scale, 0, 0, Math.PI * 2);
         ctx.ellipse(6 * scale, 2 * scale, 2.8 * scale, 3.8 * scale, 0, 0, Math.PI * 2);
@@ -131,13 +184,23 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
         ctx.fill();
       }
 
+      // 7. Speaking Mouth Sync
+      if (isSpeaking) {
+        const mouthOpen = Math.max(1.5, ttsAmplitude * 7 * scale);
+        ctx.beginPath();
+        ctx.ellipse(0, 9 * scale, 3.5 * scale, mouthOpen, 0, 0, Math.PI * 2);
+        ctx.fillStyle = '#f472b6';
+        ctx.shadowBlur = 0;
+        ctx.fill();
+      }
+
       ctx.restore();
       animFrameId = requestAnimationFrame(render);
     };
 
     animFrameId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(animFrameId);
-  }, [size, mood]);
+  }, [size, mood, voiceState, audioLevel, ttsAmplitude, isSpeakingTts]);
 
   return (
     <div

@@ -517,12 +517,11 @@ impl VoicePipeline {
                     return Ok(format!("Focused {app_name}: {}", res.summary));
                 }
 
-                // If not running, attempt Windows shell launch
-                let _ = std::process::Command::new("cmd")
-                    .args(["/C", "start", "", &app_name])
-                    .spawn();
-
-                Ok(format!("Launched {app_name}"))
+                // If not running, launch via Universal App Launcher
+                match crate::native::win32::launch_app(&app_name) {
+                    Ok(msg) => Ok(msg),
+                    Err(e) => Ok(format!("Attempted to launch {app_name}: {e}")),
+                }
             }
             DeterministicAction::CloseApp { app_name } => {
                 let focus_res = self

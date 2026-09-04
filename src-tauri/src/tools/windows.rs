@@ -1,6 +1,7 @@
 //! Windows Management & Hardware Settings Tools
 
 use super::registry::{Tool, ToolCategory, ToolError, ToolOutput};
+use crate::native::win32;
 use async_trait::async_trait;
 use serde_json::json;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -225,5 +226,138 @@ impl Tool for ControlHardwareSettingTool {
 
         let summary = format!("Executed hardware setting control: '{}'", action);
         Ok(ToolOutput::with_data(summary, json!({ "action": action })))
+    }
+}
+
+pub struct LaunchAppTool;
+
+#[async_trait]
+impl Tool for LaunchAppTool {
+    fn id(&self) -> &'static str {
+        "launch_app"
+    }
+
+    fn name(&self) -> &'static str {
+        "Launch Application"
+    }
+
+    fn description(&self) -> &'static str {
+        "Launch any Windows application by alias (e.g. Spotify, VS Code, Chrome) or executable name."
+    }
+
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Windows
+    }
+
+    fn input_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "required": ["app_name"],
+            "properties": {
+                "app_name": {
+                    "type": "string",
+                    "description": "Name or alias of application to launch (e.g. Spotify, Steam, Chrome, VS Code)"
+                }
+            }
+        })
+    }
+
+    async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let app_name = args
+            .get("app_name")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ToolError::InvalidArguments("Missing 'app_name'".into()))?;
+
+        let res = win32::launch_app(app_name).map_err(ToolError::ExecutionFailed)?;
+        Ok(ToolOutput::text(res))
+    }
+}
+
+pub struct SendHotkeyTool;
+
+#[async_trait]
+impl Tool for SendHotkeyTool {
+    fn id(&self) -> &'static str {
+        "send_hotkey"
+    }
+
+    fn name(&self) -> &'static str {
+        "Send Keyboard Hotkey"
+    }
+
+    fn description(&self) -> &'static str {
+        "Simulate pressing a keyboard shortcut combination (e.g. 'Ctrl+S', 'Alt+Tab', 'Enter', 'Escape')."
+    }
+
+    fn category(&self) -> ToolCategory {
+        ToolCategory::System
+    }
+
+    fn input_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "required": ["combination"],
+            "properties": {
+                "combination": {
+                    "type": "string",
+                    "description": "Key combination (e.g. 'Ctrl+S', 'Ctrl+Z', 'Alt+Tab', 'Enter', 'PageDown')"
+                }
+            }
+        })
+    }
+
+    async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let combo = args
+            .get("combination")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ToolError::InvalidArguments("Missing 'combination'".into()))?;
+
+        win32::send_hotkey(combo).map_err(ToolError::ExecutionFailed)?;
+        Ok(ToolOutput::text(format!("Sent hotkey combination: {combo}")))
+    }
+}
+
+pub struct ScrollMouseTool;
+
+#[async_trait]
+impl Tool for ScrollMouseTool {
+    fn id(&self) -> &'static str {
+        "scroll_mouse"
+    }
+
+    fn name(&self) -> &'static str {
+        "Scroll Mouse"
+    }
+
+    fn description(&self) -> &'static str {
+        "Scroll mouse wheel up (positive) or down (negative)."
+    }
+
+    fn category(&self) -> ToolCategory {
+        ToolCategory::System
+    }
+
+    fn input_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "required": ["delta_lines"],
+            "properties": {
+                "delta_lines": {
+                    "type": "integer",
+                    "description": "Number of lines to scroll (positive for up, negative for down)"
+                }
+            }
+        })
+    }
+
+    async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let delta = args
+            .get("delta_lines")
+            .and_then(|v| v.as_i64())
+            .unwrap_or(-3) as i32;
+
+        win32::scroll_mouse(delta).map_err(ToolError::ExecutionFailed)?;
+        let direction = if delta > 0 { "up" } else { "down" };
+        Ok(ToolOutput::text(format!("Scrolled mouse {direction} by {} lines", delta.abs())))
     }
 }

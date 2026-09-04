@@ -16,6 +16,7 @@ import {
 import { PetCanvas } from '../pet/PetCanvas';
 import { usePetStore } from '../../stores/petStore';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { ttsService } from '../../services/ttsService';
 import { safeInvoke } from '../../services/tauriBridge';
 
 export const FloatingWidget: React.FC = () => {
@@ -40,7 +41,7 @@ export const FloatingWidget: React.FC = () => {
   const isListening = voiceState === 'listening';
   const isBusy = voiceState === 'transcribing' || voiceState === 'routing';
 
-  // Reactively update speech bubble
+  // Reactively update speech bubble & studio-grade human neural voice
   useEffect(() => {
     if (voiceError) {
       setBubbleText(voiceError);
@@ -48,21 +49,12 @@ export const FloatingWidget: React.FC = () => {
     } else if (assistantFeedback) {
       setBubbleText(assistantFeedback);
       setShowBubble(true);
-      // Audible spoken answer via Web Speech API
-      if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-        try {
-          window.speechSynthesis.cancel();
-          const utterance = new SpeechSynthesisUtterance(assistantFeedback);
-          utterance.rate = 1.05;
-          utterance.pitch = 1.0;
-          window.speechSynthesis.speak(utterance);
-        } catch (e) {
-          console.warn('Speech synthesis unavailable:', e);
-        }
-      }
-      const timer = setTimeout(() => setShowBubble(false), 7000);
+      // Speak using Edge Neural Voice (Studio Human Quality, zero subscription)
+      void ttsService.speak(assistantFeedback);
+      const timer = setTimeout(() => setShowBubble(false), 8000);
       return () => clearTimeout(timer);
     } else if (isListening) {
+      ttsService.stop(); // Acoustic echo cancellation / barge-in
       setBubbleText(lastTranscript || (activeMode === 'assistant' ? 'Listening...' : 'Dictating...'));
       setShowBubble(true);
     } else if (isBusy) {

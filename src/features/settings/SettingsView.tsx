@@ -20,9 +20,12 @@ import {
   Loader2,
   AlertCircle,
   Sparkles,
+  Volume2,
+  Play,
 } from 'lucide-react';
 import { tauriService } from '../../services/tauri';
 import { safeInvoke } from '../../services/tauriBridge';
+import { ttsService, NEURAL_VOICES } from '../../services/ttsService';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { usePrivacyStore } from '../../stores/privacyStore';
 import { useOnboardingStore } from '../../stores/onboardingStore';
@@ -102,6 +105,24 @@ export const SettingsView: React.FC = () => {
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [newTerm, setNewTerm] = useState('');
+  const [selectedVoice, setSelectedVoice] = useState<string>(ttsService.getVoice());
+  const [previewingVoice, setPreviewingVoice] = useState<string | null>(null);
+
+  const handleSelectVoice = (voiceId: string) => {
+    ttsService.setVoice(voiceId);
+    setSelectedVoice(voiceId);
+  };
+
+  const handlePreviewVoice = async (voiceId: string) => {
+    setPreviewingVoice(voiceId);
+    try {
+      await ttsService.speak("Hello! I am Dex, your ambient AI desktop companion. Ready for your command.", voiceId);
+    } catch (e) {
+      console.warn("Voice preview failed:", e);
+    } finally {
+      setPreviewingVoice(null);
+    }
+  };
 
   const {
     dictionary,
@@ -348,6 +369,59 @@ export const SettingsView: React.FC = () => {
                 </button>
               ))}
             </div>
+          </div>
+        </div>
+
+        {/* Neural Voice Studio (Zero-Subscription Studio Human Quality) */}
+        <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
+              <Volume2 className="w-4 h-4 text-cyan-400" />
+              <span>Studio Human Neural Voice (Zero-Subscription)</span>
+            </div>
+            <span className="text-[11px] text-cyan-400 font-medium">Edge Neural Engine</span>
+          </div>
+          <p className="text-gray-400 text-[11px]">
+            High-fidelity natural human neural voice synthesis with real-time waveform modulation. Completely free with zero paid API subscriptions.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+            {NEURAL_VOICES.map((v) => (
+              <div
+                key={v.id}
+                onClick={() => handleSelectVoice(v.id)}
+                className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
+                  selectedVoice === v.id
+                    ? 'bg-cyan-500/10 border-cyan-500 text-cyan-200 shadow-sm shadow-cyan-500/20'
+                    : 'bg-[#1a1b2b] border-[#2c2f48] text-gray-300 hover:border-gray-600'
+                }`}
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-gray-100">{v.name}</span>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-400 font-mono">
+                      {v.accent}
+                    </span>
+                  </div>
+                  <p className="text-[10px] text-gray-400">{v.description}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handlePreviewVoice(v.id);
+                  }}
+                  disabled={previewingVoice === v.id}
+                  className="p-2 rounded-lg bg-[#24263a] hover:bg-cyan-600 text-gray-300 hover:text-white transition-colors"
+                  title="Preview Voice"
+                >
+                  {previewingVoice === v.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            ))}
           </div>
         </div>
 

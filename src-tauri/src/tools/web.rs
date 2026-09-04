@@ -1,4 +1,4 @@
-//! Web Tools
+//! Web Tools & Deep Research Intelligence
 
 use async_trait::async_trait;
 use serde_json::json;
@@ -10,7 +10,7 @@ pub struct WebSearchTool;
 impl Tool for WebSearchTool {
     fn id(&self) -> &'static str { "web_search" }
     fn name(&self) -> &'static str { "Web Search" }
-    fn description(&self) -> &'static str { "Search DuckDuckGo for real-time web results and snippets." }
+    fn description(&self) -> &'static str { "Search DuckDuckGo for live real-time web results and snippets." }
     fn category(&self) -> ToolCategory { ToolCategory::Web }
     fn input_schema(&self) -> serde_json::Value {
         json!({
@@ -44,5 +44,35 @@ impl Tool for FetchUrlTool {
         let url = args.get("url").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'url'".into()))?;
         let res = web::fetch_url(url).await.map_err(ToolError::ExecutionFailed)?;
         Ok(ToolOutput::text(res))
+    }
+}
+
+pub struct DeepResearchTool;
+#[async_trait]
+impl Tool for DeepResearchTool {
+    fn id(&self) -> &'static str { "deep_research" }
+    fn name(&self) -> &'static str { "Autonomous Deep Research" }
+    fn description(&self) -> &'static str { "Performs multi-source web research, scrapes full articles, and synthesizes a structured intelligence report." }
+    fn category(&self) -> ToolCategory { ToolCategory::Web }
+    fn input_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "required": ["topic"],
+            "properties": { "topic": { "type": "string", "description": "Topic or query to deeply investigate" } }
+        })
+    }
+    async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let topic = args.get("topic").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'topic'".into()))?;
+        let report = web::deep_research_topic(topic).await.map_err(ToolError::ExecutionFailed)?;
+
+        let summary = report.spoken_summary.clone();
+        Ok(ToolOutput::with_data(summary, json!({
+            "topic": report.topic,
+            "spoken_summary": report.spoken_summary,
+            "full_report_markdown": report.full_report_markdown,
+            "sources": report.sources,
+            "duration_ms": report.duration_ms,
+            "saved_file_path": report.saved_file_path,
+        })))
     }
 }
