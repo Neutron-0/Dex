@@ -15,6 +15,7 @@ use std::sync::Arc;
 
 pub struct MultiAsrEngine {
     vosk: Arc<VoskEngine>,
+    #[allow(dead_code)]
     model_dir: PathBuf,
 }
 
@@ -113,34 +114,20 @@ impl AsrEngine for MultiAsrEngine {
             return self.vosk.transcribe(audio, options);
         }
 
-        // Priority 2: Cloud Whisper via user's API Key
+        // Groq Whisper is intentionally disabled as it is not free on all account tiers.
+        // Dex uses the built-in 100% Free Web Speech API (WebView2) for zero-cost speech recognition,
+        // or local offline Vosk for fully air-gapped speech recognition.
         let settings = load_settings();
         let api_key = settings.api_key.trim();
         let provider = settings.provider.to_lowercase();
 
-        if !api_key.is_empty() {
-            // Groq Whisper supports <150ms transcription
-            if provider == "groq" || api_key.starts_with("gsk_") {
-                let engine = CloudWhisperEngine::for_groq(api_key.to_string());
-                return engine.transcribe(audio, options);
-            }
-
-            // OpenAI Whisper
-            if provider == "openai" || api_key.starts_with("sk-") {
-                let engine = CloudWhisperEngine::for_openai(api_key.to_string());
-                return engine.transcribe(audio, options);
-            }
-
-            // Provider is Grok / Anthropic / Ollama without direct audio transcription endpoint
-            return Err(
-                "Speech recognition requires an acoustic model: please download 'Vosk Small English' in the Local Models tab (runs 100% offline), or provide a Groq API key for real-time Cloud Whisper."
-                    .to_string(),
-            );
+        if !api_key.is_empty() && (provider == "openai" || api_key.starts_with("sk-")) {
+            let engine = CloudWhisperEngine::for_openai(api_key.to_string());
+            return engine.transcribe(audio, options);
         }
 
-        // Neither offline model nor API key is configured
         Err(
-            "Speech recognition requires an ASR model: download the offline Vosk model in the Local Models tab or add a Groq/OpenAI key in Settings."
+            "Speech recognition: Dex uses the free native Web Speech engine in the UI, or local offline Vosk. Download Vosk in Local Models for offline ASR."
                 .to_string(),
         )
     }

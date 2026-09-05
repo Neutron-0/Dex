@@ -608,6 +608,28 @@ impl VoicePipeline {
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(res.summary)
             }
+            DeterministicAction::ExecuteSkill { skill_id, skill_name } => {
+                let mgr = crate::skills::SkillManager::new();
+                match mgr.execute_skill(&skill_id, None).await {
+                    Ok(res) => {
+                        if res.success {
+                            Ok(format!("{skill_name} completed."))
+                        } else {
+                            let err_msg = if !res.stderr.is_empty() { res.stderr } else { res.stdout };
+                            Ok(format!("{skill_name} encountered an issue: {err_msg}"))
+                        }
+                    }
+                    Err(e) => Ok(format!("Failed to execute {skill_name}: {e}")),
+                }
+            }
+            DeterministicAction::SelfEngineerSkill { intent, instruction } => {
+                let mgr = crate::skills::SkillManager::new();
+                let llm = crate::engine::llm::LlmClient::from_settings();
+                match mgr.self_engineer_and_test(&intent, &instruction, &llm).await {
+                    Ok(learned) => Ok(format!("I've learned how to {}. New skill '{}' registered.", intent, learned.name)),
+                    Err(e) => Ok(format!("Failed to self-engineer skill: {e}")),
+                }
+            }
             DeterministicAction::Cancel => {
                 if let Some(ref runtime) = self.runtime {
                     let active = runtime.get_history(1).await;

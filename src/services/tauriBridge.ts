@@ -398,6 +398,65 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         data: { example: 'Observation payload data for step' },
       } as unknown as T;
 
+    case 'list_skills':
+      return [
+        {
+          id: 'lock_pc',
+          name: 'Lock PC',
+          description: 'Locks the Windows workstation immediately',
+          triggers: ['lock pc', 'lock computer', 'lock screen'],
+          script_path: 'skills/presets/lock_pc.ps1',
+          script_type: 'powershell',
+          created_by: 'preset',
+          created_at_ms: Date.now(),
+          last_executed_ms: Date.now(),
+          execution_count: 5,
+          is_favorite: true,
+        },
+        {
+          id: 'sleep_pc',
+          name: 'Sleep PC',
+          description: 'Puts the computer into low-power sleep mode',
+          triggers: ['sleep pc', 'sleep', 'put pc to sleep'],
+          script_path: 'skills/presets/sleep_pc.ps1',
+          script_type: 'powershell',
+          created_by: 'preset',
+          created_at_ms: Date.now(),
+          last_executed_ms: null,
+          execution_count: 0,
+          is_favorite: true,
+        },
+      ] as unknown as T;
+
+    case 'execute_skill':
+      return {
+        skill_id: (args.skillId as string) || 'lock_pc',
+        success: true,
+        exit_code: 0,
+        stdout: 'Executed in browser mock environment',
+        stderr: '',
+        duration_ms: 12,
+      } as unknown as T;
+
+    case 'read_skill_code':
+      return 'rundll32.exe user32.dll,LockWorkStation' as unknown as T;
+
+    case 'learn_new_skill':
+    case 'self_engineer_skill':
+      return {
+        id: 'learned_custom_skill',
+        name: (args.name as string) || 'Learned Skill',
+        description: 'Self-engineered skill',
+        triggers: ['custom trigger'],
+        script_path: 'skills/custom/learned_custom_skill.ps1',
+        script_type: 'powershell',
+        created_by: 'self_engineered',
+        created_at_ms: Date.now(),
+        last_executed_ms: null,
+        execution_count: 0,
+        is_favorite: false,
+      } as unknown as T;
+
     default:
       console.warn(`[Tauri Bridge] Unhandled IPC command fallback for '${cmd}'`);
       return undefined as unknown as T;

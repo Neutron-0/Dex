@@ -13,6 +13,7 @@ pub mod personalization;
 pub mod privacy;
 pub mod proactive;
 pub mod state;
+pub mod skills;
 pub mod storage;
 pub mod terminal;
 pub mod tools;
@@ -21,6 +22,7 @@ pub mod voice;
 use activity::{ActivityBus, ActivityDeduplicator, ActivityNormalizer, TimelineStore};
 use agents::AgentMonitor;
 use attention::{AttentionDecision, AttentionDiagnostics, AttentionPolicy};
+use commands::skills::SkillManagerHandle;
 use commands::voice::VoicePipelineHandle;
 use context::ContextEngine;
 use engine::ExecutionRuntime;
@@ -29,6 +31,7 @@ use onboarding::OnboardingManager;
 use personalization::PersonalizationManager;
 use privacy::PrivacyGate;
 use proactive::ProactiveEngine;
+use skills::SkillManager;
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::menu::{Menu, MenuItem};
@@ -86,6 +89,8 @@ pub fn run() {
     let personalization_state = personalization_manager.clone();
     let model_state = model_manager.clone();
     let proactive_state = proactive_engine.clone();
+    let skill_manager = Arc::new(tokio::sync::Mutex::new(SkillManager::new()));
+    let skill_manager_state = SkillManagerHandle(skill_manager.clone());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
@@ -101,6 +106,7 @@ pub fn run() {
         .manage(personalization_state)
         .manage(model_state)
         .manage(proactive_state)
+        .manage(skill_manager_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
             let runtime_state = app.state::<ExecutionRuntime>();
@@ -352,6 +358,12 @@ pub fn run() {
             commands::proactive::get_pet_state,
             commands::proactive::set_pet_mood,
             commands::proactive::set_pet_speech_bubble,
+            commands::skills::list_skills,
+            commands::skills::get_skill,
+            commands::skills::read_skill_code,
+            commands::skills::execute_skill,
+            commands::skills::learn_new_skill,
+            commands::skills::self_engineer_skill,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Dex application");

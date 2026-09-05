@@ -8,6 +8,7 @@ import { StepCard } from './StepCard';
 import { ApprovalModal } from './ApprovalModal';
 import { ProactiveSuggestionsFeed } from '../proactive/ProactiveSuggestionsFeed';
 import { ttsService } from '../../services/ttsService';
+import { webSpeechService } from '../../services/webSpeechService';
 import {
   Send,
   Sparkles,
@@ -84,19 +85,57 @@ export const ChatView: React.FC = () => {
     setInputValue(prompt);
   };
 
+  const [isWebSpeechActive, setIsWebSpeechActive] = useState(false);
+
+  useEffect(() => {
+    const unsubSpeech = webSpeechService.onTranscript((transcript, isFinal) => {
+      setInputValue(transcript);
+      if (isFinal) {
+        const prompt = transcript.trim();
+        if (prompt && !isExecuting) {
+          addMessage({
+            role: 'user',
+            content: prompt,
+          });
+          setInputValue('');
+          void startExecution(prompt);
+          webSpeechService.stopListening();
+          setIsWebSpeechActive(false);
+        }
+      }
+    });
+
+    const unsubStatus = webSpeechService.onStatus((active) => {
+      setIsWebSpeechActive(active);
+    });
+
+    return () => {
+      unsubSpeech();
+      unsubStatus();
+    };
+  }, [addMessage, isExecuting, setInputValue, startExecution]);
+
   const handleDictationToggle = () => {
-    if (isDictationActive) {
+    if (isDictationActive || isWebSpeechActive) {
       void stopDictation();
+      webSpeechService.stopListening();
     } else {
       void startDictation('toggle');
+      if (webSpeechService.isSupported()) {
+        webSpeechService.startListening();
+      }
     }
   };
 
   const handleAssistantToggle = () => {
-    if (isAssistantActive) {
+    if (isAssistantActive || isWebSpeechActive) {
       void stopDictation();
+      webSpeechService.stopListening();
     } else {
       void startAssistant('toggle');
+      if (webSpeechService.isSupported()) {
+        webSpeechService.startListening();
+      }
     }
   };
 
@@ -241,11 +280,11 @@ export const ChatView: React.FC = () => {
             placeholder={
               isExecuting
                 ? 'Dex is executing plan...'
-                : isAssistantActive
-                ? 'Voice Assistant listening (F9)...'
+                : isAssistantActive || isWebSpeechActive
+                ? 'Voice Assistant listening (Speak now)...'
                 : isDictationActive
                 ? 'Dictation active (F8)...'
-                : 'Ask Dex to analyze, plan, or control Windows (F9 for voice)...'
+                : 'Ask Dex to analyze, plan, or control Windows (F9 or click mic)...'
             }
             disabled={isExecuting}
             className="flex-1 px-4 py-2.5 rounded-xl bg-[#181928] border border-[#2c2f48] focus:border-violet-500 focus:outline-none text-xs text-gray-100 placeholder-gray-500 transition-colors disabled:opacity-50"
@@ -256,11 +295,11 @@ export const ChatView: React.FC = () => {
             type="button"
             onClick={handleAssistantToggle}
             className={`p-2.5 rounded-xl border transition-all flex items-center justify-center shrink-0 ${
-              isAssistantActive
+              isAssistantActive || isWebSpeechActive
                 ? 'bg-violet-600 text-white border-violet-400 shadow-lg shadow-violet-600/40 animate-pulse'
                 : 'bg-[#181928] hover:bg-[#23263b] text-gray-400 hover:text-violet-300 border-[#2c2f48]'
             }`}
-            title={isAssistantActive ? 'Stop voice assistant' : 'Start Voice Assistant (F9)'}
+            title={isAssistantActive || isWebSpeechActive ? 'Stop voice assistant' : 'Start Voice Assistant (F9 / Web Speech)'}
           >
             <Bot className="w-4 h-4" />
           </button>

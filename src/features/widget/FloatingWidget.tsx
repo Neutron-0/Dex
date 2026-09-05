@@ -16,7 +16,9 @@ import {
 import { PetCanvas } from '../pet/PetCanvas';
 import { usePetStore } from '../../stores/petStore';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useExecutionStore } from '../../stores/executionStore';
 import { ttsService } from '../../services/ttsService';
+import { webSpeechService } from '../../services/webSpeechService';
 import { safeInvoke } from '../../services/tauriBridge';
 
 export const FloatingWidget: React.FC = () => {
@@ -67,15 +69,37 @@ export const FloatingWidget: React.FC = () => {
     }
   }, [voiceError, assistantFeedback, isListening, isBusy, lastTranscript, activeMode]);
 
+  const { startExecution } = useExecutionStore();
+
+  useEffect(() => {
+    const unsubSpeech = webSpeechService.onTranscript((transcript, isFinal) => {
+      setBubbleText(transcript);
+      setShowBubble(true);
+      if (isFinal) {
+        const p = transcript.trim();
+        if (p) {
+          void startExecution(p);
+          webSpeechService.stopListening();
+        }
+      }
+    });
+
+    return () => unsubSpeech();
+  }, [startExecution]);
+
   const handlePetClick = async () => {
     interact();
     if (isListening) {
       await stopDictation();
+      webSpeechService.stopListening();
     } else {
       if (activeMode === 'assistant') {
         await startAssistant('toggle');
       } else {
         await startDictation('toggle');
+      }
+      if (webSpeechService.isSupported()) {
+        webSpeechService.startListening();
       }
     }
   };
@@ -84,11 +108,15 @@ export const FloatingWidget: React.FC = () => {
     e.stopPropagation();
     if (isListening) {
       await stopDictation();
+      webSpeechService.stopListening();
     } else {
       if (activeMode === 'assistant') {
         await startAssistant('toggle');
       } else {
         await startDictation('toggle');
+      }
+      if (webSpeechService.isSupported()) {
+        webSpeechService.startListening();
       }
     }
   };

@@ -23,6 +23,12 @@ pub struct PlanStepDto {
     pub requires_approval: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskIntensity {
+    Light, // Default: fast, conversational, simple tool planning
+    Heavy, // Complex: self-engineering scripts, auto-debugging, deep research
+}
+
 #[derive(Debug, Clone)]
 pub struct LlmClient {
     pub provider: String,
@@ -80,22 +86,40 @@ impl LlmClient {
 
     /// Resolve default model slug if empty
     pub fn resolve_model(&self) -> String {
-        if !self.model.trim().is_empty() {
-            return self.model.trim().to_string();
-        }
+        self.resolve_model_for_intensity(TaskIntensity::Light)
+    }
 
-        if self.provider.to_lowercase() == "grok" && self.api_key.starts_with("gsk_") {
-            return "groq/compound-mini".to_string();
-        }
+    /// Resolve model slug based on task intensity (Light vs Heavy dynamic switching)
+    pub fn resolve_model_for_intensity(&self, intensity: TaskIntensity) -> String {
+        let is_groq = (self.provider.to_lowercase() == "grok" && self.api_key.starts_with("gsk_"))
+            || self.provider.to_lowercase() == "groq"
+            || self.api_key.starts_with("gsk_");
 
-        match self.provider.to_lowercase().as_str() {
-            "grok" | "xai" => "grok-2".to_string(),
-            "groq" => "groq/compound-mini".to_string(),
-            "gemini" => "gemini-2.0-flash".to_string(),
-            "deepseek" => "deepseek-chat".to_string(),
-            "anthropic" => "claude-3-5-sonnet-20241022".to_string(),
-            "ollama" => "llama3:8b".to_string(),
-            _ => "gpt-4o-mini".to_string(),
+        if is_groq {
+            match intensity {
+                TaskIntensity::Light => {
+                    if !self.model.trim().is_empty() {
+                        self.model.trim().to_string()
+                    } else {
+                        "groq/compound-mini".to_string()
+                    }
+                }
+                TaskIntensity::Heavy => {
+                    // For heavy reasoning, self-engineering code, and deep research, switch dynamically to 70B
+                    "llama-3.3-70b-versatile".to_string()
+                }
+            }
+        } else if !self.model.trim().is_empty() {
+            self.model.trim().to_string()
+        } else {
+            match self.provider.to_lowercase().as_str() {
+                "grok" | "xai" => "grok-2".to_string(),
+                "gemini" => "gemini-2.0-flash".to_string(),
+                "deepseek" => if intensity == TaskIntensity::Heavy { "deepseek-reasoner".to_string() } else { "deepseek-chat".to_string() },
+                "anthropic" => "claude-3-5-sonnet-20241022".to_string(),
+                "ollama" => "llama3:8b".to_string(),
+                _ => "gpt-4o-mini".to_string(),
+            }
         }
     }
 
@@ -146,15 +170,25 @@ impl LlmClient {
         Ok(steps)
     }
 
-    /// Query the configured LLM endpoint
+    /// Query the configured LLM endpoint using default Light intensity
     pub async fn complete_chat(&self, system_prompt: &str, user_prompt: &str) -> Result<String, String> {
+        self.complete_chat_with_intensity(system_prompt, user_prompt, TaskIntensity::Light).await
+    }
+
+    /// Query the configured LLM endpoint with dynamic intensity model switching
+    pub async fn complete_chat_with_intensity(
+        &self,
+        system_prompt: &str,
+        user_prompt: &str,
+        intensity: TaskIntensity,
+    ) -> Result<String, String> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
             .build()
             .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
 
         let provider_lower = self.provider.to_lowercase();
-        let model_name = self.resolve_model();
+        let model_name = self.resolve_model_for_intensity(intensity);
         let base_url = self.resolve_base_url();
 
         if provider_lower == "anthropic" {
@@ -218,7 +252,48 @@ impl LlmClient {
             return Ok(text.to_string());
         }
 
-        Err(format!("Unexpected response format from {}: {:?}", self.provider, resp_json))
+        Err("Failed to extract content from LLM response".to_string())
+    }
+
+    /// Self-Engineering: Generate a robust PowerShell (.ps1) script for a desired intent using Heavy model
+    pub async fn engineer_skill_script(&self, intent: &str, user_instruction: &str) -> Result<String, String> {
+        let system_prompt = 
+            "You are Dex's Self-Engineering Windows Automation Architect.\n\
+             Your task is to generate an ultra-fast, robust, self-contained Windows PowerShell script (.ps1).\n\
+             RULES:\n\
+             1. Output ONLY executable PowerShell code. Do NOT output markdown code blocks (no ``` or ```powershell).\n\
+             2. Use native Windows commands, Win32 assemblies, WScript.Shell, or .NET APIs (e.g. rundll32.exe, Add-Type, Start-Process).\n\
+             3. Do NOT include interactive prompts or confirmation dialogs; execution must be non-blocking and instant (<100ms).\n\
+             4. Never perform destructive file deletion unless explicitly instructed.\n\
+             5. Write clean, reliable code with error handling (-ErrorAction SilentlyContinue where applicable).";
+
+        let user_prompt = format!(
+            "Intent: {}\nUser Instruction / Context: {}\n\nGenerate the complete .ps1 script code:",
+            intent, user_instruction
+        );
+
+        let script = self.complete_chat_with_intensity(system_prompt, &user_prompt, TaskIntensity::Heavy).await?;
+        let clean = clean_markdown_code_fences(&script);
+        Ok(clean)
+    }
+
+    /// Self-Healing: Auto-Debug and repair a failing script given its error output
+    pub async fn repair_skill_script(&self, script_code: &str, error_message: &str) -> Result<String, String> {
+        let system_prompt = 
+            "You are Dex's Self-Engineering Auto-Debugger for Windows PowerShell.\n\
+             A script encountered a runtime error. Diagnose the failure and rewrite the script so it executes cleanly.\n\
+             RULES:\n\
+             1. Output ONLY executable PowerShell code. Do NOT output markdown blocks.\n\
+             2. Correct any syntax errors, missing type references, or permissions issues.";
+
+        let user_prompt = format!(
+            "Failing Script:\n{}\n\nRuntime Error / Stderr:\n{}\n\nRepaired Script code:",
+            script_code, error_message
+        );
+
+        let repaired = self.complete_chat_with_intensity(system_prompt, &user_prompt, TaskIntensity::Heavy).await?;
+        let clean = clean_markdown_code_fences(&repaired);
+        Ok(clean)
     }
 
     /// Fast ambient conversational response for spoken voice assistant queries
@@ -251,4 +326,24 @@ fn extract_json_array_str(text: &str) -> &str {
         }
     }
     text.trim()
+}
+
+fn clean_markdown_code_fences(text: &str) -> String {
+    let t = text.trim();
+    if let Some(stripped) = t.strip_prefix("```powershell") {
+        return stripped.strip_suffix("```").unwrap_or(stripped).trim().to_string();
+    }
+    if let Some(stripped) = t.strip_prefix("```ps1") {
+        return stripped.strip_suffix("```").unwrap_or(stripped).trim().to_string();
+    }
+    if let Some(stripped) = t.strip_prefix("```bash") {
+        return stripped.strip_suffix("```").unwrap_or(stripped).trim().to_string();
+    }
+    if let Some(stripped) = t.strip_prefix("```sh") {
+        return stripped.strip_suffix("```").unwrap_or(stripped).trim().to_string();
+    }
+    if let Some(stripped) = t.strip_prefix("```") {
+        return stripped.strip_suffix("```").unwrap_or(stripped).trim().to_string();
+    }
+    t.to_string()
 }

@@ -1,12 +1,12 @@
 // Sidebar Navigation Component
 
 import React, { useEffect } from 'react';
-import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compass, Cpu, MessageCircle } from 'lucide-react';
+import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compass, Cpu, MessageCircle, Zap } from 'lucide-react';
 import { PetCanvas } from '../features/pet/PetCanvas';
 import { usePetStore } from '../stores/petStore';
 import { useProactiveStore } from '../stores/proactiveStore';
 
-export type TabType = 'chat' | 'graph' | 'timeline' | 'agents' | 'context' | 'models' | 'memory' | 'settings' | 'diagnostics';
+export type TabType = 'chat' | 'graph' | 'skills' | 'timeline' | 'agents' | 'context' | 'models' | 'memory' | 'settings' | 'diagnostics';
 
 interface SidebarProps {
   activeTab: TabType;
@@ -65,6 +65,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
           >
             <MessageSquare className="w-4 h-4" />
             <span>Chat & Execution</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('skills')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
+              activeTab === 'skills'
+                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
+                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
+            }`}
+          >
+            <Zap className="w-4 h-4 text-amber-400" />
+            <span>Skills & Self-Engine</span>
           </button>
 
           <button

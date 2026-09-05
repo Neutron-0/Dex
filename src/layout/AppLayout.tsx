@@ -11,6 +11,7 @@ import { ModelManagementView } from '../features/models/ModelManagementView';
 import { MemoryView } from '../features/memory/MemoryView';
 import { AttentionDiagnostics } from '../features/attention/AttentionDiagnostics';
 import { SettingsView } from '../features/settings/SettingsView';
+import { SkillsView } from '../features/skills/SkillsView';
 import { OnboardingWizard } from '../features/onboarding/OnboardingWizard';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useExecutionStore } from '../stores/executionStore';
@@ -119,6 +120,8 @@ export const AppLayout: React.FC = () => {
               )
             ) : activeTab === 'graph' ? (
               <ExecutionGraph />
+            ) : activeTab === 'skills' ? (
+              <SkillsView />
             ) : activeTab === 'timeline' ? (
               <ActivityTimeline />
             ) : activeTab === 'agents' ? (

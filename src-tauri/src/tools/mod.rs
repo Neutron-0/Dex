@@ -8,6 +8,7 @@ pub mod memory;
 pub mod registry;
 pub mod screen;
 pub mod som;
+pub mod skills;
 pub mod system;
 pub mod terminal;
 pub mod terminal_session;
@@ -82,6 +83,10 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(memory::RememberTool));
     reg.register(Arc::new(memory::RecallTool));
     reg.register(Arc::new(memory::ListMemoriesTool));
+
+    // Executable Skills & Self-Engineering
+    reg.register(Arc::new(skills::ExecuteSkillTool));
+    reg.register(Arc::new(skills::SelfEngineerSkillTool));
 
     reg
 }

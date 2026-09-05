@@ -13,3 +13,4 @@ pub mod proactive;
 pub mod settings;
 pub mod system;
 pub mod voice;
+pub mod skills;

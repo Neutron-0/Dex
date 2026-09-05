@@ -38,6 +38,10 @@ pub enum DeterministicAction {
     SendHotkey { combination: String },
     /// Autonomous Deep Web Research
     DeepResearch { topic: String },
+    /// Instant native skill execution
+    ExecuteSkill { skill_id: String, skill_name: String },
+    /// Self-engineering new skill from user instruction
+    SelfEngineerSkill { intent: String, instruction: String },
     /// Cancel active voice/agent operation
     Cancel,
 }
@@ -86,6 +90,53 @@ impl VoiceRouter {
         }
 
         // 3. DETERMINISTIC EXACT PATTERNS
+
+        // Self-Engineering Voice Teaching ("learn this: to [intent], do [instruction]" or "learn how to ...")
+        if lower.starts_with("learn this:") || lower.starts_with("learn to ") || lower.starts_with("learn how to ") {
+            let rest = lower.strip_prefix("learn this:").or_else(|| lower.strip_prefix("learn to ")).or_else(|| lower.strip_prefix("learn how to ")).unwrap_or("").trim();
+            if let Some((intent, instruction)) = rest.split_once(':').or_else(|| rest.split_once(" do ")).or_else(|| rest.split_once(" use ")) {
+                return RoutingDecision::Deterministic {
+                    action: DeterministicAction::SelfEngineerSkill {
+                        intent: intent.trim().to_string(),
+                        instruction: instruction.trim().to_string(),
+                    },
+                    confirmation_message: format!("Learning how to {}...", intent.trim()),
+                };
+            }
+        }
+
+        // Lock PC (Instant Skill)
+        if lower == "lock pc" || lower == "lock my pc" || lower == "lock screen" || lower == "lock workstation" || lower == "lock the pc" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ExecuteSkill {
+                    skill_id: "lock_pc".to_string(),
+                    skill_name: "Lock PC".to_string(),
+                },
+                confirmation_message: "Locking PC.".to_string(),
+            };
+        }
+
+        // Sleep PC (Instant Skill)
+        if lower == "sleep" || lower == "sleep pc" || lower == "put pc to sleep" || lower == "sleep mode" || lower == "sleep the pc" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ExecuteSkill {
+                    skill_id: "sleep_pc".to_string(),
+                    skill_name: "Sleep PC".to_string(),
+                },
+                confirmation_message: "Putting PC to sleep.".to_string(),
+            };
+        }
+
+        // Empty Recycle Bin (Instant Skill)
+        if lower == "empty recycle bin" || lower == "empty trash" || lower == "clear recycle bin" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ExecuteSkill {
+                    skill_id: "empty_recycle".to_string(),
+                    skill_name: "Empty Recycle Bin".to_string(),
+                },
+                confirmation_message: "Emptying recycle bin.".to_string(),
+            };
+        }
 
         // Cancel / Stop
         if lower == "cancel" || lower == "stop" || lower == "abort" || lower == "cancel that" {
