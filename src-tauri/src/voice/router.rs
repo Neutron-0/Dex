@@ -69,8 +69,8 @@ impl VoiceRouter {
             return RoutingDecision::ExecutionEngine { prompt: String::new() };
         }
 
-        // Clean leading politeness phrases ("please", "can you", "could you", "dex", "hey dex")
-        let cleaned = Self::strip_courtesy_prefixes(raw);
+        // Clean leading and trailing politeness phrases
+        let cleaned = Self::clean_utterance(raw);
         let lower = cleaned.to_lowercase();
 
         // 1. COMPOUND / CONDITIONAL INTENT CHECK
@@ -251,7 +251,41 @@ impl VoiceRouter {
             };
         }
 
-        // Hardware Controls ("mute", "unmute", "volume up", "volume down", "brightness up", "brightness down")
+        // Hardware Controls ("mute", "unmute", "volume up", "volume down", "play", "pause", "resume", "skip", "next song")
+        if lower == "play" || lower == "play the song" || lower == "play music" || lower == "play song"
+            || lower == "resume" || lower == "resume music" || lower == "resume the song"
+            || lower == "pause" || lower == "pause the song" || lower == "pause music"
+            || lower == "stop music" || lower == "toggle playback" || lower == "media play"
+        {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ControlHardware {
+                    setting: "volume".to_string(),
+                    action: "media_play_pause".to_string(),
+                    value: None,
+                },
+                confirmation_message: "Toggled media playback.".to_string(),
+            };
+        }
+        if lower == "next song" || lower == "next track" || lower == "skip" || lower == "skip song" || lower == "skip track" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ControlHardware {
+                    setting: "volume".to_string(),
+                    action: "media_next".to_string(),
+                    value: None,
+                },
+                confirmation_message: "Next track.".to_string(),
+            };
+        }
+        if lower == "previous song" || lower == "previous track" || lower == "prev song" || lower == "restart song" {
+            return RoutingDecision::Deterministic {
+                action: DeterministicAction::ControlHardware {
+                    setting: "volume".to_string(),
+                    action: "media_prev".to_string(),
+                    value: None,
+                },
+                confirmation_message: "Previous track.".to_string(),
+            };
+        }
         if lower == "mute" || lower == "mute audio" || lower == "mute system" {
             return RoutingDecision::Deterministic {
                 action: DeterministicAction::ControlHardware { setting: "volume".to_string(), action: "mute".to_string(), value: None },
@@ -448,11 +482,16 @@ impl VoiceRouter {
         None
     }
 
-    fn strip_courtesy_prefixes(s: &str) -> &str {
+    /// Clean leading and trailing courtesy phrases and punctuation from spoken input
+    pub fn clean_utterance(s: &str) -> String {
         let mut cur = s.trim();
         let prefixes = [
             "dex, ", "dex ", "hey dex, ", "hey dex ", "please ", "can you ", "could you ",
-            "would you ", "i want to ", "i'd like to ", "tell me how to ",
+            "would you ", "i want you to ", "i want to ", "i'd like to ", "tell me how to ",
+            "just ", "go ahead and ", "can we ",
+        ];
+        let suffixes = [
+            " for me", " please", " right now", " now", " thanks", " thank you",
         ];
 
         let mut changed = true;
@@ -466,8 +505,69 @@ impl VoiceRouter {
                     break;
                 }
             }
+            let lower = cur.to_lowercase();
+            for sfx in &suffixes {
+                if lower.ends_with(sfx) {
+                    cur = cur[..cur.len() - sfx.len()].trim();
+                    changed = true;
+                    break;
+                }
+            }
+            cur = cur.trim_end_matches(['.', '!', '?', ',']).trim();
         }
-        cur
+        cur.to_string()
+    }
+
+
+    /// Deterministically classify whether an utterance is an imperative desktop instruction/action
+    /// vs an informational/conversational question.
+    pub fn is_instruction(transcript: &str) -> bool {
+        let cleaned = Self::clean_utterance(transcript);
+        let lower = cleaned.to_lowercase();
+        if lower.is_empty() {
+            return false;
+        }
+
+        // If it starts with question words, it's asking / question
+        let question_starters = [
+            "what is", "what's", "what are", "what was", "what were", "what does", "what can",
+            "who is", "who's", "who was", "who are",
+            "where is", "where's", "where are",
+            "when is", "when did", "when was",
+            "why is", "why did", "why do", "why does", "why are", "why can't",
+            "how do", "how does", "how can", "how is", "how are", "how much", "how many", "how to",
+            "is it", "are you", "can an ai", "explain", "tell me about",
+        ];
+        for q in &question_starters {
+            if lower.starts_with(q) {
+                return false;
+            }
+        }
+
+        // Imperative action verbs
+        let action_verbs = [
+            "open", "launch", "start", "close", "exit", "quit", "kill", "focus", "switch",
+            "play", "pause", "resume", "stop", "skip", "mute", "unmute", "turn", "increase", "decrease",
+            "lock", "sleep", "restart", "shutdown", "empty", "clear", "take", "capture",
+            "snap", "maximize", "minimize", "restore", "scroll", "press", "hit", "save", "copy",
+            "paste", "select", "delete", "indent", "unindent", "type", "click", "tap", "show", "hide",
+            "find", "search for", "download", "install", "create", "write", "make", "run", "execute",
+            "learn", "teach", "deep research", "research", "investigate",
+        ];
+        for verb in &action_verbs {
+            if lower.starts_with(verb) {
+                return true;
+            }
+        }
+
+        // Action keywords anywhere in short queries
+        if lower.contains("screenshot") || lower.contains("recycle bin") || lower.contains("task manager")
+            || lower.contains("lock screen") || lower.contains("sleep mode") || lower.contains("spotify")
+            || lower.contains("volume") || lower.contains("music") {
+            return true;
+        }
+
+        false
     }
 
     fn is_compound_utterance(lower: &str) -> bool {

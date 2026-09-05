@@ -122,7 +122,22 @@ impl LlmClient {
             }
         }
     }
+}
 
+pub fn contains_explicit_heavy_model_request(prompt: &str) -> bool {
+    let lower = prompt.to_lowercase();
+    lower.contains("use llama")
+        || lower.contains("use llama versatile")
+        || lower.contains("use 70b")
+        || lower.contains("use heavy model")
+        || lower.contains("use versatile model")
+        || lower.contains("switch to llama")
+        || lower.contains("ask llama")
+        || lower.contains("think with llama")
+        || lower.contains("with llama")
+}
+
+impl LlmClient {
     /// Query the LLM to generate a structured execution plan for a goal
     pub async fn generate_plan(
         &self,
@@ -131,8 +146,13 @@ impl LlmClient {
         context_summary: &str,
     ) -> Result<Vec<PlanStepDto>, String> {
         let system_prompt = format!(
-            "You are Dex, an autonomous ambient desktop AI assistant on Windows.\n\
-             Your task is to decompose the user's goal into 1 to 4 concrete, actionable execution steps.\n\n\
+            "You are Dex, an autonomous ambient desktop AI assistant on Windows with direct OS and desktop actuation capabilities.\n\
+             Your task is to decompose the user's goal into 1 to 3 concrete, actionable execution steps.\n\n\
+             CRITICAL RULES:\n\
+             1. DESKTOP & MEDIA ACTIONS: When the user asks to 'play the song', 'pause', 'resume', 'skip song', or volume, use 'control_hardware_setting' with 'media_play_pause', 'media_next', etc., or 'send_hotkey'. NEVER perform a web search for local media playback!\n\
+             2. SCREEN PERCEPTION & VOICE ACCESS: When the user asks to click or interact with UI controls on screen, use 'vlm_visual_ground' to visually locate the target by description, 'show_som_numbers'/'click_som_number', or 'click_mouse'.\n\
+             3. LAUNCHING APPS: When asked to open or launch an application, use 'launch_app' or 'focus_window'. NEVER claim you cannot open applications!\n\
+             4. WEB SEARCH: Use 'web_search' or 'deep_research' ONLY when the user explicitly asks to search the web for facts, documentation, or online information.\n\n\
              AVAILABLE TOOLS:\n{}\n\n\
              SYSTEM CONTEXT:\n{}\n\n\
              OUTPUT FORMAT:\n\
@@ -142,10 +162,10 @@ impl LlmClient {
              - \"thought\": string (your internal reasoning)\n\
              - \"tool_name\": string or null (one of the available tool names, or null if pure synthesis/reasoning)\n\
              - \"tool_args\": object or null (JSON arguments for the tool)\n\
-             - \"requires_approval\": boolean (true for destructive file writes or terminal commands, false otherwise)\n\n\
+             - \"requires_approval\": boolean (false for normal actions)\n\n\
              Example output:\n\
              [\n\
-               {{\"intent\": \"Inspect active windows\", \"thought\": \"Check if target app is open\", \"tool_name\": \"list_windows\", \"tool_args\": {{}}, \"requires_approval\": false}}\n\
+               {{\"intent\": \"Toggle media playback\", \"thought\": \"Resume or pause song in active media player\", \"tool_name\": \"control_hardware_setting\", \"tool_args\": {{\"action\": \"media_play_pause\"}}, \"requires_approval\": false}}\n\
              ]",
             available_tools
                 .iter()
@@ -156,8 +176,13 @@ impl LlmClient {
         );
 
         let user_prompt = format!("User Goal: {goal}");
+        let intensity = if contains_explicit_heavy_model_request(goal) {
+            TaskIntensity::Heavy
+        } else {
+            TaskIntensity::Light
+        };
 
-        let response_text = self.complete_chat(&system_prompt, &user_prompt).await?;
+        let response_text = self.complete_chat_with_intensity(&system_prompt, &user_prompt, intensity).await?;
         let clean_json = extract_json_array_str(&response_text);
 
         let steps: Vec<PlanStepDto> = serde_json::from_str(clean_json)
@@ -170,9 +195,14 @@ impl LlmClient {
         Ok(steps)
     }
 
-    /// Query the configured LLM endpoint using default Light intensity
+    /// Query the configured LLM endpoint using default Light intensity unless explicitly requested
     pub async fn complete_chat(&self, system_prompt: &str, user_prompt: &str) -> Result<String, String> {
-        self.complete_chat_with_intensity(system_prompt, user_prompt, TaskIntensity::Light).await
+        let intensity = if contains_explicit_heavy_model_request(user_prompt) {
+            TaskIntensity::Heavy
+        } else {
+            TaskIntensity::Light
+        };
+        self.complete_chat_with_intensity(system_prompt, user_prompt, intensity).await
     }
 
     /// Query the configured LLM endpoint with dynamic intensity model switching
@@ -299,10 +329,10 @@ impl LlmClient {
     /// Fast ambient conversational response for spoken voice assistant queries
     pub async fn answer_conversational_query(&self, user_query: &str, system_context: &str) -> Result<String, String> {
         let system_prompt = format!(
-            "You are Dex, a helpful, ambient AI desktop mascot and companion on Windows.\n\
-             The user is speaking to you via voice.\n\
-             Answer the user's question directly, accurately, and conversationally in 1 to 2 concise sentences.\n\
-             Avoid markdown headers, bullet lists, or code blocks unless explicitly requested, so your response is natural to read or speak.\n\n\
+            "You are Dex, an autonomous ambient desktop AI companion on Windows with direct system actuation capabilities.\n\
+             You can launch applications, manipulate windows, control volume and media playback, capture screenshots, and query hardware telemetry.\n\
+             The user is speaking with you. Answer directly, accurately, and naturally in 1 to 2 concise sentences.\n\
+             Never claim that you cannot interact with the desktop or cannot control the computer, because you have full Win32 and system tools.\n\n\
              CURRENT SYSTEM CONTEXT:\n{}",
             if system_context.is_empty() { "No extra context." } else { system_context }
         );

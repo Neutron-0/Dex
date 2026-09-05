@@ -35,6 +35,11 @@ impl Planner {
                 ("web_search", "Search the web via DuckDuckGo: {\"query\": string}"),
                 ("fetch_url", "Fetch and parse web page contents to Markdown: {\"url\": string}"),
                 ("deep_research", "Perform multi-query deep web research and synthesis: {\"topic\": string}"),
+                ("control_hardware_setting", "Control hardware volume and media playback (volume_up, volume_down, volume_mute, media_play_pause, media_next, media_prev): {\"action\": string}"),
+                ("vlm_visual_ground", "Locate visual UI elements on screen via natural language descriptions (e.g. 'play button', 'search bar in Spotify') and return coordinates: {\"target_description\": string}"),
+                ("vlm_describe_screen", "Provide high-level visual description and interactive element inventory of what is currently on screen: {}"),
+                ("find_ui_element", "Search active window for UI elements by name or class: {\"name\": string}"),
+                ("execute_skill", "Execute instant native Windows script by ID: {\"skill_id\": string}"),
                 ("launch_app", "Launch a Windows application by name: {\"app_name\": string}"),
                 ("snap_window", "Snap active window: {\"position\": \"left\"|\"right\"|\"top\"|\"bottom\"|\"maximize\"|\"minimize\"}"),
                 ("send_hotkey", "Send keyboard shortcut: {\"combination\": string}"),
@@ -130,6 +135,43 @@ impl Planner {
                 "Displaying visual numbered badges on UI controls for voice interaction.".to_string(),
                 Some("show_som_numbers".to_string()),
                 Some(json!({})),
+                false,
+            ));
+        } else if trimmed == "play" || trimmed.starts_with("play the song") || trimmed.starts_with("play music") || trimmed.starts_with("play song")
+            || trimmed == "pause" || trimmed.starts_with("pause music") || trimmed.starts_with("pause the song")
+            || trimmed == "resume" || trimmed.starts_with("resume music")
+            || trimmed == "skip" || trimmed.starts_with("next track") || trimmed.starts_with("next song") {
+            let action = if trimmed.contains("skip") || trimmed.contains("next") {
+                "media_next"
+            } else if trimmed.contains("prev") {
+                "media_prev"
+            } else {
+                "media_play_pause"
+            };
+            steps.push(ExecutionStep::new(
+                uuid::Uuid::new_v4().to_string(),
+                1,
+                plan_version,
+                "Control media playback".to_string(),
+                "Actuating Windows media key for playback control.".to_string(),
+                Some("control_hardware_setting".to_string()),
+                Some(json!({ "action": action })),
+                false,
+            ));
+        } else if trimmed.starts_with("click ") || trimmed.starts_with("find on screen ") || trimmed.starts_with("locate on screen ") {
+            let target = trimmed
+                .strip_prefix("click ")
+                .or_else(|| trimmed.strip_prefix("find on screen "))
+                .or_else(|| trimmed.strip_prefix("locate on screen "))
+                .unwrap_or(&trimmed);
+            steps.push(ExecutionStep::new(
+                uuid::Uuid::new_v4().to_string(),
+                1,
+                plan_version,
+                format!("Visually locate '{target}' on screen"),
+                format!("Using visual perception to locate '{target}' in the active window."),
+                Some("vlm_visual_ground".to_string()),
+                Some(json!({ "target_description": target })),
                 false,
             ));
         } else if trimmed.starts_with("launch ") || trimmed.starts_with("open ") {

@@ -17,6 +17,7 @@ import { PetCanvas } from '../pet/PetCanvas';
 import { usePetStore } from '../../stores/petStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useExecutionStore } from '../../stores/executionStore';
+import { useChatStore } from '../../stores/chatStore';
 import { ttsService } from '../../services/ttsService';
 import { webSpeechService } from '../../services/webSpeechService';
 import { safeInvoke } from '../../services/tauriBridge';
@@ -86,6 +87,19 @@ export const FloatingWidget: React.FC = () => {
 
     return () => unsubSpeech();
   }, [startExecution]);
+
+  const messages = useChatStore((s) => s.messages);
+  const lastMsg = messages[messages.length - 1];
+
+  useEffect(() => {
+    if (lastMsg && lastMsg.role === 'assistant' && lastMsg.status === 'completed' && lastMsg.content) {
+      setBubbleText(lastMsg.content);
+      setShowBubble(true);
+      void ttsService.speak(lastMsg.content);
+      const timer = setTimeout(() => setShowBubble(false), 8000);
+      return () => clearTimeout(timer);
+    }
+  }, [lastMsg?.id, lastMsg?.content, lastMsg?.status]);
 
   const handlePetClick = async () => {
     interact();

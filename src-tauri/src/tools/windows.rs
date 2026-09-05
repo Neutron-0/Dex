@@ -182,12 +182,12 @@ impl Tool for ControlHardwareSettingTool {
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'action'".into()))?;
 
         let vk = match action {
-            "volume_up" => VK_VOLUME_UP,
-            "volume_down" => VK_VOLUME_DOWN,
-            "volume_mute" => VK_VOLUME_MUTE,
-            "media_play_pause" => VK_MEDIA_PLAY_PAUSE,
-            "media_next" => VK_MEDIA_NEXT_TRACK,
-            "media_prev" => VK_MEDIA_PREV_TRACK,
+            "volume_up" | "increase" | "louder" => VK_VOLUME_UP,
+            "volume_down" | "decrease" | "quieter" => VK_VOLUME_DOWN,
+            "volume_mute" | "mute" | "unmute" => VK_VOLUME_MUTE,
+            "media_play_pause" | "play_pause" | "play" | "pause" | "resume" => VK_MEDIA_PLAY_PAUSE,
+            "media_next" | "next" => VK_MEDIA_NEXT_TRACK,
+            "media_prev" | "prev" | "previous" => VK_MEDIA_PREV_TRACK,
             other => {
                 return Err(ToolError::InvalidArguments(format!("Unknown hardware action: {}", other)));
             }

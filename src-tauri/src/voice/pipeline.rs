@@ -291,6 +291,64 @@ impl VoicePipeline {
                     return Ok(Some(summary));
                 }
                 RoutingDecision::ExecutionEngine { prompt } => {
+                    let is_instruction = VoiceRouter::is_instruction(&prompt);
+
+                    if is_instruction {
+                        let _ = self.event_tx.send(VoiceEvent::AssistantActionStarted {
+                            session_id: session_id.clone(),
+                            action_text: format!("Working on: {prompt}"),
+                            is_deterministic: false,
+                        });
+
+                        if let Some(ref runtime) = self.runtime {
+                            let mut rx = runtime.subscribe();
+                            let exec_id = runtime.start_execution(prompt.clone()).await?;
+
+                            let mut final_answer_str = format!("Completed task: {prompt}");
+                            let wait_start = Instant::now();
+
+                            while wait_start.elapsed().as_secs() < 12 {
+                                match tokio::time::timeout(tokio::time::Duration::from_millis(500), rx.recv()).await {
+                                    Ok(Ok(crate::engine::ExecutionEvent::ExecutionCompleted {
+                                        execution_id,
+                                        final_answer,
+                                        ..
+                                    })) if execution_id == exec_id => {
+                                        final_answer_str = final_answer;
+                                        break;
+                                    }
+                                    Ok(Ok(crate::engine::ExecutionEvent::ExecutionFailed {
+                                        execution_id,
+                                        error,
+                                        ..
+                                    })) if execution_id == exec_id => {
+                                        final_answer_str = format!("Command failed: {error}");
+                                        break;
+                                    }
+                                    _ => {}
+                                }
+                            }
+
+                            let duration_ms = route_start.elapsed().as_millis() as u64;
+                            let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
+                                session_id: session_id.clone(),
+                                action_text: prompt.clone(),
+                                result_summary: final_answer_str.clone(),
+                                duration_ms,
+                            });
+
+                            self.reset_state();
+                            return Ok(Some(final_answer_str));
+                        } else {
+                            let _ = self.event_tx.send(VoiceEvent::Error {
+                                session_id: Some(session_id.clone()),
+                                error: "Execution runtime not attached".to_string(),
+                            });
+                            self.reset_state();
+                            return Err("Execution runtime not attached".to_string());
+                        }
+                    }
+
                     let _ = self.event_tx.send(VoiceEvent::AssistantActionStarted {
                         session_id: session_id.clone(),
                         action_text: "Thinking...".to_string(),
@@ -322,10 +380,6 @@ impl VoicePipeline {
                                 result_summary: clean_answer.clone(),
                                 duration_ms,
                             });
-
-                            if let Some(ref runtime) = self.runtime {
-                                let _ = runtime.start_execution(prompt.clone()).await;
-                            }
 
                             final_response = clean_answer;
                             answered = true;

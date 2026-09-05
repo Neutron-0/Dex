@@ -249,3 +249,98 @@ async fn test_pipeline_assistant_deterministic_dispatch() {
     let output = res.unwrap();
     assert!(output.contains("CPU is at") || output.contains("System stats") || output.contains("CPU"));
 }
+
+#[test]
+fn test_deterministic_spotify_and_media() {
+    // 1. Natural courtesy stripping with trailing phrases
+    let r1 = VoiceRouter::route("can you open spotify for me");
+    assert_eq!(
+        r1,
+        RoutingDecision::Deterministic {
+            action: DeterministicAction::OpenApp {
+                app_name: "Spotify".to_string(),
+            },
+            confirmation_message: "Opening Spotify.".to_string(),
+        }
+    );
+
+    // 2. Direct media playback controls
+    let r2 = VoiceRouter::route("play the song");
+    assert_eq!(
+        r2,
+        RoutingDecision::Deterministic {
+            action: DeterministicAction::ControlHardware {
+                setting: "volume".to_string(),
+                action: "media_play_pause".to_string(),
+                value: None,
+            },
+            confirmation_message: "Toggled media playback.".to_string(),
+        }
+    );
+
+    let r3 = VoiceRouter::route("pause music");
+    assert_eq!(
+        r3,
+        RoutingDecision::Deterministic {
+            action: DeterministicAction::ControlHardware {
+                setting: "volume".to_string(),
+                action: "media_play_pause".to_string(),
+                value: None,
+            },
+            confirmation_message: "Toggled media playback.".to_string(),
+        }
+    );
+
+    let r4 = VoiceRouter::route("next song");
+    assert_eq!(
+        r4,
+        RoutingDecision::Deterministic {
+            action: DeterministicAction::ControlHardware {
+                setting: "volume".to_string(),
+                action: "media_next".to_string(),
+                value: None,
+            },
+            confirmation_message: "Next track.".to_string(),
+        }
+    );
+}
+
+#[test]
+fn test_instruction_vs_question_classification() {
+    // Instructions
+    assert!(VoiceRouter::is_instruction("open Spotify"));
+    assert!(VoiceRouter::is_instruction("can you open spotify for me"));
+    assert!(VoiceRouter::is_instruction("play the song"));
+    assert!(VoiceRouter::is_instruction("pause"));
+    assert!(VoiceRouter::is_instruction("lock my PC"));
+    assert!(VoiceRouter::is_instruction("take a screenshot"));
+    assert!(VoiceRouter::is_instruction("turn volume up"));
+    assert!(VoiceRouter::is_instruction("snap window left"));
+
+    // Questions / Conversational
+    assert!(!VoiceRouter::is_instruction("what is my cpu temp?"));
+    assert!(!VoiceRouter::is_instruction("what is the capital of France?"));
+    assert!(!VoiceRouter::is_instruction("who was Albert Einstein?"));
+    assert!(!VoiceRouter::is_instruction("why is the sky blue?"));
+    assert!(!VoiceRouter::is_instruction("how does photosynthesis work?"));
+    assert!(!VoiceRouter::is_instruction("explain quantum computing"));
+}
+
+#[test]
+fn test_model_routing_policy() {
+    use dex_lib::engine::llm::{contains_explicit_heavy_model_request, LlmClient, TaskIntensity};
+
+    // 1. Explicit heavy request detector
+    assert!(contains_explicit_heavy_model_request("use llama to write this script"));
+    assert!(contains_explicit_heavy_model_request("use versatile model for deep analysis"));
+    assert!(contains_explicit_heavy_model_request("switch to llama and think deeply"));
+    assert!(contains_explicit_heavy_model_request("think with llama 70b"));
+    assert!(!contains_explicit_heavy_model_request("open spotify"));
+    assert!(!contains_explicit_heavy_model_request("what is the weather today?"));
+    assert!(!contains_explicit_heavy_model_request("play the song"));
+
+    // 2. Client default model resolution for Groq
+    let client = LlmClient::new("grok".to_string(), "".to_string(), "gsk_test".to_string(), "".to_string());
+    assert_eq!(client.resolve_model_for_intensity(TaskIntensity::Light), "groq/compound-mini");
+    assert_eq!(client.resolve_model_for_intensity(TaskIntensity::Heavy), "llama-3.3-70b-versatile");
+}
