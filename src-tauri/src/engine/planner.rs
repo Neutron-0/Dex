@@ -34,6 +34,13 @@ impl Planner {
                 ("search_files", "Search disk recursively for files: {\"pattern\": string, \"path\": string}"),
                 ("web_search", "Search the web via DuckDuckGo: {\"query\": string}"),
                 ("fetch_url", "Fetch and parse web page contents to Markdown: {\"url\": string}"),
+                ("deep_research", "Perform multi-query deep web research and synthesis: {\"topic\": string}"),
+                ("launch_app", "Launch a Windows application by name: {\"app_name\": string}"),
+                ("snap_window", "Snap active window: {\"position\": \"left\"|\"right\"|\"top\"|\"bottom\"|\"maximize\"|\"minimize\"}"),
+                ("send_hotkey", "Send keyboard shortcut: {\"combination\": string}"),
+                ("scroll_mouse", "Scroll mouse wheel: {\"delta_lines\": number}"),
+                ("show_som_numbers", "Show Set-of-Marks numbered badges on clickable UI elements"),
+                ("click_som_number", "Click UI element by badge number: {\"number\": number}"),
                 ("remember", "Store a fact into semantic memory: {\"key\": string, \"value\": string}"),
                 ("recall", "Recall a fact from semantic memory: {\"key\": string}"),
                 ("list_memories", "List all stored semantic memories"),
@@ -74,7 +81,25 @@ impl Planner {
         let trimmed = goal.trim().to_lowercase();
         let mut steps = Vec::new();
 
-        if trimmed.contains("memory") || trimmed.contains("cpu") || trimmed.contains("system stat") || trimmed.contains("battery") {
+        if trimmed.contains("deep research") || trimmed.contains("research on ") || trimmed.contains("research about ") {
+            let topic = trimmed
+                .strip_prefix("deep research ")
+                .or_else(|| trimmed.strip_prefix("research on "))
+                .or_else(|| trimmed.strip_prefix("research about "))
+                .or_else(|| trimmed.strip_prefix("research "))
+                .unwrap_or(goal)
+                .trim();
+            steps.push(ExecutionStep::new(
+                uuid::Uuid::new_v4().to_string(),
+                1,
+                plan_version,
+                format!("Deep research '{topic}'"),
+                format!("Executing comprehensive multi-engine search and synthesis on '{topic}'."),
+                Some("deep_research".to_string()),
+                Some(json!({ "topic": topic })),
+                false,
+            ));
+        } else if trimmed.contains("memory") || trimmed.contains("cpu") || trimmed.contains("system stat") || trimmed.contains("battery") {
             steps.push(ExecutionStep::new(
                 uuid::Uuid::new_v4().to_string(),
                 1,
@@ -94,6 +119,33 @@ impl Planner {
                 "Capturing GDI screen buffer to observe visible applications.".to_string(),
                 Some("take_screenshot".to_string()),
                 Some(json!({})),
+                false,
+            ));
+        } else if trimmed.contains("show numbers") || trimmed.contains("voice access") || trimmed.contains("set of marks") {
+            steps.push(ExecutionStep::new(
+                uuid::Uuid::new_v4().to_string(),
+                1,
+                plan_version,
+                "Overlay Set-of-Marks numbered badges".to_string(),
+                "Displaying visual numbered badges on UI controls for voice interaction.".to_string(),
+                Some("show_som_numbers".to_string()),
+                Some(json!({})),
+                false,
+            ));
+        } else if trimmed.starts_with("launch ") || trimmed.starts_with("open ") {
+            let app = trimmed
+                .strip_prefix("launch ")
+                .or_else(|| trimmed.strip_prefix("open "))
+                .unwrap_or("")
+                .trim();
+            steps.push(ExecutionStep::new(
+                uuid::Uuid::new_v4().to_string(),
+                1,
+                plan_version,
+                format!("Launch application '{app}'"),
+                format!("Launching Windows executable for '{app}'."),
+                Some("launch_app".to_string()),
+                Some(json!({ "app_name": app })),
                 false,
             ));
         } else if trimmed.starts_with("list files") || trimmed.starts_with("ls") || trimmed.contains("directory") {
@@ -124,11 +176,12 @@ impl Planner {
                 Some(json!({ "pattern": query })),
                 false,
             ));
-        } else if trimmed.starts_with("search web ") || trimmed.starts_with("google ") || trimmed.starts_with("web search ") {
+        } else if trimmed.starts_with("search web ") || trimmed.starts_with("google ") || trimmed.starts_with("web search ") || trimmed.starts_with("search ") {
             let query = trimmed
                 .strip_prefix("search web ")
                 .or_else(|| trimmed.strip_prefix("google "))
                 .or_else(|| trimmed.strip_prefix("web search "))
+                .or_else(|| trimmed.strip_prefix("search "))
                 .unwrap_or(goal)
                 .trim();
             steps.push(ExecutionStep::new(
@@ -136,7 +189,7 @@ impl Planner {
                 1,
                 plan_version,
                 format!("Search web for '{query}'"),
-                format!("Querying DuckDuckGo for '{query}' to retrieve fresh information."),
+                format!("Querying multi-engine web search for '{query}' to retrieve fresh information."),
                 Some("web_search".to_string()),
                 Some(json!({ "query": query })),
                 false,

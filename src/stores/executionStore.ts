@@ -283,35 +283,39 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
         break;
 
       case 'ExecutionCompleted':
-        if (current && current.id === payload.execution_id) {
-          set({
-            status: 'completed',
-            isExecuting: false,
-            activeStepId: null,
-            currentExecution: {
-              ...current,
-              status: 'completed',
-              final_answer: payload.final_answer,
-              updated_at_ms: payload.timestamp_ms,
-            },
-          });
-        }
+        set({
+          status: 'completed',
+          isExecuting: false,
+          activeStepId: null,
+          ...(current && current.id === payload.execution_id
+            ? {
+                currentExecution: {
+                  ...current,
+                  status: 'completed',
+                  final_answer: payload.final_answer,
+                  updated_at_ms: payload.timestamp_ms,
+                },
+              }
+            : {}),
+        });
         break;
 
       case 'ExecutionFailed':
-        if (current && current.id === payload.execution_id) {
-          set({
-            status: 'failed',
-            isExecuting: false,
-            activeStepId: null,
-            currentExecution: {
-              ...current,
-              status: 'failed',
-              error: payload.error,
-              updated_at_ms: payload.timestamp_ms,
-            },
-          });
-        }
+        set({
+          status: 'failed',
+          isExecuting: false,
+          activeStepId: null,
+          ...(current && current.id === payload.execution_id
+            ? {
+                currentExecution: {
+                  ...current,
+                  status: 'failed',
+                  error: payload.error,
+                  updated_at_ms: payload.timestamp_ms,
+                },
+              }
+            : {}),
+        });
         break;
 
       case 'ExecutionCancelled':

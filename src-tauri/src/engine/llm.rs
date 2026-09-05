@@ -134,15 +134,7 @@ impl LlmClient {
         let user_prompt = format!("User Goal: {goal}");
 
         let response_text = self.complete_chat(&system_prompt, &user_prompt).await?;
-        let clean_json = response_text
-            .trim()
-            .strip_prefix("```json")
-            .unwrap_or(&response_text)
-            .strip_prefix("```")
-            .unwrap_or(&response_text)
-            .strip_suffix("```")
-            .unwrap_or(&response_text)
-            .trim();
+        let clean_json = extract_json_array_str(&response_text);
 
         let steps: Vec<PlanStepDto> = serde_json::from_str(clean_json)
             .map_err(|e| format!("Failed to parse LLM plan JSON: {e}\nRaw output: {response_text}"))?;
@@ -250,4 +242,13 @@ impl LlmClient {
         let res = self.complete_chat("You are Dex assistant verification.", prompt).await?;
         Ok(format!("Connected to {} ({model}): {}", self.provider, res.trim()))
     }
+}
+
+fn extract_json_array_str(text: &str) -> &str {
+    if let (Some(start), Some(end)) = (text.find('['), text.rfind(']')) {
+        if start <= end {
+            return &text[start..=end];
+        }
+    }
+    text.trim()
 }
