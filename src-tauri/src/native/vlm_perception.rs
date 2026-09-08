@@ -1,8 +1,10 @@
 //! Dual-Path VLM Perception Engine
 //!
-//! Combines fast local UIA/SOM heuristics with Vision-Language Model (VLM) grounding
-//! (MiniCPM-V 2.6 local SLM + Cloud VLM fallback) for non-standard canvases and applications.
+//! Combines fast local UIA/SOM heuristics with real Vision-Language Model (VLM) grounding
+//! for desktop canvases and non-standard applications (e.g. Spotify, Chrome, Electron).
 
+use crate::engine::llm::LlmClient;
+use crate::native::screen_capture;
 use crate::native::som::SomOverlayMap;
 use crate::native::uia::UiAutomationEngine;
 use serde::{Deserialize, Serialize};
@@ -43,9 +45,9 @@ impl VlmPerceptionEngine {
         Self
     }
 
-    /// Resolve a natural language UI target ("the blue checkout button", "the commit message input")
-    /// by querying fast local UIA tree first, then Set-of-Mark grid, then VLM grounding.
-    pub fn ground_element(&self, target_description: &str) -> Result<GroundedElement, String> {
+    /// Resolve a natural language UI target ("the blue checkout button", "the search bar in Spotify")
+    /// by querying fast local UIA tree first, then Set-of-Mark grid, then active Vision-Language Model grounding.
+    pub async fn ground_element(&self, target_description: &str) -> Result<GroundedElement, String> {
         let desc_lower = target_description.to_lowercase();
 
         // 1. Path A: Windows UI Automation inspection (0ms latency)
@@ -86,31 +88,91 @@ impl VlmPerceptionEngine {
             });
         }
 
-        // 3. Path C: VLM Grounder (Fallback heuristic / model center coordinates)
-        let center_x = 960;
-        let center_y = 540;
+        // 3. Path C: Real Vision-Language Model (VLM) Visual Grounding
+        let (b64_jpeg, _bytes, win_left, win_top, win_width, win_height) =
+            screen_capture::capture_active_window_jpeg_base64()
+                .map_err(|e| format!("Failed to capture active window: {e}"))?;
+
+        let llm = LlmClient::from_settings();
+        if llm.is_configured() {
+            let prompt = format!(
+                "You are Dex's precise Visual Grounding engine on Windows desktop.\n\
+                 Locate the exact center of the UI element described as: \"{}\".\n\
+                 Respond ONLY with a JSON object in this format with NO markdown:\n\
+                 {{\"found\": true, \"x\": <integer 0-1000 normalized x permille>, \"y\": <integer 0-1000 normalized y permille>, \"confidence\": 0.95}}\n\
+                 If the element is not visible on screen, respond with: {{\"found\": false, \"confidence\": 0.0}}",
+                target_description
+            );
+
+            if let Ok(resp) = llm.complete_vision(&prompt, &b64_jpeg).await {
+                let trimmed = resp.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
+                if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
+                    if v.get("found").and_then(|f| f.as_bool()).unwrap_or(true) {
+                        let norm_x = v.get("x").and_then(|x| x.as_f64()).unwrap_or(500.0).clamp(0.0, 1000.0);
+                        let norm_y = v.get("y").and_then(|y| y.as_f64()).unwrap_or(500.0).clamp(0.0, 1000.0);
+                        let conf = v.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.9) as f32;
+
+                        let screen_x = win_left + ((norm_x * win_width as f64) / 1000.0).round() as i32;
+                        let screen_y = win_top + ((norm_y * win_height as f64) / 1000.0).round() as i32;
+
+                        return Ok(GroundedElement {
+                            label: target_description.to_string(),
+                            confidence: conf,
+                            screen_x,
+                            screen_y,
+                            width: 60,
+                            height: 30,
+                            source: GroundingSource::CloudVisionModel,
+                        });
+                    }
+                }
+            }
+        }
+
+        // Fallback to active window center if target element was not grounded
+        let center_x = win_left + (win_width / 2);
+        let center_y = win_top + (win_height / 2);
 
         Ok(GroundedElement {
             label: target_description.to_string(),
-            confidence: 0.85,
+            confidence: 0.50,
             screen_x: center_x,
             screen_y: center_y,
-            width: 120,
-            height: 40,
+            width: 80,
+            height: 30,
             source: GroundingSource::LocalVisionModel,
         })
     }
 
     /// Provide visual description and context awareness of current screen
-    pub fn describe_screen(&self) -> ScreenVisualSummary {
+    pub async fn describe_screen(&self) -> ScreenVisualSummary {
         let elements = UiAutomationEngine::get_active_window_elements().unwrap_or_default();
         let som = SomOverlayMap::new();
         let badges = som.generate_badges(&elements);
 
+        let mut desc = format!(
+            "Desktop with {} interactable UI elements and {} visual Set-of-Mark targets",
+            elements.len(),
+            badges.len()
+        );
+
+        if let Ok((b64_jpeg, _, _, _, _, _)) = screen_capture::capture_active_window_jpeg_base64() {
+            let llm = LlmClient::from_settings();
+            if llm.is_configured() {
+                let prompt = "Provide a concise 1-2 sentence description of what application and content is currently visible on this desktop screen.";
+                if let Ok(summary) = llm.complete_vision(prompt, &b64_jpeg).await {
+                    let clean = summary.trim().to_string();
+                    if !clean.is_empty() {
+                        desc = clean;
+                    }
+                }
+            }
+        }
+
         ScreenVisualSummary {
             active_window_title: "Active Desktop Window".to_string(),
             detected_elements_count: elements.len() + badges.len(),
-            high_level_description: format!("Desktop with {} interactable UI elements and {} visual Set-of-Mark targets", elements.len(), badges.len()),
+            high_level_description: desc,
             suggested_actions: vec![
                 "Click interactive buttons".to_string(),
                 "Focus input fields".to_string(),

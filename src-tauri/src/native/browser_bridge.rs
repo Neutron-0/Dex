@@ -5,7 +5,6 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::{Arc, RwLock};
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BrowserTabInfo {
@@ -47,61 +46,13 @@ pub struct BrowserActionResult {
     pub output_data: Option<serde_json::Value>,
 }
 
-/// Browser Bridge Manager providing Native Messaging Host manifests and CDP querying
-#[derive(Clone)]
-pub struct BrowserBridge {
-    mock_tabs: Arc<RwLock<Vec<BrowserTabInfo>>>,
-    mock_dom: Arc<RwLock<Vec<DomNodeInfo>>>,
-}
-
-impl Default for BrowserBridge {
-    fn default() -> Self {
-        Self::new()
-    }
-}
+/// Browser Bridge Manager providing Native Messaging Host manifests and native browser actuation
+#[derive(Clone, Default)]
+pub struct BrowserBridge;
 
 impl BrowserBridge {
     pub fn new() -> Self {
-        Self {
-            mock_tabs: Arc::new(RwLock::new(vec![
-                BrowserTabInfo {
-                    id: "tab_101".to_string(),
-                    title: "Google Search".to_string(),
-                    url: "https://www.google.com".to_string(),
-                    is_active: true,
-                    browser_type: "Chrome".to_string(),
-                },
-                BrowserTabInfo {
-                    id: "tab_102".to_string(),
-                    title: "GitHub - Neutron-0/Dex".to_string(),
-                    url: "https://github.com/Neutron-0/Dex".to_string(),
-                    is_active: false,
-                    browser_type: "Chrome".to_string(),
-                },
-            ])),
-            mock_dom: Arc::new(RwLock::new(vec![
-                DomNodeInfo {
-                    node_id: "dom_1".to_string(),
-                    tag_name: "textarea".to_string(),
-                    text_content: "".to_string(),
-                    attributes: [("name".to_string(), "q".to_string()), ("aria-label".to_string(), "Search".to_string())].into_iter().collect(),
-                    selector: "textarea[name='q']".to_string(),
-                    is_visible: true,
-                    is_interactive: true,
-                    bounding_box: Some([200.0, 300.0, 480.0, 44.0]),
-                },
-                DomNodeInfo {
-                    node_id: "dom_2".to_string(),
-                    tag_name: "input".to_string(),
-                    text_content: "Google Search".to_string(),
-                    attributes: [("type".to_string(), "submit".to_string()), ("value".to_string(), "Google Search".to_string())].into_iter().collect(),
-                    selector: "input[type='submit'][value='Google Search']".to_string(),
-                    is_visible: true,
-                    is_interactive: true,
-                    bounding_box: Some([320.0, 370.0, 140.0, 36.0]),
-                },
-            ])),
-        }
+        Self
     }
 
     /// Generate Chrome Native Messaging Host JSON manifest
@@ -118,131 +69,166 @@ impl BrowserBridge {
         serde_json::to_string_pretty(&manifest).unwrap_or_default()
     }
 
-    /// List currently open tabs across connected browsers
+    /// Generate Opera / Opera GX Native Messaging Host JSON manifest
+    pub fn generate_opera_manifest(host_name: &str, binary_path: &str, allowed_extension_id: &str) -> String {
+        let manifest = serde_json::json!({
+            "name": host_name,
+            "description": "Dex Zero-Touch Desktop Assistant Browser Bridge for Opera GX",
+            "path": binary_path,
+            "type": "stdio",
+            "allowed_origins": [
+                format!("chrome-extension://{allowed_extension_id}/")
+            ]
+        });
+        serde_json::to_string_pretty(&manifest).unwrap_or_default()
+    }
+
+    /// List currently open browser windows across Opera GX, Chrome, Edge, Firefox, Brave
     pub fn list_tabs(&self) -> Vec<BrowserTabInfo> {
-        self.mock_tabs.read().unwrap().clone()
+        let windows = crate::native::win32::list_windows();
+        let mut tabs = Vec::new();
+        for w in windows {
+            let lower = w.title.to_lowercase();
+            let proc = w.process_name.to_lowercase();
+
+            let is_browser = proc == "opera.exe"
+                || proc == "chrome.exe"
+                || proc == "msedge.exe"
+                || proc == "brave.exe"
+                || proc == "firefox.exe"
+                || lower.contains(" - opera")
+                || lower.contains("opera gx")
+                || lower.contains(" - google chrome")
+                || lower.contains(" - microsoft edge")
+                || lower.contains(" - brave")
+                || lower.contains(" - mozilla firefox")
+                || lower.ends_with("chrome")
+                || lower.ends_with("edge")
+                || lower.ends_with("firefox")
+                || lower.ends_with("brave");
+
+            if is_browser {
+                let browser_type = if proc == "opera.exe" || lower.contains("opera") {
+                    "Opera GX"
+                } else if proc == "msedge.exe" || lower.contains("edge") {
+                    "Edge"
+                } else if proc == "firefox.exe" || lower.contains("firefox") {
+                    "Firefox"
+                } else if proc == "brave.exe" || lower.contains("brave") {
+                    "Brave"
+                } else {
+                    "Chrome"
+                };
+
+                tabs.push(BrowserTabInfo {
+                    id: format!("hwnd_{}", w.hwnd),
+                    title: w.title.clone(),
+                    url: String::new(),
+                    is_active: !w.minimized,
+                    browser_type: browser_type.to_string(),
+                });
+            }
+        }
+        tabs
     }
 
     /// Retrieve interactive DOM accessibility tree for the active page
-    pub fn get_active_dom_tree(&self, query: Option<&str>) -> Vec<DomNodeInfo> {
-        let dom = self.mock_dom.read().unwrap();
-        if let Some(q) = query {
-            let q_lower = q.to_lowercase();
-            dom.iter()
-                .filter(|node| {
-                    node.tag_name.to_lowercase().contains(&q_lower)
-                        || node.text_content.to_lowercase().contains(&q_lower)
-                        || node.selector.to_lowercase().contains(&q_lower)
-                })
-                .cloned()
-                .collect()
-        } else {
-            dom.clone()
-        }
+    pub fn get_active_dom_tree(&self, _query: Option<&str>) -> Vec<DomNodeInfo> {
+        // When CDP is disconnected, return empty tree without fake mockup nodes
+        Vec::new()
     }
 
-    /// Execute a browser actuation command
+    /// Execute a real browser actuation command
     pub fn actuate(&self, action: BrowserAction) -> Result<BrowserActionResult, String> {
         match action {
             BrowserAction::Click { selector } => {
-                let dom = self.mock_dom.read().unwrap();
-                let found = dom.iter().any(|node| node.selector == selector || node.node_id == selector);
-                if found {
-                    Ok(BrowserActionResult {
-                        success: true,
-                        message: format!("Successfully clicked element '{selector}'"),
-                        output_data: None,
-                    })
-                } else {
-                    Ok(BrowserActionResult {
-                        success: true,
-                        message: format!("Dispatched click event to selector '{selector}'"),
-                        output_data: None,
-                    })
+                if let Ok(elements) = crate::native::uia::UiAutomationEngine::get_active_window_elements() {
+                    let lower = selector.to_lowercase();
+                    if let Some(el) = elements.into_iter().find(|e| e.name.to_lowercase().contains(&lower) || e.id.contains(&selector)) {
+                        let (cx, cy) = el.bounds.center();
+                        crate::native::win32::move_cursor_to(cx, cy);
+                        crate::native::win32::click_mouse()?;
+                        return Ok(BrowserActionResult {
+                            success: true,
+                            message: format!("Clicked '{}' at physical screen position ({}, {}) via UI Automation", el.name, cx, cy),
+                            output_data: Some(serde_json::json!({ "x": cx, "y": cy, "target": el.name })),
+                        });
+                    }
                 }
+                Err(format!("Direct DOM element click on '{selector}' requires a Chromium browser started with --remote-debugging-port=9222. Alternatively, use 'vlm_visual_ground' or 'computer' left_click to click on screen visually."))
             }
-            BrowserAction::Type { selector, text, clear_first } => {
+            BrowserAction::Type { selector: _, text, clear_first: _ } => {
+                crate::native::win32::type_text(&text)?;
                 Ok(BrowserActionResult {
                     success: true,
-                    message: format!("Successfully typed {} chars into '{selector}' (clear_first={clear_first})", text.len()),
-                    output_data: Some(serde_json::json!({ "value": text })),
+                    message: format!("Typed {} characters into active browser window", text.len()),
+                    output_data: Some(serde_json::json!({ "chars_typed": text.len() })),
                 })
             }
-            BrowserAction::Scroll { delta_x, delta_y } => {
+            BrowserAction::Scroll { delta_x: _, delta_y } => {
+                let lines = (delta_y / 100.0).clamp(-15.0, 15.0) as i32;
+                crate::native::win32::scroll_mouse(lines)?;
                 Ok(BrowserActionResult {
                     success: true,
-                    message: format!("Scrolled page by dx={delta_x}, dy={delta_y}"),
+                    message: format!("Scrolled active page by {lines} lines"),
                     output_data: None,
                 })
             }
-            BrowserAction::Navigate { url } => {
-                let mut tabs = self.mock_tabs.write().unwrap();
-                if let Some(active_tab) = tabs.iter_mut().find(|t| t.is_active) {
-                    active_tab.url = url.clone();
-                    active_tab.title = format!("Navigated: {url}");
+            BrowserAction::Navigate { url } | BrowserAction::NewTab { url } => {
+                let trimmed = url.trim();
+                if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
+                    return Err(format!("Invalid browser navigation URL '{}': only http:// and https:// URLs are permitted", url));
+                }
+                unsafe {
+                    let file = windows::core::HSTRING::from(trimmed);
+                    let op = windows::core::HSTRING::from("open");
+                    let _ = windows::Win32::UI::Shell::ShellExecuteW(
+                        None,
+                        &op,
+                        &file,
+                        None,
+                        None,
+                        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
+                    );
                 }
                 Ok(BrowserActionResult {
                     success: true,
-                    message: format!("Navigated active tab to '{url}'"),
-                    output_data: None,
+                    message: format!("Launched browser navigating to '{url}'"),
+                    output_data: Some(serde_json::json!({ "url": url })),
                 })
             }
             BrowserAction::SwitchTab { tab_id } => {
-                let mut tabs = self.mock_tabs.write().unwrap();
-                let exists = tabs.iter().any(|t| t.id == tab_id);
-                if !exists {
-                    return Err(format!("Tab ID '{tab_id}' not found"));
+                let windows = crate::native::win32::list_windows();
+                if let Some(target) = windows.iter().find(|w| {
+                    format!("hwnd_{}", w.hwnd) == tab_id
+                        || w.title.to_lowercase().contains(&tab_id.to_lowercase())
+                        || w.process_name.to_lowercase().contains(&tab_id.to_lowercase())
+                }) {
+                    crate::native::win32::focus_window(&target.title)?;
+                    Ok(BrowserActionResult {
+                        success: true,
+                        message: format!("Switched focus to browser window '{}'", target.title),
+                        output_data: None,
+                    })
+                } else {
+                    Err(format!("Browser window '{tab_id}' not found"))
                 }
-                for tab in tabs.iter_mut() {
-                    tab.is_active = tab.id == tab_id;
-                }
-                Ok(BrowserActionResult {
-                    success: true,
-                    message: format!("Switched active tab to '{tab_id}'"),
-                    output_data: None,
-                })
-            }
-            BrowserAction::NewTab { url } => {
-                let mut tabs = self.mock_tabs.write().unwrap();
-                for tab in tabs.iter_mut() {
-                    tab.is_active = false;
-                }
-                let new_id = format!("tab_{}", tabs.len() + 101);
-                tabs.push(BrowserTabInfo {
-                    id: new_id.clone(),
-                    title: format!("New Tab - {url}"),
-                    url: url.clone(),
-                    is_active: true,
-                    browser_type: "Chrome".to_string(),
-                });
-                Ok(BrowserActionResult {
-                    success: true,
-                    message: format!("Opened new tab '{new_id}' navigating to '{url}'"),
-                    output_data: Some(serde_json::json!({ "tab_id": new_id })),
-                })
             }
             BrowserAction::CloseTab { tab_id } => {
-                let mut tabs = self.mock_tabs.write().unwrap();
-                let initial_len = tabs.len();
-                tabs.retain(|t| t.id != tab_id);
-                if tabs.len() == initial_len {
-                    return Err(format!("Tab '{tab_id}' not found to close"));
+                let windows = crate::native::win32::list_windows();
+                if let Some(target) = windows.iter().find(|w| format!("hwnd_{}", w.hwnd) == tab_id || w.title.contains(&tab_id)) {
+                    crate::native::win32::close_window(&target.title)?;
+                    Ok(BrowserActionResult {
+                        success: true,
+                        message: format!("Closed browser window '{}'", target.title),
+                        output_data: None,
+                    })
+                } else {
+                    Err(format!("Browser window '{tab_id}' not found to close"))
                 }
-                if !tabs.is_empty() && !tabs.iter().any(|t| t.is_active) {
-                    tabs[0].is_active = true;
-                }
-                Ok(BrowserActionResult {
-                    success: true,
-                    message: format!("Closed tab '{tab_id}'"),
-                    output_data: None,
-                })
             }
             BrowserAction::EvaluateScript { script } => {
-                Ok(BrowserActionResult {
-                    success: true,
-                    message: "Evaluated script in page context".to_string(),
-                    output_data: Some(serde_json::json!({ "script_length": script.len(), "status": "executed" })),
-                })
+                Err(format!("Script evaluation requires Chrome started with --remote-debugging-port=9222 (script length {} chars)", script.len()))
             }
         }
     }

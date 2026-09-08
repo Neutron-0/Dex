@@ -1,0 +1,336 @@
+//! Native Local REST & Event Bridge
+//!
+//! Provides a local HTTP server on 127.0.0.1:32123 for external CLI, scripts,
+//! and webhook integrations to interact with Dex directly.
+
+use std::sync::Arc;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use serde_json::{json, Value};
+use crate::engine::ExecutionRuntime;
+
+pub struct LocalBridgeServer {
+    port: u16,
+    runtime: Arc<ExecutionRuntime>,
+    auth_token: Arc<String>,
+}
+
+fn get_or_create_bridge_token() -> String {
+    if let Some(data_dir) = dirs::data_dir() {
+        let dex_dir = data_dir.join("Dex");
+        let path = dex_dir.join("bridge.token");
+        if path.exists() {
+            if let Ok(tok) = std::fs::read_to_string(&path) {
+                let trimmed = tok.trim().to_string();
+                if trimmed.len() >= 16 {
+                    return trimmed;
+                }
+            }
+        }
+        let new_token = format!("dex_{}", uuid::Uuid::new_v4().to_string().replace('-', ""));
+        let _ = std::fs::create_dir_all(&dex_dir);
+        let _ = std::fs::write(&path, &new_token);
+        return new_token;
+    }
+    format!("dex_{}", uuid::Uuid::new_v4().to_string().replace('-', ""))
+}
+
+impl LocalBridgeServer {
+    pub fn new(runtime: Arc<ExecutionRuntime>) -> Self {
+        let auth_token = Arc::new(get_or_create_bridge_token());
+        Self {
+            port: 32123,
+            runtime,
+            auth_token,
+        }
+    }
+
+    pub fn start(self) {
+        std::thread::Builder::new()
+            .name("dex-local-bridge".into())
+            .spawn(move || {
+                let rt = match tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                {
+                    Ok(rt) => rt,
+                    Err(e) => {
+                        eprintln!("LocalBridgeServer: Failed to create tokio runtime: {}", e);
+                        return;
+                    }
+                };
+
+                rt.block_on(async move {
+                    let addr = format!("127.0.0.1:{}", self.port);
+                    let listener = match TcpListener::bind(&addr).await {
+                        Ok(l) => l,
+                        Err(e) => {
+                            eprintln!("LocalBridgeServer: Failed to bind to {}: {}", addr, e);
+                            return;
+                        }
+                    };
+
+                    while let Ok((mut socket, _)) = listener.accept().await {
+                        let runtime = self.runtime.clone();
+                        let token = self.auth_token.clone();
+                        tokio::spawn(async move {
+                            let mut buffer = [0u8; 8192];
+                            let n = match socket.read(&mut buffer).await {
+                                Ok(n) if n > 0 => n,
+                                _ => return,
+                            };
+
+                            let req_str = String::from_utf8_lossy(&buffer[..n]);
+                            let (status, allowed_origin, body) = handle_request(&req_str, &runtime, &token).await;
+
+                            let cors_headers = if let Some(ref o) = allowed_origin {
+                                format!(
+                                    "Access-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Dex-Auth\r\n",
+                                    o
+                                )
+                            } else {
+                                String::new()
+                            };
+
+                            let response = format!(
+                                "HTTP/1.1 {}\r\nContent-Type: application/json\r\n{}Content-Length: {}\r\n\r\n{}",
+                                status,
+                                cors_headers,
+                                body.len(),
+                                body
+                            );
+
+                            let _ = socket.write_all(response.as_bytes()).await;
+                        });
+                    }
+                });
+            })
+            .expect("Failed to spawn dex-local-bridge thread");
+    }
+}
+
+async fn handle_request(
+    req: &str,
+    runtime: &Arc<ExecutionRuntime>,
+    expected_token: &str,
+) -> (&'static str, Option<String>, String) {
+    let mut lines = req.lines();
+    let first_line = match lines.next() {
+        Some(l) => l,
+        None => return ("400 Bad Request", None, json!({"error": "Empty request"}).to_string()),
+    };
+
+    let parts: Vec<&str> = first_line.split_whitespace().collect();
+    if parts.len() < 2 {
+        return ("400 Bad Request", None, json!({"error": "Invalid HTTP request line"}).to_string());
+    }
+
+    let method = parts[0];
+    let path = parts[1];
+
+    // Parse HTTP headers
+    let mut origin: Option<String> = None;
+    let mut auth_header: Option<String> = None;
+
+    for line in lines {
+        if line.is_empty() || line == "\r" {
+            break;
+        }
+        if let Some((k, v)) = line.split_once(':') {
+            let key = k.trim().to_ascii_lowercase();
+            let val = v.trim().to_string();
+            if key == "origin" {
+                origin = Some(val);
+            } else if key == "authorization" || key == "x-dex-auth" {
+                auth_header = Some(val);
+            }
+        }
+    }
+
+    // Validate origin: only trusted local/Tauri origins are accepted
+    let allowed_origin = if let Some(ref o) = origin {
+        let o_lower = o.to_ascii_lowercase();
+        if o_lower.starts_with("http://localhost")
+            || o_lower.starts_with("http://127.0.0.1")
+            || o_lower.starts_with("tauri://")
+            || o_lower.starts_with("https://tauri.")
+            || o_lower.starts_with("http://tauri.")
+        {
+            Some(o.clone())
+        } else {
+            return (
+                "403 Forbidden",
+                None,
+                json!({"error": "Cross-origin requests from untrusted origins are blocked"}).to_string(),
+            );
+        }
+    } else {
+        None
+    };
+
+    if method == "OPTIONS" {
+        return ("200 OK", allowed_origin, json!({"ok": true}).to_string());
+    }
+
+    // Authenticate sensitive API endpoints
+    if path != "/health" {
+        let is_authorized = if let Some(ref auth) = auth_header {
+            let provided = if let Some(stripped) = auth.strip_prefix("Bearer ") {
+                stripped.trim()
+            } else {
+                auth.trim()
+            };
+            provided == expected_token
+        } else {
+            false
+        };
+
+        if !is_authorized {
+            return (
+                "401 Unauthorized",
+                allowed_origin,
+                json!({
+                    "error": "Unauthorized: missing or invalid token. Provide 'X-Dex-Auth: <token>' or 'Authorization: Bearer <token>' header. Find your bridge token in AppData/Dex/bridge.token."
+                }).to_string(),
+            );
+        }
+    }
+
+    let body_str = if let Some(idx) = req.find("\r\n\r\n") {
+        &req[idx + 4..]
+    } else if let Some(idx) = req.find("\n\n") {
+        &req[idx + 2..]
+    } else {
+        ""
+    };
+
+    let body_json: Value = serde_json::from_str(body_str.trim()).unwrap_or(Value::Null);
+
+    let (status, body) = match (method, path) {
+        ("GET", "/health") => (
+            "200 OK",
+            json!({
+                "status": "ok",
+                "app": "Dex",
+                "version": "0.3.0",
+                "platform": "windows"
+            }).to_string(),
+        ),
+
+        ("GET", "/api/status") => {
+            let stats = crate::native::win32::get_system_stats();
+            (
+                "200 OK",
+                json!({
+                    "cpu_usage_pct": stats.cpu_usage_pct,
+                    "memory_used_mb": stats.memory_used_mb,
+                    "memory_total_mb": stats.memory_total_mb,
+                    "battery_pct": stats.battery_pct,
+                    "cpu_temp_c": stats.cpu_temp_c,
+                }).to_string(),
+            )
+        }
+
+        ("GET", "/api/screenshot") => {
+            match crate::native::screen_capture::capture_active_window_jpeg_base64() {
+                Ok((b64, len, x, y, w, h)) => (
+                    "200 OK",
+                    json!({
+                        "base64_jpeg": b64,
+                        "bytes": len,
+                        "window_rect": { "x": x, "y": y, "width": w, "height": h }
+                    }).to_string(),
+                ),
+                Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+            }
+        }
+
+        ("POST", "/api/goal") => {
+            let goal = body_json.get("goal").and_then(|v| v.as_str()).unwrap_or("");
+            if goal.is_empty() {
+                ("400 Bad Request", json!({"error": "Missing 'goal' in request body"}).to_string())
+            } else {
+                match runtime.start_execution(goal.to_string()).await {
+                    Ok(execution_id) => (
+                        "200 OK",
+                        json!({
+                            "execution_id": execution_id,
+                            "status": "started",
+                            "goal": goal
+                        }).to_string(),
+                    ),
+                    Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+                }
+            }
+        }
+
+        ("POST", "/api/click") => {
+            let x = body_json.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let y = body_json.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let background = body_json.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
+
+            let res = if background {
+                crate::tools::computer::ComputerTool::background_click(x, y)
+            } else {
+                crate::native::win32::move_cursor_to(x, y);
+                crate::tools::computer::ComputerTool::background_click(x, y)
+            };
+
+            match res {
+                Ok(()) => (
+                    "200 OK",
+                    json!({"success": true, "x": x, "y": y, "background": background}).to_string(),
+                ),
+                Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+            }
+        }
+
+        ("POST", "/api/type") => {
+            let text = body_json.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            match crate::native::win32::type_text(text) {
+                Ok(()) => ("200 OK", json!({"success": true, "typed_chars": text.len()}).to_string()),
+                Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+            }
+        }
+
+        ("POST", "/api/hotkey") => {
+            let combination = body_json.get("combination").and_then(|v| v.as_str()).unwrap_or("");
+            match crate::native::win32::send_hotkey(combination) {
+                Ok(()) => ("200 OK", json!({"success": true, "hotkey": combination}).to_string()),
+                Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+            }
+        }
+
+        ("POST", "/api/cursor") => {
+            let x = body_json.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let y = body_json.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let label = body_json.get("label").and_then(|v| v.as_str());
+            crate::native::overlay_events::emit_overlay_point(x, y, label);
+            crate::native::win32::move_cursor_to(x, y);
+            ("200 OK", json!({"success": true, "x": x, "y": y}).to_string())
+        }
+
+        ("POST", "/api/rect") => {
+            let x = body_json.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let y = body_json.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            let width = body_json.get("width").and_then(|v| v.as_i64()).unwrap_or(100) as i32;
+            let height = body_json.get("height").and_then(|v| v.as_i64()).unwrap_or(50) as i32;
+            let label = body_json.get("label").and_then(|v| v.as_str()).unwrap_or("target");
+            crate::native::overlay_events::emit_overlay_highlight(x, y, width, height, Some(label));
+            ("200 OK", json!({"success": true, "x": x, "y": y, "width": width, "height": height}).to_string())
+        }
+
+            ("POST", "/api/app") => {
+            let app = body_json.get("app").and_then(|v| v.as_str()).unwrap_or("");
+            match crate::native::win32::launch_app(app) {
+                Ok(msg) => ("200 OK", json!({"success": true, "message": msg}).to_string()),
+                Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+            }
+        }
+
+        _ => ("404 Not Found", json!({"error": format!("Route not found: {} {}", method, path)}).to_string()),
+    };
+
+    (status, allowed_origin, body)
+}

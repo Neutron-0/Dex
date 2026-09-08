@@ -1,9 +1,12 @@
 //! Win32 System & Window Integration, Universal App Launcher, and Input Actuation
 
-use windows::Win32::Foundation::{BOOL, HWND, LPARAM};
+use windows::Win32::Foundation::{BOOL, HWND, LPARAM, CloseHandle};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowTextW, IsIconic, IsWindowVisible, PostMessageW,
+    EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW,
     SetCursorPos, SetForegroundWindow, ShowWindow, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE,
+};
+use windows::Win32::System::Threading::{
+    OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_FORMAT, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     mouse_event, SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP,
@@ -13,7 +16,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 };
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
-use windows::core::HSTRING;
+use windows::core::{HSTRING, PWSTR};
 use sysinfo::{Components, System};
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -21,6 +24,8 @@ pub struct WindowInfo {
     pub title: String,
     pub hwnd: isize,
     pub minimized: bool,
+    pub process_name: String,
+    pub pid: u32,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -55,10 +60,34 @@ unsafe extern "system" fn enum_window_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         if n > 0 {
             let title = String::from_utf16_lossy(&buf[..n as usize]).trim().to_string();
             if !title.is_empty() && !is_own_title(&title) {
+                let mut pid: u32 = 0;
+                let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                let mut process_name = String::new();
+                if pid > 0 {
+                    if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+                        let mut img_buf = [0u16; 512];
+                        let mut img_len = img_buf.len() as u32;
+                        if QueryFullProcessImageNameW(
+                            handle,
+                            PROCESS_NAME_FORMAT(0),
+                            PWSTR(img_buf.as_mut_ptr()),
+                            &mut img_len,
+                        ).is_ok() {
+                            let full_path = String::from_utf16_lossy(&img_buf[..img_len as usize]);
+                            if let Some(file_name) = std::path::Path::new(&full_path).file_name().and_then(|n| n.to_str()) {
+                                process_name = file_name.to_string();
+                            }
+                        }
+                        let _ = CloseHandle(handle);
+                    }
+                }
+
                 list.push(WindowInfo {
                     minimized: IsIconic(hwnd).as_bool(),
                     hwnd: hwnd.0 as isize,
                     title,
+                    process_name,
+                    pid,
                 });
             }
         }
@@ -67,11 +96,44 @@ unsafe extern "system" fn enum_window_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
 }
 
 pub fn find_window_by_title(query: &str) -> Option<isize> {
+    find_window_by_query(query)
+}
+
+pub fn find_window_by_query(query: &str) -> Option<isize> {
     let q = query.trim().to_ascii_lowercase();
-    list_windows()
-        .into_iter()
-        .find(|w| w.title.to_ascii_lowercase().contains(&q))
-        .map(|w| w.hwnd)
+    let windows = list_windows();
+
+    // 1. Exact title match
+    if let Some(w) = windows.iter().find(|w| w.title.to_ascii_lowercase() == q) {
+        return Some(w.hwnd);
+    }
+
+    // 2. Substring in title
+    if let Some(w) = windows.iter().find(|w| w.title.to_ascii_lowercase().contains(&q)) {
+        return Some(w.hwnd);
+    }
+
+    // 3. Process alias match (e.g. "opera", "opera gx" -> "opera.exe")
+    let target_proc = match q.as_str() {
+        "opera" | "opera gx" | "operagx" | "opera-gx" => "opera.exe",
+        "chrome" | "google chrome" => "chrome.exe",
+        "edge" | "microsoft edge" => "msedge.exe",
+        "brave" => "brave.exe",
+        "firefox" => "firefox.exe",
+        "code" | "vscode" | "vs code" => "code.exe",
+        "spotify" => "spotify.exe",
+        "discord" => "discord.exe",
+        _ => "",
+    };
+
+    if !target_proc.is_empty() {
+        if let Some(w) = windows.iter().find(|w| w.process_name.eq_ignore_ascii_case(target_proc)) {
+            return Some(w.hwnd);
+        }
+    }
+
+    // 4. Substring in process name
+    windows.iter().find(|w| w.process_name.to_ascii_lowercase().contains(&q)).map(|w| w.hwnd)
 }
 
 pub fn focus_window(title: &str) -> Result<(), String> {
@@ -109,6 +171,49 @@ pub fn close_window(title: &str) -> Result<(), String> {
         let _ = PostMessageW(HWND(hwnd as *mut _), WM_CLOSE, None, None);
     }
     Ok(())
+}
+
+/// Check if a process is running with elevated administrator privileges
+pub fn is_process_elevated(pid: u32) -> bool {
+    unsafe {
+        use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+        use windows::Win32::System::Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION};
+        if let Ok(h_proc) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let mut h_token = windows::Win32::Foundation::HANDLE::default();
+            if OpenProcessToken(h_proc, TOKEN_QUERY, &mut h_token).is_ok() {
+                let mut elevation = TOKEN_ELEVATION::default();
+                let mut ret_len = 0u32;
+                let ok = GetTokenInformation(
+                    h_token,
+                    TokenElevation,
+                    Some(&mut elevation as *mut _ as *mut _),
+                    std::mem::size_of::<TOKEN_ELEVATION>() as u32,
+                    &mut ret_len,
+                );
+                let _ = CloseHandle(h_token);
+                let _ = CloseHandle(h_proc);
+                if ok.is_ok() {
+                    return elevation.TokenIsElevated != 0;
+                }
+            } else {
+                let _ = CloseHandle(h_proc);
+            }
+        }
+    }
+    false
+}
+
+/// Check if a window's owning process is elevated
+pub fn is_window_elevated(hwnd: isize) -> bool {
+    let mut pid = 0u32;
+    unsafe {
+        GetWindowThreadProcessId(HWND(hwnd as *mut _), Some(&mut pid));
+    }
+    if pid > 0 {
+        is_process_elevated(pid)
+    } else {
+        false
+    }
 }
 
 static SYSTEM_MONITOR: std::sync::Mutex<Option<System>> = std::sync::Mutex::new(None);
@@ -313,32 +418,124 @@ pub fn send_hotkey(combination: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Set mouse cursor coordinates
+pub fn move_cursor_to(x: i32, y: i32) {
+    unsafe {
+        let _ = SetCursorPos(x, y);
+    }
+}
+
+
+/// Dynamically locates the installation path of popular browsers on Windows
+pub fn resolve_browser_path(browser: &str) -> Option<std::path::PathBuf> {
+    let lower = browser.to_lowercase();
+    let local_app_data = std::env::var("LOCALAPPDATA").ok();
+    let program_files = std::env::var("ProgramFiles").ok();
+    let program_files_x86 = std::env::var("ProgramFiles(x86)").ok();
+
+    if lower.contains("opera") {
+        let mut candidates = Vec::new();
+        if let Some(ref lad) = local_app_data {
+            candidates.push(std::path::PathBuf::from(lad).join(r"Programs\Opera GX\opera.exe"));
+            candidates.push(std::path::PathBuf::from(lad).join(r"Programs\Opera GX\launcher.exe"));
+            candidates.push(std::path::PathBuf::from(lad).join(r"Programs\Opera\opera.exe"));
+            candidates.push(std::path::PathBuf::from(lad).join(r"Programs\Opera\launcher.exe"));
+        }
+        if let Some(ref pf) = program_files {
+            candidates.push(std::path::PathBuf::from(pf).join(r"Opera GX\opera.exe"));
+            candidates.push(std::path::PathBuf::from(pf).join(r"Opera\opera.exe"));
+        }
+        if let Some(ref pfx) = program_files_x86 {
+            candidates.push(std::path::PathBuf::from(pfx).join(r"Opera GX\opera.exe"));
+            candidates.push(std::path::PathBuf::from(pfx).join(r"Opera\opera.exe"));
+        }
+        for path in candidates {
+            if path.exists() {
+                return Some(path);
+            }
+        }
+    } else if lower.contains("brave") {
+        let mut candidates = Vec::new();
+        if let Some(ref lad) = local_app_data {
+            candidates.push(std::path::PathBuf::from(lad).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"));
+        }
+        if let Some(ref pf) = program_files {
+            candidates.push(std::path::PathBuf::from(pf).join(r"BraveSoftware\Brave-Browser\Application\brave.exe"));
+        }
+        for path in candidates {
+            if path.exists() {
+                return Some(path);
+            }
+        }
+    } else if lower.contains("chrome") {
+        let mut candidates = Vec::new();
+        if let Some(ref pf) = program_files {
+            candidates.push(std::path::PathBuf::from(pf).join(r"Google\Chrome\Application\chrome.exe"));
+        }
+        if let Some(ref pfx) = program_files_x86 {
+            candidates.push(std::path::PathBuf::from(pfx).join(r"Google\Chrome\Application\chrome.exe"));
+        }
+        if let Some(ref lad) = local_app_data {
+            candidates.push(std::path::PathBuf::from(lad).join(r"Google\Chrome\Application\chrome.exe"));
+        }
+        for path in candidates {
+            if path.exists() {
+                return Some(path);
+            }
+        }
+    } else if lower.contains("edge") {
+        let mut candidates = Vec::new();
+        if let Some(ref pf) = program_files {
+            candidates.push(std::path::PathBuf::from(pf).join(r"Microsoft\Edge\Application\msedge.exe"));
+        }
+        if let Some(ref pfx) = program_files_x86 {
+            candidates.push(std::path::PathBuf::from(pfx).join(r"Microsoft\Edge\Application\msedge.exe"));
+        }
+        for path in candidates {
+            if path.exists() {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
 /// Universal App Launcher: Launches ANY Windows application by alias, executable name, or Start Menu shortcut
 pub fn launch_app(app_name: &str) -> Result<String, String> {
     let lower = app_name.trim().to_lowercase();
 
     // 1. Direct system protocol / alias shortcuts
     let target_cmd = match lower.as_str() {
-        "spotify" => "spotify.exe",
-        "steam" => "steam.exe",
-        "discord" => "discord.exe",
-        "chrome" | "google chrome" => "chrome.exe",
-        "edge" | "microsoft edge" => "msedge.exe",
-        "firefox" => "firefox.exe",
-        "vscode" | "vs code" | "visual studio code" | "code" => "code.cmd",
-        "notepad" => "notepad.exe",
-        "calculator" | "calc" => "calc.exe",
-        "terminal" | "windows terminal" | "wt" => "wt.exe",
-        "explorer" | "file explorer" | "files" => "explorer.exe",
-        "taskmgr" | "task manager" => "taskmgr.exe",
-        "settings" | "windows settings" => "ms-settings:",
-        _ => app_name,
+        "spotify" => "spotify.exe".to_string(),
+        "steam" => "steam.exe".to_string(),
+        "discord" => "discord.exe".to_string(),
+        "chrome" | "google chrome" => {
+            resolve_browser_path("chrome").map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "chrome.exe".to_string())
+        }
+        "edge" | "microsoft edge" => {
+            resolve_browser_path("edge").map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "msedge.exe".to_string())
+        }
+        "opera" | "opera gx" | "operagx" | "opera-gx" => {
+            resolve_browser_path("opera").map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "opera.exe".to_string())
+        }
+        "brave" | "brave browser" => {
+            resolve_browser_path("brave").map(|p| p.to_string_lossy().to_string()).unwrap_or_else(|| "brave.exe".to_string())
+        }
+        "firefox" | "mozilla firefox" => "firefox.exe".to_string(),
+        "vscode" | "vs code" | "visual studio code" | "code" => "code.cmd".to_string(),
+        "notepad" => "notepad.exe".to_string(),
+        "calculator" | "calc" => "calc.exe".to_string(),
+        "terminal" | "windows terminal" | "wt" => "wt.exe".to_string(),
+        "explorer" | "file explorer" | "files" => "explorer.exe".to_string(),
+        "taskmgr" | "task manager" => "taskmgr.exe".to_string(),
+        "settings" | "windows settings" => "ms-settings:".to_string(),
+        _ => app_name.to_string(),
     };
 
     // 2. If it's a protocol (e.g. ms-settings:), use ShellExecuteW
     if target_cmd.contains(':') {
         unsafe {
-            let file = HSTRING::from(target_cmd);
+            let file = HSTRING::from(&target_cmd);
             let op = HSTRING::from("open");
             let _ = ShellExecuteW(None, &op, &file, None, None, SW_SHOWNORMAL);
         }
@@ -346,7 +543,7 @@ pub fn launch_app(app_name: &str) -> Result<String, String> {
     }
 
     // 3. Try standard process spawn
-    if std::process::Command::new(target_cmd).spawn().is_ok() {
+    if std::process::Command::new(&target_cmd).spawn().is_ok() {
         return Ok(format!("Launched {app_name}"));
     }
 
@@ -360,10 +557,12 @@ pub fn launch_app(app_name: &str) -> Result<String, String> {
         return Ok(format!("Launched {app_name} from Start Menu"));
     }
 
-    // 5. Fallback to cmd /C start
-    let _ = std::process::Command::new("cmd")
-        .args(["/C", "start", "", target_cmd])
-        .spawn();
+    // 5. Fallback via ShellExecuteW to launch application association safely
+    unsafe {
+        let file = HSTRING::from(&target_cmd);
+        let op = HSTRING::from("open");
+        let _ = ShellExecuteW(None, &op, &file, None, None, SW_SHOWNORMAL);
+    }
 
     Ok(format!("Initiated launch of {app_name}"))
 }
@@ -401,4 +600,39 @@ fn find_start_menu_shortcut(query: &str) -> Option<std::path::PathBuf> {
         }
     }
     None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_resolve_opera_browser_path() {
+        let path = resolve_browser_path("opera");
+        println!("Resolved opera path: {:?}", path);
+        if let Some(p) = path {
+            assert!(p.exists());
+            let s = p.to_string_lossy().to_lowercase();
+            assert!(s.contains("opera"));
+        }
+    }
+
+    #[test]
+    fn test_list_windows_has_process_names() {
+        let windows = list_windows();
+        println!("Found {} windows", windows.len());
+        for w in &windows {
+            println!("HWND: {}, Title: '{}', Proc: '{}'", w.hwnd, w.title, w.process_name);
+        }
+        if !windows.is_empty() {
+            let has_proc = windows.iter().any(|w| !w.process_name.is_empty());
+            assert!(has_proc, "Expected at least one window to have an identified process name");
+        }
+    }
+
+    #[test]
+    fn test_find_window_by_query_opera() {
+        let found = find_window_by_query("opera");
+        println!("find_window_by_query('opera'): {:?}", found);
+    }
 }

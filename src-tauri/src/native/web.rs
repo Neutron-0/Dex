@@ -30,6 +30,10 @@ pub async fn web_search(query: &str) -> Result<String, String> {
         return Err("Search query cannot be empty".into());
     }
 
+    let gate = crate::privacy::PrivacyGate::new();
+    gate.validate_egress(clean_query, "https://html.duckduckgo.com")
+        .map_err(|e| format!("Privacy policy blocked web search: {e}"))?;
+
     let items = search_multi_engine(clean_query).await;
     if items.is_empty() {
         // Fallback to LLM direct web synthesis so we never return empty or fail
@@ -277,6 +281,15 @@ async fn search_bing_html(query: &str) -> Result<Vec<SearchResultItem>, String> 
 }
 
 pub async fn fetch_url(url: &str) -> Result<String, String> {
+    let clean_url = url.trim();
+    if !clean_url.starts_with("http://") && !clean_url.starts_with("https://") {
+        return Err("Invalid URL: only http:// and https:// URLs are supported".to_string());
+    }
+
+    let gate = crate::privacy::PrivacyGate::new();
+    gate.validate_egress(clean_url, clean_url)
+        .map_err(|e| format!("Privacy policy blocked web request: {e}"))?;
+
     let client = reqwest::Client::builder()
         .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
         .timeout(std::time::Duration::from_secs(8))

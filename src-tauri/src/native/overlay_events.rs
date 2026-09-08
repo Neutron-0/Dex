@@ -1,0 +1,34 @@
+﻿//! Native Overlay Event Dispatcher
+//!
+//! Emits visual cursor pointers, element highlights, and HUD indicators to the transparent overlay window.
+
+use std::sync::OnceLock;
+use tauri::Emitter;
+
+pub static APP_HANDLE: OnceLock<tauri::AppHandle> = OnceLock::new();
+
+pub fn init_app_handle(handle: tauri::AppHandle) {
+    let _ = APP_HANDLE.set(handle);
+}
+
+pub fn emit_overlay_point(x: i32, y: i32, label: Option<&str>) {
+    if let Some(app) = APP_HANDLE.get() {
+        let _ = app.emit("overlay:point", serde_json::json!({
+            "x": x,
+            "y": y,
+            "label": label.unwrap_or("Target")
+        }));
+    }
+}
+
+pub fn emit_overlay_highlight(x: i32, y: i32, width: i32, height: i32, label: Option<&str>) {
+    if let Some(app) = APP_HANDLE.get() {
+        let _ = app.emit("overlay:highlight", serde_json::json!({
+            "x": x,
+            "y": y,
+            "width": width,
+            "height": height,
+            "label": label.unwrap_or("Element")
+        }));
+    }
+}

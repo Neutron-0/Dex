@@ -5,18 +5,18 @@ use dex_lib::tools::vlm::{VlmDescribeScreenTool, VlmVisualGroundTool};
 use dex_lib::tools::Tool;
 use serde_json::json;
 
-#[test]
-fn test_vlm_perception_engine_grounding_lifecycle() {
+#[tokio::test]
+async fn test_vlm_perception_engine_grounding_lifecycle() {
     let engine = VlmPerceptionEngine::new();
 
     // 1. Ground generic element
-    let grounded = engine.ground_element("search input").unwrap();
+    let grounded = engine.ground_element("search input").await.unwrap();
     assert!(grounded.screen_x >= 0);
     assert!(grounded.screen_y >= 0);
-    assert!(grounded.confidence > 0.5);
+    assert!(grounded.confidence >= 0.5);
 
     // 2. Describe screen
-    let summary = engine.describe_screen();
+    let summary = engine.describe_screen().await;
     assert!(!summary.high_level_description.is_empty());
     assert!(!summary.suggested_actions.is_empty());
 }
