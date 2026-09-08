@@ -49,9 +49,18 @@ export const App: React.FC = () => {
           if (win.label === 'widget') {
             document.documentElement.classList.add('widget-window');
             document.body.classList.add('widget-window');
+            document.documentElement.classList.remove('overlay-window');
+            document.body.classList.remove('overlay-window');
+          } else if (win.label === 'overlay') {
+            document.documentElement.classList.add('overlay-window');
+            document.body.classList.add('overlay-window');
+            document.documentElement.classList.remove('widget-window');
+            document.body.classList.remove('widget-window');
           } else {
             document.documentElement.classList.remove('widget-window');
             document.body.classList.remove('widget-window');
+            document.documentElement.classList.remove('overlay-window');
+            document.body.classList.remove('overlay-window');
           }
         } catch (e) {
           console.warn('Failed to get current window label:', e);
@@ -63,6 +72,9 @@ export const App: React.FC = () => {
         if (requested === 'widget') {
           document.documentElement.classList.add('widget-window');
           document.body.classList.add('widget-window');
+        } else if (requested === 'overlay') {
+          document.documentElement.classList.add('overlay-window');
+          document.body.classList.add('overlay-window');
         }
       }
       setIsReady(true);
@@ -208,6 +220,14 @@ export const App: React.FC = () => {
     return (
       <div className="w-full h-full flex items-center justify-center bg-transparent overflow-hidden">
         <FloatingWidget />
+      </div>
+    );
+  }
+
+  if (windowLabel === 'overlay') {
+    return (
+      <div className="w-screen h-screen bg-transparent pointer-events-none overflow-hidden select-none">
+        <SomOverlay />
       </div>
     );
   }

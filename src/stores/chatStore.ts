@@ -108,52 +108,84 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
       case 'StepStarted': {
         set({
-          messages: messages.map((m) =>
-            m.executionId === payload.execution_id
-              ? {
-                  ...m,
-                  steps: (m.steps || []).map((s) =>
-                    s.stepNumber === payload.step_number ? { ...s, status: 'executing' } : s
-                  ),
-                }
-              : m
-          ),
+          messages: messages.map((m) => {
+            if (m.executionId !== payload.execution_id) return m;
+            const existingSteps = m.steps || [];
+            const stepExists = existingSteps.some((s) => s.stepNumber === payload.step_number);
+            const steps = stepExists
+              ? existingSteps.map((s) =>
+                  s.stepNumber === payload.step_number
+                    ? { ...s, status: 'executing', intent: payload.intent, toolName: payload.tool_name }
+                    : s
+                )
+              : [
+                  ...existingSteps,
+                  {
+                    stepNumber: payload.step_number,
+                    intent: payload.intent,
+                    toolName: payload.tool_name,
+                    status: 'executing',
+                    observation: null,
+                  },
+                ];
+            return { ...m, steps };
+          }),
         });
         break;
       }
 
       case 'StepCompleted': {
         set({
-          messages: messages.map((m) =>
-            m.executionId === payload.execution_id
-              ? {
-                  ...m,
-                  steps: (m.steps || []).map((s) =>
-                    s.stepNumber === payload.step_number
-                      ? { ...s, status: 'success', observation: payload.observation_summary }
-                      : s
-                  ),
-                }
-              : m
-          ),
+          messages: messages.map((m) => {
+            if (m.executionId !== payload.execution_id) return m;
+            const existingSteps = m.steps || [];
+            const stepExists = existingSteps.some((s) => s.stepNumber === payload.step_number);
+            const steps = stepExists
+              ? existingSteps.map((s) =>
+                  s.stepNumber === payload.step_number
+                    ? { ...s, status: 'success', observation: payload.observation_summary }
+                    : s
+                )
+              : [
+                  ...existingSteps,
+                  {
+                    stepNumber: payload.step_number,
+                    intent: `Step ${payload.step_number}`,
+                    toolName: null,
+                    status: 'success',
+                    observation: payload.observation_summary,
+                  },
+                ];
+            return { ...m, steps };
+          }),
         });
         break;
       }
 
       case 'StepFailed': {
         set({
-          messages: messages.map((m) =>
-            m.executionId === payload.execution_id
-              ? {
-                  ...m,
-                  steps: (m.steps || []).map((s) =>
-                    s.stepNumber === payload.step_number
-                      ? { ...s, status: 'failed', observation: payload.error }
-                      : s
-                  ),
-                }
-              : m
-          ),
+          messages: messages.map((m) => {
+            if (m.executionId !== payload.execution_id) return m;
+            const existingSteps = m.steps || [];
+            const stepExists = existingSteps.some((s) => s.stepNumber === payload.step_number);
+            const steps = stepExists
+              ? existingSteps.map((s) =>
+                  s.stepNumber === payload.step_number
+                    ? { ...s, status: 'failed', observation: payload.error }
+                    : s
+                )
+              : [
+                  ...existingSteps,
+                  {
+                    stepNumber: payload.step_number,
+                    intent: `Step ${payload.step_number}`,
+                    toolName: null,
+                    status: 'failed',
+                    observation: payload.error,
+                  },
+                ];
+            return { ...m, steps };
+          }),
         });
         break;
       }
@@ -178,32 +210,60 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       }
 
       case 'ExecutionCompleted': {
-        set({
-          messages: messages.map((m) =>
-            m.executionId === payload.execution_id
-              ? {
-                  ...m,
-                  content: payload.final_answer,
-                  status: 'completed',
-                }
-              : m
-          ),
-        });
+        const found = messages.some((m) => m.executionId === payload.execution_id);
+        if (found) {
+          set({
+            messages: messages.map((m) =>
+              m.executionId === payload.execution_id
+                ? {
+                    ...m,
+                    content: payload.final_answer,
+                    status: 'completed',
+                  }
+                : m
+            ),
+          });
+        } else {
+          const newMsg: ChatMessage = {
+            id: uuid(),
+            role: 'assistant',
+            content: payload.final_answer,
+            timestamp: payload.timestamp_ms || Date.now(),
+            executionId: payload.execution_id,
+            status: 'completed',
+            steps: [],
+          };
+          set({ messages: [...messages, newMsg] });
+        }
         break;
       }
 
       case 'ExecutionFailed': {
-        set({
-          messages: messages.map((m) =>
-            m.executionId === payload.execution_id
-              ? {
-                  ...m,
-                  content: `Execution failed: ${payload.error}`,
-                  status: 'failed',
-                }
-              : m
-          ),
-        });
+        const found = messages.some((m) => m.executionId === payload.execution_id);
+        if (found) {
+          set({
+            messages: messages.map((m) =>
+              m.executionId === payload.execution_id
+                ? {
+                    ...m,
+                    content: m.content || `Execution failed: ${payload.error}`,
+                    status: 'failed',
+                  }
+                : m
+            ),
+          });
+        } else {
+          const newMsg: ChatMessage = {
+            id: uuid(),
+            role: 'assistant',
+            content: `Execution failed: ${payload.error}`,
+            timestamp: payload.timestamp_ms || Date.now(),
+            executionId: payload.execution_id,
+            status: 'failed',
+            steps: [],
+          };
+          set({ messages: [...messages, newMsg] });
+        }
         break;
       }
     }

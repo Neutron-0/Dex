@@ -1,22 +1,27 @@
-// Master Application Layout with Split View Support
-
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { Sidebar, TabType } from './Sidebar';
 import { ChatView } from '../features/chat/ChatView';
 import { ExecutionGraph } from '../features/graph/ExecutionGraph';
-import { ActivityTimeline } from '../features/timeline/ActivityTimeline';
-import { AgentMonitorView } from '../features/agents/AgentMonitorView';
-import { ContextInspectorView } from '../features/context/ContextInspectorView';
-import { ModelManagementView } from '../features/models/ModelManagementView';
-import { MemoryView } from '../features/memory/MemoryView';
-import { AttentionDiagnostics } from '../features/attention/AttentionDiagnostics';
-import { SettingsView } from '../features/settings/SettingsView';
-import { SkillsView } from '../features/skills/SkillsView';
-import { OnboardingWizard } from '../features/onboarding/OnboardingWizard';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useExecutionStore } from '../stores/executionStore';
 import { useOnboardingStore } from '../stores/onboardingStore';
 import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+
+const ActivityTimeline = lazy(() => import('../features/timeline/ActivityTimeline').then(m => ({ default: m.ActivityTimeline })));
+const AgentMonitorView = lazy(() => import('../features/agents/AgentMonitorView').then(m => ({ default: m.AgentMonitorView })));
+const ContextInspectorView = lazy(() => import('../features/context/ContextInspectorView').then(m => ({ default: m.ContextInspectorView })));
+const ModelManagementView = lazy(() => import('../features/models/ModelManagementView').then(m => ({ default: m.ModelManagementView })));
+const MemoryView = lazy(() => import('../features/memory/MemoryView').then(m => ({ default: m.MemoryView })));
+const AttentionDiagnostics = lazy(() => import('../features/attention/AttentionDiagnostics').then(m => ({ default: m.AttentionDiagnostics })));
+const SettingsView = lazy(() => import('../features/settings/SettingsView').then(m => ({ default: m.SettingsView })));
+const SkillsView = lazy(() => import('../features/skills/SkillsView').then(m => ({ default: m.SkillsView })));
+const OnboardingWizard = lazy(() => import('../features/onboarding/OnboardingWizard').then(m => ({ default: m.OnboardingWizard })));
+
+const ViewLoadingFallback: React.FC = () => (
+  <div className="flex h-full w-full items-center justify-center bg-[#0b0c10]">
+    <Loader2 className="w-6 h-6 text-violet-400 animate-spin" />
+  </div>
+);
 
 export const AppLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
@@ -37,7 +42,11 @@ export const AppLayout: React.FC = () => {
   return (
     <div className="flex h-screen w-screen bg-[#0b0c10] text-[#c5c6c7] overflow-hidden relative">
       {/* Onboarding Wizard Overlay (First-run) */}
-      {!onboardingStatus.is_completed && <OnboardingWizard />}
+      {!onboardingStatus.is_completed && (
+        <Suspense fallback={null}>
+          <OnboardingWizard />
+        </Suspense>
+      )}
 
       {/* Left Sidebar */}
       <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
@@ -105,38 +114,40 @@ export const AppLayout: React.FC = () => {
         {/* Workspace Body */}
         <main className="flex-1 overflow-hidden relative">
           <ErrorBoundary fallbackTitle="View Rendering Error">
-            {activeTab === 'chat' ? (
-              splitView ? (
-                <div className="grid grid-cols-2 h-full w-full divide-x divide-[#1e2030]">
-                  <div className="h-full overflow-hidden">
-                    <ChatView />
+            <Suspense fallback={<ViewLoadingFallback />}>
+              {activeTab === 'chat' ? (
+                splitView ? (
+                  <div className="grid grid-cols-2 h-full w-full divide-x divide-[#1e2030]">
+                    <div className="h-full overflow-hidden">
+                      <ChatView />
+                    </div>
+                    <div className="h-full overflow-hidden">
+                      <ExecutionGraph />
+                    </div>
                   </div>
-                  <div className="h-full overflow-hidden">
-                    <ExecutionGraph />
-                  </div>
-                </div>
+                ) : (
+                  <ChatView />
+                )
+              ) : activeTab === 'graph' ? (
+                <ExecutionGraph />
+              ) : activeTab === 'skills' ? (
+                <SkillsView />
+              ) : activeTab === 'timeline' ? (
+                <ActivityTimeline />
+              ) : activeTab === 'agents' ? (
+                <AgentMonitorView />
+              ) : activeTab === 'context' ? (
+                <ContextInspectorView />
+              ) : activeTab === 'models' ? (
+                <ModelManagementView />
+              ) : activeTab === 'memory' ? (
+                <MemoryView />
+              ) : activeTab === 'diagnostics' ? (
+                <AttentionDiagnostics />
               ) : (
-                <ChatView />
-              )
-            ) : activeTab === 'graph' ? (
-              <ExecutionGraph />
-            ) : activeTab === 'skills' ? (
-              <SkillsView />
-            ) : activeTab === 'timeline' ? (
-              <ActivityTimeline />
-            ) : activeTab === 'agents' ? (
-              <AgentMonitorView />
-            ) : activeTab === 'context' ? (
-              <ContextInspectorView />
-            ) : activeTab === 'models' ? (
-              <ModelManagementView />
-            ) : activeTab === 'memory' ? (
-              <MemoryView />
-            ) : activeTab === 'diagnostics' ? (
-              <AttentionDiagnostics />
-            ) : (
-              <SettingsView />
-            )}
+                <SettingsView />
+              )}
+            </Suspense>
           </ErrorBoundary>
         </main>
       </div>

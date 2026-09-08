@@ -184,11 +184,28 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
 
       case 'StepStarted':
         if (current && current.id === payload.execution_id) {
-          const updatedSteps = current.steps.map((s) =>
-            s.id === payload.step_id
-              ? { ...s, status: 'executing' as StepStatus, started_at_ms: payload.timestamp_ms }
-              : s
-          );
+          const exists = current.steps.some((s) => s.id === payload.step_id);
+          const updatedSteps = exists
+            ? current.steps.map((s) =>
+                s.id === payload.step_id
+                  ? { ...s, status: 'executing' as StepStatus, started_at_ms: payload.timestamp_ms }
+                  : s
+              )
+            : [
+                ...current.steps,
+                {
+                  id: payload.step_id,
+                  step_number: payload.step_number,
+                  plan_version: 1,
+                  intent: payload.intent,
+                  thought: '',
+                  tool_name: payload.tool_name,
+                  dependencies: [],
+                  status: 'executing' as StepStatus,
+                  requires_approval: false,
+                  started_at_ms: payload.timestamp_ms,
+                },
+              ];
           set({
             status: 'executing',
             activeStepId: payload.step_id,
@@ -228,16 +245,33 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
 
       case 'StepCompleted':
         if (current && current.id === payload.execution_id) {
-          const updatedSteps = current.steps.map((s) =>
-            s.id === payload.step_id
-              ? {
-                  ...s,
+          const exists = current.steps.some((s) => s.id === payload.step_id);
+          const updatedSteps = exists
+            ? current.steps.map((s) =>
+                s.id === payload.step_id
+                  ? {
+                      ...s,
+                      status: 'success' as StepStatus,
+                      observation_summary: payload.observation_summary || s.observation_summary,
+                      completed_at_ms: payload.timestamp_ms,
+                    }
+                  : s
+              )
+            : [
+                ...current.steps,
+                {
+                  id: payload.step_id,
+                  step_number: payload.step_number,
+                  plan_version: 1,
+                  intent: `Step ${payload.step_number}`,
+                  thought: '',
+                  dependencies: [],
                   status: 'success' as StepStatus,
-                  observation_summary: payload.observation_summary || s.observation_summary,
+                  requires_approval: false,
+                  observation_summary: payload.observation_summary,
                   completed_at_ms: payload.timestamp_ms,
-                }
-              : s
-          );
+                },
+              ];
           set({
             currentExecution: {
               ...current,
@@ -252,16 +286,33 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
 
       case 'StepFailed':
         if (current && current.id === payload.execution_id) {
-          const updatedSteps = current.steps.map((s) =>
-            s.id === payload.step_id
-              ? {
-                  ...s,
+          const exists = current.steps.some((s) => s.id === payload.step_id);
+          const updatedSteps = exists
+            ? current.steps.map((s) =>
+                s.id === payload.step_id
+                  ? {
+                      ...s,
+                      status: 'failed' as StepStatus,
+                      error: payload.error,
+                      completed_at_ms: payload.timestamp_ms,
+                    }
+                  : s
+              )
+            : [
+                ...current.steps,
+                {
+                  id: payload.step_id,
+                  step_number: payload.step_number,
+                  plan_version: 1,
+                  intent: `Step ${payload.step_number}`,
+                  thought: '',
+                  dependencies: [],
                   status: 'failed' as StepStatus,
+                  requires_approval: false,
                   error: payload.error,
                   completed_at_ms: payload.timestamp_ms,
-                }
-              : s
-          );
+                },
+              ];
           set({
             currentExecution: {
               ...current,

@@ -50,6 +50,32 @@ export const tauriService = {
     return safeInvoke<WindowInfo[]>('list_desktop_windows');
   },
 
+  async fetchAvailableModels(
+    provider: string,
+    apiKey: string,
+    baseUrl: string
+  ): Promise<import('../types/settings').ModelInfo[]> {
+    return safeInvoke<import('../types/settings').ModelInfo[]>('fetch_available_models', {
+      provider,
+      apiKey,
+      baseUrl,
+    });
+  },
+
+  async testModelConnection(
+    provider: string,
+    model: string,
+    apiKey: string,
+    baseUrl: string
+  ): Promise<import('../types/settings').ModelTestResult> {
+    return safeInvoke<import('../types/settings').ModelTestResult>('test_model_connection', {
+      provider,
+      model,
+      apiKey,
+      baseUrl,
+    });
+  },
+
   // Event Listener Subscriptions
   async onExecutionEvent(callback: (event: ExecutionEvent) => void): Promise<UnlistenFn> {
     return safeListen<ExecutionEvent>('execution:event', (tauriEvent) => {

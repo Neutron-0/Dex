@@ -122,9 +122,10 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'list_desktop_windows':
       return [
-        { title: 'Dex — Ambient Assistant', process_name: 'dex.exe', process_id: 1000, is_active: true },
-        { title: 'main.rs — Dex (Workspace) — Visual Studio Code', process_name: 'code.exe', process_id: 1042, is_active: false },
-        { title: 'PowerShell', process_name: 'windowsterminal.exe', process_id: 2048, is_active: false },
+        { title: 'Dex — Ambient Assistant', hwnd: 100, minimized: false, process_name: 'dex.exe', pid: 1000 },
+        { title: 'main.rs — Dex (Workspace) — Visual Studio Code', hwnd: 101, minimized: false, process_name: 'code.exe', pid: 1042 },
+        { title: 'YouTube — Opera GX', hwnd: 102, minimized: false, process_name: 'opera.exe', pid: 4936 },
+        { title: 'PowerShell', hwnd: 103, minimized: true, process_name: 'windowsterminal.exe', pid: 2048 },
       ] as unknown as T;
 
     case 'get_timeline_snapshot':
@@ -456,6 +457,17 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         execution_count: 0,
         is_favorite: false,
       } as unknown as T;
+
+    case 'speak_native_tts':
+    case 'stop_native_tts':
+      return undefined as unknown as T;
+
+    case 'list_native_voices':
+      return [
+        { id: 'Microsoft David Desktop', name: 'David (US Male)', gender: 'Male', lang: 'en-US', description: 'Deep male' },
+        { id: 'Microsoft Hazel Desktop', name: 'Hazel (UK Female)', gender: 'Female', lang: 'en-GB', description: 'British female' },
+        { id: 'Microsoft Zira Desktop', name: 'Zira (US Female)', gender: 'Female', lang: 'en-US', description: 'US female' },
+      ] as unknown as T;
 
     default:
       console.warn(`[Tauri Bridge] Unhandled IPC command fallback for '${cmd}'`);
