@@ -81,8 +81,16 @@ export const SkillsView: React.FC = () => {
     }
   };
 
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'preset' | 'system' | 'self_engineered'>('all');
+
   const presetCount = skills.filter((s) => s.created_by === 'preset').length;
+  const systemCount = skills.filter((s) => s.created_by === 'system').length;
   const selfEngineeredCount = skills.filter((s) => s.created_by === 'self_engineered').length;
+
+  const filteredSkills = skills.filter((s) => {
+    if (categoryFilter === 'all') return true;
+    return s.created_by === categoryFilter;
+  });
 
   return (
     <div className="flex-1 flex flex-col h-full bg-[#0b0c10] text-[#c5c6c7] overflow-y-auto p-6 space-y-6">
@@ -97,7 +105,7 @@ export const SkillsView: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-gray-400 max-w-2xl">
-            Dex directly triggers lightweight, native Windows automation scripts. It can dynamically engineer new capabilities for itself, auto-debug failing scripts, and learn custom actions from user instructions.
+            Dex directly triggers lightweight, native Windows automation scripts and integrated workflow skills. It can dynamically engineer new capabilities for itself, auto-debug failing scripts, and learn custom actions from user instructions.
           </p>
         </div>
 
@@ -122,34 +130,64 @@ export const SkillsView: React.FC = () => {
       </div>
 
       {/* Stats Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="p-4 rounded-xl bg-[#141522] border border-[#202235] flex items-center gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+        <div
+          onClick={() => setCategoryFilter('all')}
+          className={`p-4 rounded-xl border cursor-pointer transition-all ${
+            categoryFilter === 'all' ? 'bg-[#18192b] border-violet-500/50 shadow-md' : 'bg-[#141522] border-[#202235]'
+          } flex items-center gap-3`}
+        >
           <div className="p-2.5 rounded-xl bg-violet-500/10 text-violet-400 border border-violet-500/20">
             <Zap className="w-5 h-5" />
           </div>
           <div>
             <div className="text-xl font-bold text-gray-100">{skills.length}</div>
-            <div className="text-[11px] text-gray-400">Total Registered Skills</div>
+            <div className="text-[11px] text-gray-400">All Registered</div>
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#141522] border border-[#202235] flex items-center gap-3">
+        <div
+          onClick={() => setCategoryFilter('system')}
+          className={`p-4 rounded-xl border cursor-pointer transition-all ${
+            categoryFilter === 'system' ? 'bg-[#18192b] border-amber-500/50 shadow-md' : 'bg-[#141522] border-[#202235]'
+          } flex items-center gap-3`}
+        >
+          <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-400 border border-amber-500/20">
+            <Code2 className="w-5 h-5" />
+          </div>
+          <div>
+            <div className="text-xl font-bold text-gray-100">{systemCount}</div>
+            <div className="text-[11px] text-gray-400">Automation Catalog</div>
+          </div>
+        </div>
+
+        <div
+          onClick={() => setCategoryFilter('preset')}
+          className={`p-4 rounded-xl border cursor-pointer transition-all ${
+            categoryFilter === 'preset' ? 'bg-[#18192b] border-cyan-500/50 shadow-md' : 'bg-[#141522] border-[#202235]'
+          } flex items-center gap-3`}
+        >
           <div className="p-2.5 rounded-xl bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">
             <ShieldCheck className="w-5 h-5" />
           </div>
           <div>
             <div className="text-xl font-bold text-gray-100">{presetCount}</div>
-            <div className="text-[11px] text-gray-400">Core Windows Presets</div>
+            <div className="text-[11px] text-gray-400">Windows Presets</div>
           </div>
         </div>
 
-        <div className="p-4 rounded-xl bg-[#141522] border border-[#202235] flex items-center gap-3">
+        <div
+          onClick={() => setCategoryFilter('self_engineered')}
+          className={`p-4 rounded-xl border cursor-pointer transition-all ${
+            categoryFilter === 'self_engineered' ? 'bg-[#18192b] border-pink-500/50 shadow-md' : 'bg-[#141522] border-[#202235]'
+          } flex items-center gap-3`}
+        >
           <div className="p-2.5 rounded-xl bg-pink-500/10 text-pink-400 border border-pink-500/20">
             <Sparkles className="w-5 h-5" />
           </div>
           <div>
             <div className="text-xl font-bold text-gray-100">{selfEngineeredCount}</div>
-            <div className="text-[11px] text-gray-400">Self-Engineered by Dex</div>
+            <div className="text-[11px] text-gray-400">Self-Engineered</div>
           </div>
         </div>
       </div>
@@ -189,7 +227,7 @@ export const SkillsView: React.FC = () => {
 
       {/* Grid of Skills */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-        {skills.map((skill) => (
+        {filteredSkills.map((skill) => (
           <div
             key={skill.id}
             className="p-4 rounded-xl bg-[#141522] border border-[#202235] hover:border-[#2d304a] transition-all flex flex-col justify-between shadow-md"
@@ -201,6 +239,8 @@ export const SkillsView: React.FC = () => {
                   className={`px-2 py-0.5 rounded-full text-[9px] font-medium uppercase tracking-wider border ${
                     skill.created_by === 'preset'
                       ? 'bg-cyan-500/10 text-cyan-300 border-cyan-500/30'
+                      : skill.created_by === 'system'
+                      ? 'bg-amber-500/10 text-amber-300 border-amber-500/30'
                       : 'bg-violet-500/10 text-violet-300 border-violet-500/30'
                   }`}
                 >

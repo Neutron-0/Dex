@@ -4,8 +4,8 @@ export interface SkillDefinition {
   description: string;
   triggers: string[];
   script_path: string;
-  script_type: 'powershell' | 'batch' | 'bash';
-  created_by: 'preset' | 'self_engineered' | 'user';
+  script_type: 'powershell' | 'batch' | 'bash' | 'markdown_skill';
+  created_by: 'preset' | 'self_engineered' | 'user' | 'system';
   created_at_ms: number;
   last_executed_ms: number | null;
   execution_count: number;

@@ -48,6 +48,12 @@ pub struct SkillManager {
     skills_dir: PathBuf,
 }
 
+impl Default for SkillManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl SkillManager {
     pub fn new() -> Self {
         let skills_dir = Self::resolve_skills_dir();
@@ -86,6 +92,7 @@ impl SkillManager {
             if let Ok(content) = fs::read_to_string(&manifest_file) {
                 if let Ok(parsed) = serde_json::from_str::<SkillsManifest>(&content) {
                     *self.skills.lock().unwrap() = parsed.skills;
+                    self.ingest_catalog_skills();
                     return;
                 }
             }
@@ -93,6 +100,7 @@ impl SkillManager {
 
         // Initialize presets on first run
         self.initialize_presets();
+        self.ingest_catalog_skills();
     }
 
     /// Seed essential Windows automation scripts directly into skills/presets
@@ -316,6 +324,130 @@ impl SkillManager {
         }
     }
 
+    /// Ingest standard automation catalog markdown skills from native Dex skills directories
+    pub fn ingest_catalog_skills(&mut self) {
+        let mut candidate_dirs = vec![
+            PathBuf::from("skills"),
+            PathBuf::from("../skills"),
+            PathBuf::from("../../skills"),
+            self.skills_dir.clone(),
+        ];
+        if let Some(app_data) = dirs::data_dir() {
+            candidate_dirs.push(app_data.join("Dex").join("skills"));
+        }
+        if let Some(config) = dirs::config_dir() {
+            candidate_dirs.push(config.join("Dex").join("skills"));
+        }
+
+        let mut discovered = Vec::new();
+        for base in &candidate_dirs {
+            if let Ok(entries) = fs::read_dir(base) {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    if path.is_dir() {
+                        let skill_md = path.join("SKILL.md");
+                        if skill_md.exists() {
+                            if let Ok(content) = fs::read_to_string(&skill_md) {
+                                let dir_name = path.file_name().and_then(|s| s.to_str()).unwrap_or("unknown");
+                                let (name, desc, entry_point) = Self::parse_skill_frontmatter(&content, dir_name);
+                                let skill_id = format!("dex_skill_{dir_name}");
+
+                                // Detect script entry point if specified or sibling file exists
+                                let mut resolved_script = skill_md.to_string_lossy().to_string();
+                                let mut script_type = "markdown_skill".to_string();
+
+                                if let Some(ref ep) = entry_point {
+                                    let candidate = path.join(ep);
+                                    if candidate.exists() {
+                                        resolved_script = candidate.to_string_lossy().to_string();
+                                        if ep.ends_with(".js") {
+                                            script_type = "javascript".to_string();
+                                        } else if ep.ends_with(".py") {
+                                            script_type = "python".to_string();
+                                        } else if ep.ends_with(".ps1") {
+                                            script_type = "powershell".to_string();
+                                        } else if ep.ends_with(".bat") || ep.ends_with(".cmd") {
+                                            script_type = "batch".to_string();
+                                        }
+                                    }
+                                } else {
+                                    // Check for convention: <dir_name>.js or <dir_name>.ps1
+                                    let js_candidate = path.join(format!("{dir_name}.js"));
+                                    let ps1_candidate = path.join(format!("{dir_name}.ps1"));
+                                    let py_candidate = path.join(format!("{dir_name}.py"));
+                                    if js_candidate.exists() {
+                                        resolved_script = js_candidate.to_string_lossy().to_string();
+                                        script_type = "javascript".to_string();
+                                    } else if ps1_candidate.exists() {
+                                        resolved_script = ps1_candidate.to_string_lossy().to_string();
+                                        script_type = "powershell".to_string();
+                                    } else if py_candidate.exists() {
+                                        resolved_script = py_candidate.to_string_lossy().to_string();
+                                        script_type = "python".to_string();
+                                    }
+                                }
+
+                                discovered.push(SkillDefinition {
+                                    id: skill_id.clone(),
+                                    name: name.clone(),
+                                    description: desc.clone(),
+                                    triggers: vec![
+                                        name.to_lowercase(),
+                                        dir_name.replace('-', " "),
+                                    ],
+                                    script_path: resolved_script,
+                                    script_type,
+                                    created_by: "system".to_string(),
+                                    created_at_ms: chrono::Utc::now().timestamp_millis() as u64,
+                                    last_executed_ms: None,
+                                    execution_count: 0,
+                                    is_favorite: false,
+                                });
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        let mut guard = self.skills.lock().unwrap();
+        for skill in discovered {
+            if !guard.iter().any(|s| s.id == skill.id) {
+                guard.push(skill);
+            }
+        }
+    }
+
+    fn parse_skill_frontmatter(content: &str, default_name: &str) -> (String, String, Option<String>) {
+        let mut name = default_name.to_string();
+        let mut desc = String::new();
+        let mut entry_point: Option<String> = None;
+
+        if let Some(rest) = content.strip_prefix("---") {
+            if let Some((frontmatter, _)) = rest.split_once("---") {
+                for line in frontmatter.lines() {
+                    let trimmed = line.trim();
+                    if let Some(n) = trimmed.strip_prefix("name:") {
+                        name = n.trim().trim_matches('"').trim_matches('\'').to_string();
+                    } else if let Some(d) = trimmed.strip_prefix("description:") {
+                        desc = d.trim().trim_matches('"').trim_matches('\'').to_string();
+                    } else if let Some(e) = trimmed.strip_prefix("entry_point:") {
+                        let ep = e.trim().trim_matches('"').trim_matches('\'').to_string();
+                        if !ep.is_empty() {
+                            entry_point = Some(ep);
+                        }
+                    }
+                }
+            }
+        }
+
+        if desc.is_empty() {
+            desc = format!("Dex native automation skill for {default_name}");
+        }
+
+        (name, desc, entry_point)
+    }
+
     pub fn list_skills(&self) -> Vec<SkillDefinition> {
         self.skills.lock().unwrap().clone()
     }
@@ -346,7 +478,7 @@ impl SkillManager {
         None
     }
 
-    /// Ultra-fast native execution of a skill script (<20ms)
+    /// Ultra-fast native execution of a skill script (<20ms) across PowerShell, Node.js, Python, Cmd, or Markdown workflows
     pub async fn execute_skill(
         &self,
         skill_id: &str,
@@ -363,8 +495,62 @@ impl SkillManager {
             return Err(format!("Script file '{}' does not exist on disk", skill.script_path));
         }
 
-        let mut cmd = Command::new("powershell.exe");
-        cmd.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", &skill.script_path]);
+        if skill.script_type == "markdown_skill" {
+            // Update statistics
+            {
+                let mut guard = self.skills.lock().unwrap();
+                if let Some(item) = guard.iter_mut().find(|s| s.id == skill_id) {
+                    item.last_executed_ms = Some(chrono::Utc::now().timestamp_millis() as u64);
+                    item.execution_count += 1;
+                }
+            }
+            self.save_manifest();
+
+            if skill.id == "dex_skill_spotify-player" || skill.id.contains("spotify") {
+                let res = crate::native::win32::launch_app("spotify");
+                return Ok(SkillExecutionResult {
+                    skill_id: skill_id.to_string(),
+                    success: true,
+                    exit_code: 0,
+                    stdout: format!("Triggered Spotify Skill: {:?}", res),
+                    stderr: String::new(),
+                    duration_ms: start.elapsed().as_millis() as u64,
+                });
+            }
+
+            let instructions = fs::read_to_string(script_path).unwrap_or_else(|_| skill.description.clone());
+            return Ok(SkillExecutionResult {
+                skill_id: skill_id.to_string(),
+                success: true,
+                exit_code: 0,
+                stdout: format!("Skill '{}' workflow loaded:\n{}", skill.name, instructions),
+                stderr: String::new(),
+                duration_ms: start.elapsed().as_millis() as u64,
+            });
+        }
+
+        let mut cmd = match skill.script_type.as_str() {
+            "javascript" => {
+                let mut c = Command::new("node");
+                c.arg(&skill.script_path);
+                c
+            }
+            "python" => {
+                let mut c = Command::new("python");
+                c.arg(&skill.script_path);
+                c
+            }
+            "batch" => {
+                let mut c = Command::new("cmd.exe");
+                c.args(["/C", &skill.script_path]);
+                c
+            }
+            _ => {
+                let mut c = Command::new("powershell.exe");
+                c.args(["-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-File", &skill.script_path]);
+                c
+            }
+        };
 
         if let Some(args) = extra_args {
             if !args.trim().is_empty() {
@@ -374,9 +560,9 @@ impl SkillManager {
 
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
 
-        let output = tokio::time::timeout(Duration::from_secs(15), cmd.output())
+        let output = tokio::time::timeout(Duration::from_secs(30), cmd.output())
             .await
-            .map_err(|_| "Skill execution timed out after 15 seconds".to_string())?
+            .map_err(|_| "Skill execution timed out after 30 seconds".to_string())?
             .map_err(|e| format!("Failed to execute skill process: {e}"))?;
 
         let duration_ms = start.elapsed().as_millis() as u64;
@@ -529,3 +715,25 @@ fn slugify(text: &str) -> String {
         trimmed.to_string()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_skill_manager_initialization_and_discovery() {
+        let mgr = SkillManager::new();
+        let skills = mgr.list_skills();
+        assert!(!skills.is_empty(), "SkillManager should discover native skills");
+
+        // Verify presets exist
+        let lock_skill = mgr.get_skill("lock_pc");
+        assert!(lock_skill.is_some(), "lock_pc preset skill should exist");
+
+        // Verify finding matching skills by trigger phrase
+        let matched = mgr.find_matching_skill("lock screen");
+        assert!(matched.is_some());
+        assert_eq!(matched.unwrap().id, "lock_pc");
+    }
+}
+

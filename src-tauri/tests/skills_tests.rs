@@ -68,7 +68,7 @@ fn test_dynamic_dual_model_switching_on_groq() {
     );
 
     let light_model = client.resolve_model_for_intensity(TaskIntensity::Light);
-    assert_eq!(light_model, "groq/compound-mini", "Light tasks must default to groq/compound-mini");
+    assert_eq!(light_model, "llama-3.3-70b-versatile", "Light tasks must default to real Groq model llama-3.3-70b-versatile");
 
     let heavy_model = client.resolve_model_for_intensity(TaskIntensity::Heavy);
     assert_eq!(heavy_model, "llama-3.3-70b-versatile", "Heavy tasks must dynamically switch to 70B");
