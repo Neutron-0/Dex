@@ -1,6 +1,8 @@
 // Zero-Subscription Studio Human Neural Voice Engine
-// Connects to Edge Neural TTS for ultra-realistic studio voices (e.g. en-US-ChristopherNeural for Jarvis).
-// Zero paid API keys required. Decodes audio via Web Audio API with real-time audio amplitude analysis.
+// Connects to native Windows voices (Hazel, David, Zira) or Edge/OpenAI Neural TTS.
+// Zero paid API keys required. Real SAPI/OneCore voice modulation and instant barge-in.
+
+import { safeInvoke, isTauri } from './tauriBridge';
 
 export interface TTSVoiceOption {
   id: string;
@@ -9,6 +11,59 @@ export interface TTSVoiceOption {
   accent: string;
   description: string;
 }
+
+export interface VoiceProfile {
+  nameMatch: string[];
+  gender: 'male' | 'female';
+  lang: string;
+  pitch: number;
+  rate: number;
+}
+
+export const VOICE_PROFILES: Record<string, VoiceProfile> = {
+  'en-US-ChristopherNeural': {
+    nameMatch: ['christopher', 'david', 'mark', 'male'],
+    gender: 'male',
+    lang: 'en-US',
+    pitch: 0.80, // Deep, commanding, Jarvis-like butler
+    rate: 0.94,
+  },
+  'en-US-JennyNeural': {
+    nameMatch: ['jenny', 'zira', 'susan', 'catherine', 'female'],
+    gender: 'female',
+    lang: 'en-US',
+    pitch: 1.10, // Warm, friendly, natural female companion
+    rate: 1.02,
+  },
+  'en-US-GuyNeural': {
+    nameMatch: ['guy', 'david', 'mark', 'male'],
+    gender: 'male',
+    lang: 'en-US',
+    pitch: 1.08, // Upbeat, energetic casual male tone
+    rate: 1.14,
+  },
+  'en-US-AriaNeural': {
+    nameMatch: ['aria', 'zira', 'susan', 'female'],
+    gender: 'female',
+    lang: 'en-US',
+    pitch: 1.28, // Bright, expressive, animated assistant
+    rate: 1.06,
+  },
+  'en-GB-RyanNeural': {
+    nameMatch: ['george', 'ryan', 'david', 'male'],
+    gender: 'male',
+    lang: 'en-GB',
+    pitch: 0.88, // Crisp, polite British gentleman
+    rate: 0.96,
+  },
+  'en-GB-SoniaNeural': {
+    nameMatch: ['hazel', 'sonia', 'susan', 'female'],
+    gender: 'female',
+    lang: 'en-GB',
+    pitch: 1.08, // Polished, elegant British lady tone
+    rate: 1.00,
+  },
+};
 
 export const NEURAL_VOICES: TTSVoiceOption[] = [
   {
@@ -66,13 +121,19 @@ class TTSService {
   private onSpeakingChangeCallbacks: ((speaking: boolean) => void)[] = [];
   private onAmplitudeCallbacks: ((amplitude: number) => void)[] = [];
   private animationFrameId: number | null = null;
+  private cachedVoices: SpeechSynthesisVoice[] = [];
 
   constructor() {
-    // Load voice preference from localStorage if set
     if (typeof window !== 'undefined') {
       const savedVoice = localStorage.getItem('dex_neural_voice');
       if (savedVoice) {
         this.currentVoice = savedVoice;
+      }
+      if ('speechSynthesis' in window) {
+        this.cachedVoices = window.speechSynthesis.getVoices();
+        window.speechSynthesis.onvoiceschanged = () => {
+          this.cachedVoices = window.speechSynthesis.getVoices();
+        };
       }
     }
   }
@@ -117,6 +178,10 @@ class TTSService {
   }
 
   public stop() {
+    if (isTauri()) {
+      void safeInvoke('stop_native_tts');
+    }
+
     if (this.currentSource) {
       try {
         this.currentSource.stop();
@@ -147,12 +212,24 @@ class TTSService {
 
     const voice = customVoice || this.currentVoice;
 
+    if (isTauri()) {
+      this.setSpeakingState(true);
+      try {
+        await safeInvoke('speak_native_tts', { text: cleanText, voice });
+      } catch (err) {
+        console.warn('Native Windows TTS failed, falling back to Web Speech:', err);
+        this.fallbackWebSpeech(cleanText, voice);
+      } finally {
+        this.setSpeakingState(false);
+      }
+      return;
+    }
+
     try {
       const audioBuffer = await this.synthesizeEdgeNeural(cleanText, voice);
       await this.playAudioBuffer(audioBuffer);
-    } catch (err) {
-      console.warn('[TTSService] Edge Neural TTS failed, using fallback speech synthesis:', err);
-      this.fallbackWebSpeech(cleanText);
+    } catch {
+      this.fallbackWebSpeech(cleanText, voice);
     }
   }
 
@@ -320,26 +397,46 @@ class TTSService {
     this.animationFrameId = requestAnimationFrame(loop);
   }
 
-  private fallbackWebSpeech(text: string) {
+  private fallbackWebSpeech(text: string, requestedVoiceId?: string) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
       return;
     }
     this.setSpeakingState(true);
     const utterance = new SpeechSynthesisUtterance(text);
-    utterance.rate = 1.05;
-    utterance.pitch = 1.0;
+    const targetVoiceId = requestedVoiceId || this.currentVoice;
+    const profile = VOICE_PROFILES[targetVoiceId] || VOICE_PROFILES['en-US-ChristopherNeural'];
 
-    const voices = window.speechSynthesis.getVoices();
-    const naturalVoice = voices.find(
-      (v) =>
-        v.name.includes('Natural') ||
-        v.name.includes('Neural') ||
-        v.name.includes('Christopher') ||
-        v.name.includes('Guy') ||
-        v.name.includes('David')
-    );
-    if (naturalVoice) {
-      utterance.voice = naturalVoice;
+    utterance.pitch = profile.pitch;
+    utterance.rate = profile.rate;
+
+    const voices = this.cachedVoices.length > 0 ? this.cachedVoices : window.speechSynthesis.getVoices();
+    if (voices && voices.length > 0) {
+      // 1. Try matching by preferred name patterns (e.g. 'david', 'zira', 'hazel', etc.)
+      let matchedVoice = voices.find((v) => {
+        const nameLower = v.name.toLowerCase();
+        return profile.nameMatch.some((p) => nameLower.includes(p.toLowerCase()));
+      });
+
+      // 2. If British requested (en-GB), look specifically for UK/British voice
+      if (!matchedVoice && profile.lang.includes('GB')) {
+        matchedVoice = voices.find((v) => {
+          const l = v.lang.toLowerCase();
+          const n = v.name.toLowerCase();
+          return l.includes('gb') || l.includes('uk') || n.includes('united kingdom') || n.includes('hazel') || n.includes('george');
+        });
+      }
+
+      // 3. Match by gender heuristic if still not found
+      if (!matchedVoice && profile.gender === 'female') {
+        matchedVoice = voices.find((v) => {
+          const n = v.name.toLowerCase();
+          return n.includes('zira') || n.includes('hazel') || n.includes('female') || n.includes('susan') || n.includes('catherine');
+        });
+      }
+
+      if (matchedVoice) {
+        utterance.voice = matchedVoice;
+      }
     }
 
     utterance.onend = () => {

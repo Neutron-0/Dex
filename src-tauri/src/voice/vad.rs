@@ -18,7 +18,7 @@ pub fn frame_db(frame: &[f32]) -> f32 {
     }
     let sum_sq: f64 = frame.iter().map(|&s| (s as f64) * (s as f64)).sum();
     let rms = (sum_sq / frame.len() as f64).sqrt();
-    if !(rms > 0.0) || !rms.is_finite() {
+    if rms <= 0.0 || !rms.is_finite() {
         return FLOOR_DB;
     }
     ((20.0 * rms.log10()) as f32).max(FLOOR_DB)

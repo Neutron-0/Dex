@@ -127,3 +127,28 @@ pub async fn update_language_profile(
     pipeline.profile = profile;
     Ok(())
 }
+
+#[derive(Clone)]
+pub struct NativeTtsHandle(pub Arc<crate::voice::NativeTtsEngine>);
+
+#[tauri::command]
+pub async fn speak_native_tts(
+    text: String,
+    voice: Option<String>,
+    tts: State<'_, NativeTtsHandle>,
+) -> Result<(), String> {
+    tts.0.speak(&text, voice.as_deref()).await
+}
+
+#[tauri::command]
+pub async fn stop_native_tts(
+    tts: State<'_, NativeTtsHandle>,
+) -> Result<(), String> {
+    tts.0.stop().await;
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_native_voices() -> Result<Vec<crate::voice::NativeVoiceInfo>, String> {
+    Ok(crate::voice::NativeTtsEngine::list_installed_voices().await)
+}

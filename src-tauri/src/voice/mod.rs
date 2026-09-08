@@ -16,6 +16,7 @@ pub mod metrics;
 pub mod pipeline;
 pub mod profile;
 pub mod router;
+pub mod tts;
 pub mod vad;
 pub mod wakeword;
 
@@ -30,6 +31,7 @@ pub use metrics::VoiceLatencyMetrics;
 pub use pipeline::VoicePipeline;
 pub use profile::{DevCaseMode, LanguageProfile};
 pub use router::{DeterministicAction, RoutingDecision, VoiceRouter};
+pub use tts::{NativeTtsEngine, NativeVoiceInfo};
 pub use vad::SilenceDetector;
 pub use wakeword::{WakeWordConfig, WakeWordEngine, WakeWordResult};
 

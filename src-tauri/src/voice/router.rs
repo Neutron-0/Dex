@@ -472,8 +472,8 @@ impl VoiceRouter {
     fn extract_badge_number(lower: &str) -> Option<u32> {
         let prefixes = ["click number ", "click badge ", "click ", "press ", "tap ", "badge "];
         for prefix in prefixes {
-            if lower.starts_with(prefix) {
-                let remainder = lower[prefix.len()..].trim();
+            if let Some(remainder) = lower.strip_prefix(prefix) {
+                let remainder = remainder.trim();
                 if let Ok(num) = remainder.parse::<u32>() {
                     return Some(num);
                 }
@@ -601,6 +601,9 @@ impl VoiceRouter {
             "code" | "vscode" | "vs code" | "visual studio code" => "Visual Studio Code".to_string(),
             "chrome" | "google chrome" => "Google Chrome".to_string(),
             "edge" | "microsoft edge" => "Microsoft Edge".to_string(),
+            "opera" | "opera gx" | "operagx" | "opera-gx" => "Opera GX".to_string(),
+            "brave" | "brave browser" => "Brave".to_string(),
+            "firefox" | "mozilla firefox" => "Firefox".to_string(),
             "terminal" | "windows terminal" | "powershell" => "PowerShell".to_string(),
             "cmd" | "command prompt" => "Command Prompt".to_string(),
             "spotify" => "Spotify".to_string(),

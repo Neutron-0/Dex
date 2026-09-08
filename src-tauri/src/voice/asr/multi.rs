@@ -108,26 +108,70 @@ impl AsrEngine for MultiAsrEngine {
     }
 
     fn transcribe(&self, audio: &[f32], options: &AsrOptions) -> Result<Transcript, String> {
-        // Priority 1: Local offline Vosk if present on disk
+        let settings = load_settings();
+
+        // 1. Check for Groq API Key (whisper-large-v3-turbo: ultra fast ~150ms latency, Wispr Flow-level accuracy)
+        let groq_key = settings
+            .providers
+            .get("groq")
+            .map(|p| p.api_key.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .or_else(|| {
+                if settings.provider.to_lowercase() == "groq" || settings.api_key.trim().starts_with("gsk_") {
+                    let k = settings.api_key.trim().to_string();
+                    if !k.is_empty() { Some(k) } else { None }
+                } else {
+                    None
+                }
+            })
+            .or_else(|| std::env::var("GROQ_API_KEY").ok().filter(|k| !k.trim().is_empty()));
+
+        // 2. Check for OpenAI API Key (whisper-1)
+        let openai_key = settings
+            .providers
+            .get("openai")
+            .map(|p| p.api_key.trim().to_string())
+            .filter(|k| !k.is_empty())
+            .or_else(|| {
+                if settings.provider.to_lowercase() == "openai" || settings.api_key.trim().starts_with("sk-") {
+                    let k = settings.api_key.trim().to_string();
+                    if !k.is_empty() { Some(k) } else { None }
+                } else {
+                    None
+                }
+            })
+            .or_else(|| std::env::var("OPENAI_API_KEY").ok().filter(|k| !k.trim().is_empty()));
+
+        let mut cloud_opts = options.clone();
+        if cloud_opts.initial_prompt.is_none() {
+            cloud_opts.initial_prompt = Some("Dex ambient AI desktop assistant. Dictation, code, programming, commands, Windows.".to_string());
+        }
+
+        // Priority 1: High-accuracy Cloud Whisper if key exists
+        if let Some(key) = groq_key {
+            let engine = CloudWhisperEngine::for_groq(key);
+            match engine.transcribe(audio, &cloud_opts) {
+                Ok(t) if !t.text.trim().is_empty() => return Ok(t),
+                _ => {} // Fall through to local Vosk if network error or empty
+            }
+        }
+
+        if let Some(key) = openai_key {
+            let engine = CloudWhisperEngine::for_openai(key);
+            match engine.transcribe(audio, &cloud_opts) {
+                Ok(t) if !t.text.trim().is_empty() => return Ok(t),
+                _ => {} // Fall through to local Vosk if network error or empty
+            }
+        }
+
+        // Priority 2: Local offline Vosk Kaldi acoustic model
         if let Some(path) = Self::find_vosk_model_path() {
             self.vosk.reload_if_needed(&path);
             return self.vosk.transcribe(audio, options);
         }
 
-        // Groq Whisper is intentionally disabled as it is not free on all account tiers.
-        // Dex uses the built-in 100% Free Web Speech API (WebView2) for zero-cost speech recognition,
-        // or local offline Vosk for fully air-gapped speech recognition.
-        let settings = load_settings();
-        let api_key = settings.api_key.trim();
-        let provider = settings.provider.to_lowercase();
-
-        if !api_key.is_empty() && (provider == "openai" || api_key.starts_with("sk-")) {
-            let engine = CloudWhisperEngine::for_openai(api_key.to_string());
-            return engine.transcribe(audio, options);
-        }
-
         Err(
-            "Speech recognition: Dex uses the free native Web Speech engine in the UI, or local offline Vosk. Download Vosk in Local Models for offline ASR."
+            "Speech recognition: Enter a free Groq or OpenAI API key in Settings for high-accuracy Whisper transcription, or download Vosk in Local Models for offline speech recognition."
                 .to_string(),
         )
     }

@@ -273,7 +273,7 @@ impl DictationFormatter {
                     let mut chars = word.chars();
                     if let Some(first) = chars.next() {
                         result.extend(first.to_uppercase());
-                        result.extend(chars.map(|c| c.to_lowercase()).flatten());
+                        result.extend(chars.flat_map(|c| c.to_lowercase()));
                     }
                 }
                 result
@@ -298,7 +298,7 @@ impl DictationFormatter {
                     let mut chars = word.chars();
                     if let Some(first) = chars.next() {
                         result.extend(first.to_uppercase());
-                        result.extend(chars.map(|c| c.to_lowercase()).flatten());
+                        result.extend(chars.flat_map(|c| c.to_lowercase()));
                     }
                 }
                 result

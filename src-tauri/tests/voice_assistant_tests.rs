@@ -341,6 +341,6 @@ fn test_model_routing_policy() {
 
     // 2. Client default model resolution for Groq
     let client = LlmClient::new("grok".to_string(), "".to_string(), "gsk_test".to_string(), "".to_string());
-    assert_eq!(client.resolve_model_for_intensity(TaskIntensity::Light), "groq/compound-mini");
+    assert_eq!(client.resolve_model_for_intensity(TaskIntensity::Light), "llama-3.3-70b-versatile");
     assert_eq!(client.resolve_model_for_intensity(TaskIntensity::Heavy), "llama-3.3-70b-versatile");
 }

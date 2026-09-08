@@ -75,14 +75,32 @@ impl CommandParser {
             }
         }
 
-        // 3. Inline correction with explicit punctuation: e.g. "... scratch that, <correction>"
-        if let Some(pos) = lower.find(", scratch that,") {
-            let after = trimmed[pos + ", scratch that,".len()..].trim();
-            if !after.is_empty() {
-                return CommandParseResult {
-                    command: SpokenCommand::None,
-                    remaining_text: after.to_string(),
-                };
+        // 3. Inline correction with explicit punctuation: e.g. "... scratch that, <correction>", "... actually, <correction>"
+        let correction_markers = [
+            ", scratch that,",
+            ", scratch that ",
+            ", actually,",
+            ", actually ",
+            ", i mean,",
+            ", i mean ",
+            ", wait no,",
+            ", wait no ",
+            ", make that,",
+            ", make that ",
+        ];
+
+        for marker in correction_markers {
+            if let Some(pos) = lower.find(marker) {
+                // Only treat as correction if there was text preceding the marker
+                if pos > 0 {
+                    let after = trimmed[pos + marker.len()..].trim();
+                    if !after.is_empty() {
+                        return CommandParseResult {
+                            command: SpokenCommand::None,
+                            remaining_text: after.to_string(),
+                        };
+                    }
+                }
             }
         }
 
@@ -119,6 +137,14 @@ mod tests {
         let res = CommandParser::parse("we meet on Tuesday, scratch that, Wednesday");
         assert_eq!(res.command, SpokenCommand::None);
         assert_eq!(res.remaining_text, "Wednesday");
+
+        let res2 = CommandParser::parse("call John, actually, Sarah");
+        assert_eq!(res2.command, SpokenCommand::None);
+        assert_eq!(res2.remaining_text, "Sarah");
+
+        let res3 = CommandParser::parse("send to Alice, I mean, Bob");
+        assert_eq!(res3.command, SpokenCommand::None);
+        assert_eq!(res3.remaining_text, "Bob");
     }
 
     #[test]
@@ -126,5 +152,9 @@ mod tests {
         let res = CommandParser::parse("please scratch that item off the list");
         assert_eq!(res.command, SpokenCommand::None);
         assert_eq!(res.remaining_text, "please scratch that item off the list");
+
+        let res2 = CommandParser::parse("actually I wanted to ask something");
+        assert_eq!(res2.command, SpokenCommand::None);
+        assert_eq!(res2.remaining_text, "actually I wanted to ask something");
     }
 }

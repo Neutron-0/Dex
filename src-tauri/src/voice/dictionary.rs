@@ -23,6 +23,12 @@ pub struct PersonalDictionary {
     data: Arc<Mutex<PersonalDictionaryData>>,
 }
 
+impl Default for PersonalDictionary {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl PersonalDictionary {
     pub fn new() -> Self {
         let base_dir = dirs::config_dir()
