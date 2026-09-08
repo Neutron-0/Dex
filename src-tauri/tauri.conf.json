@@ -36,6 +36,18 @@
         "center": true,
         "resizable": true,
         "visible": false
+      },
+      {
+        "title": "Dex Overlay",
+        "label": "overlay",
+        "fullscreen": true,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "shadow": false,
+        "resizable": false,
+        "skipTaskbar": true,
+        "visible": false
       }
     ],
     "security": {

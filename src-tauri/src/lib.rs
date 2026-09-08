@@ -23,7 +23,7 @@ use activity::{ActivityBus, ActivityDeduplicator, ActivityNormalizer, TimelineSt
 use agents::AgentMonitor;
 use attention::{AttentionDecision, AttentionDiagnostics, AttentionPolicy};
 use commands::skills::SkillManagerHandle;
-use commands::voice::VoicePipelineHandle;
+use commands::voice::{NativeTtsHandle, VoicePipelineHandle};
 use context::ContextEngine;
 use engine::ExecutionRuntime;
 use models::ModelManager;
@@ -75,7 +75,7 @@ pub fn run() {
     let model_dir = PathBuf::from("models/vosk-model-small-en-us-0.15");
     let asr_engine = Arc::new(MultiAsrEngine::new(model_dir));
     let (mut voice_pipeline, mut voice_rx) = VoicePipeline::new(asr_engine, -45.0, 600);
-    voice_pipeline.set_runtime(runtime_arc);
+    voice_pipeline.set_runtime(runtime_arc.clone());
 
     let voice_handle = Arc::new(Mutex::new(voice_pipeline));
     let voice_state = VoicePipelineHandle(voice_handle.clone());
@@ -91,12 +91,19 @@ pub fn run() {
     let proactive_state = proactive_engine.clone();
     let skill_manager = Arc::new(tokio::sync::Mutex::new(SkillManager::new()));
     let skill_manager_state = SkillManagerHandle(skill_manager.clone());
+    let native_tts = Arc::new(voice::NativeTtsEngine::new());
+    let native_tts_state = NativeTtsHandle(native_tts);
+
+    // Native Local REST & Event Bridge Server (127.0.0.1:32123)
+    let bridge_server = crate::native::local_bridge::LocalBridgeServer::new(runtime_arc.clone());
+    bridge_server.start();
 
     tauri::Builder::default()
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(runtime)
         .manage(voice_state)
+        .manage(native_tts_state)
         .manage(timeline_state)
         .manage(diagnostics_state)
         .manage(agent_monitor_state)
@@ -109,6 +116,7 @@ pub fn run() {
         .manage(skill_manager_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
+            crate::native::overlay_events::init_app_handle(app_handle.clone());
             let runtime_state = app.state::<ExecutionRuntime>();
             let mut exec_rx = runtime_state.subscribe();
 
@@ -270,6 +278,10 @@ pub fn run() {
                 let _ = tray_builder.build(app);
             }
 
+            if let Some(overlay_win) = app.get_webview_window("overlay") {
+                let _ = overlay_win.set_ignore_cursor_events(true);
+            }
+
             // 2. Register Global Hotkeys (F8: Dictation, F9: Assistant)
             // Register both bare function keys (F8, F9) and universal modifier fallbacks (Alt+V, Alt+A)
             let app_handle_f8 = app.handle().clone();
@@ -326,6 +338,9 @@ pub fn run() {
             commands::voice::remove_dictionary_term,
             commands::voice::get_language_profile,
             commands::voice::update_language_profile,
+            commands::voice::speak_native_tts,
+            commands::voice::stop_native_tts,
+            commands::voice::list_native_voices,
             commands::activity::get_timeline_snapshot,
             commands::activity::clear_timeline,
             commands::attention::get_attention_diagnostics,
@@ -352,6 +367,8 @@ pub fn run() {
             commands::models::warmup_model,
             commands::models::download_model,
             commands::models::cancel_model_download,
+            commands::models::fetch_available_models,
+            commands::models::test_model_connection,
             commands::proactive::get_proactive_suggestions,
             commands::proactive::dismiss_suggestion,
             commands::proactive::accept_suggestion,

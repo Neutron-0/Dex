@@ -13,6 +13,12 @@ pub struct ModelManager {
     active_downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
 }
 
+impl Default for ModelManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ModelManager {
     pub fn new() -> Self {
         let models_dir = PathBuf::from("models");

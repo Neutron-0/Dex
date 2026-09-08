@@ -15,6 +15,12 @@ pub struct ProactiveEngine {
     cooldown_duration: Duration,
 }
 
+impl Default for ProactiveEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ProactiveEngine {
     pub fn new() -> Self {
         Self {

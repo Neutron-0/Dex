@@ -64,7 +64,7 @@ impl ClaudeCodeAdapter {
 
     fn is_claude_process_running(&mut self) -> bool {
         self.system.refresh_processes();
-        for (_pid, proc) in self.system.processes() {
+        for proc in self.system.processes().values() {
             let name = proc.name().to_lowercase();
             if name == "claude" || name == "claude.exe" {
                 return true;

@@ -217,10 +217,8 @@ impl Database {
         }).map_err(|e| format!("Failed to query execution history: {e}"))?;
 
         let mut list = Vec::new();
-        for r in rows {
-            if let Ok(summary) = r {
-                list.push(summary);
-            }
+        for summary in rows.flatten() {
+            list.push(summary);
         }
         Ok(list)
     }

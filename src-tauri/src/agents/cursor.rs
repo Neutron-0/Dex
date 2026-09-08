@@ -53,7 +53,7 @@ impl CursorAdapter {
                             std::fs::read_dir(latest_dir).ok().and_then(|files| {
                                 files
                                     .filter_map(|f| f.ok().map(|de| de.path()))
-                                    .find(|p| p.extension().map_or(false, |ext| ext == "log"))
+                                    .find(|p| p.extension().is_some_and(|ext| ext == "log"))
                             })
                         };
 
@@ -69,7 +69,7 @@ impl CursorAdapter {
 
     fn is_cursor_process_running(&mut self) -> bool {
         self.system.refresh_processes();
-        for (_pid, proc) in self.system.processes() {
+        for proc in self.system.processes().values() {
             let name = proc.name().to_lowercase();
             if name == "cursor.exe" || name == "cursor" {
                 return true;

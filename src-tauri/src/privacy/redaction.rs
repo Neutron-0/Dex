@@ -57,11 +57,9 @@ impl SecretRedactor {
         for raw_word in input.split_whitespace() {
             let clean = raw_word.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
 
-            if (clean.starts_with("sk-") || clean.starts_with("sk-ant-")) && clean.len() >= 20 {
-                words.push("[REDACTED_SECRET]".to_string());
-            } else if clean.starts_with("ghp_") && clean.len() >= 20 {
-                words.push("[REDACTED_SECRET]".to_string());
-            } else if clean.starts_with("github_pat_") && clean.len() >= 30 {
+            if ((clean.starts_with("sk-") || clean.starts_with("sk-ant-") || clean.starts_with("ghp_")) && clean.len() >= 20)
+                || (clean.starts_with("github_pat_") && clean.len() >= 30)
+            {
                 words.push("[REDACTED_SECRET]".to_string());
             } else {
                 words.push(raw_word.to_string());
