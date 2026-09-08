@@ -29,10 +29,21 @@ pub enum TaskIntensity {
     Heavy, // Complex: self-engineering scripts, auto-debugging, deep research
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskRole {
+    Default,
+    Script,
+    Vision,
+    Research,
+}
+
 #[derive(Debug, Clone)]
 pub struct LlmClient {
     pub provider: String,
     pub model: String,
+    pub script_model: String,
+    pub vision_model: String,
+    pub research_model: String,
     pub api_key: String,
     pub base_url: String,
 }
@@ -42,6 +53,29 @@ impl LlmClient {
         Self {
             provider,
             model,
+            script_model: String::new(),
+            vision_model: String::new(),
+            research_model: String::new(),
+            api_key,
+            base_url,
+        }
+    }
+
+    pub fn with_roles(
+        provider: String,
+        model: String,
+        script_model: String,
+        vision_model: String,
+        research_model: String,
+        api_key: String,
+        base_url: String,
+    ) -> Self {
+        Self {
+            provider,
+            model,
+            script_model,
+            vision_model,
+            research_model,
             api_key,
             base_url,
         }
@@ -49,9 +83,12 @@ impl LlmClient {
 
     pub fn from_settings() -> Self {
         let settings = crate::state::settings::load_settings();
-        Self::new(
+        Self::with_roles(
             settings.provider,
             settings.model,
+            settings.script_model,
+            settings.vision_model,
+            settings.research_model,
             settings.api_key,
             settings.base_url,
         )
@@ -61,27 +98,76 @@ impl LlmClient {
         let p = self.provider.to_lowercase();
         if p == "ollama" {
             true // local ollama doesn't require an api key
-        } else {
+        } else if p == "custom" || p == "local" {
             !self.api_key.trim().is_empty() || !self.base_url.trim().is_empty()
+        } else {
+            !self.api_key.trim().is_empty()
         }
+    }
+
+    /// Clean and normalize any base URL (strip trailing slashes, /chat/completions, /models, etc.)
+    pub fn clean_base_url(raw_url: &str) -> String {
+        let mut url = raw_url.trim().to_string();
+        url = url.trim_end_matches('/').to_string();
+        if url.ends_with("/chat/completions") {
+            url = url[..url.len() - "/chat/completions".len()].trim_end_matches('/').to_string();
+        } else if url.ends_with("/completions") {
+            url = url[..url.len() - "/completions".len()].trim_end_matches('/').to_string();
+        } else if url.ends_with("/models") {
+            url = url[..url.len() - "/models".len()].trim_end_matches('/').to_string();
+        } else if url.ends_with("/messages") {
+            url = url[..url.len() - "/messages".len()].trim_end_matches('/').to_string();
+        }
+        url
+    }
+
+    /// Clean model name for provider specific constraints (e.g. remove groq/ or models/ prefix)
+    pub fn clean_model_name_for_provider(provider: &str, base_url: &str, model: &str) -> String {
+        let p = provider.to_lowercase();
+        let b = base_url.to_lowercase();
+        let mut m = model.trim().to_string();
+
+        if p == "groq" || b.contains("groq.com") {
+            if let Some(stripped) = m.strip_prefix("groq/") {
+                m = stripped.to_string();
+            }
+            if m == "compound-mini" || m == "groq/compound-mini" || m.is_empty() {
+                m = "llama-3.3-70b-versatile".to_string();
+            }
+        } else if p == "gemini" || b.contains("googleapis.com") {
+            if let Some(stripped) = m.strip_prefix("models/") {
+                m = stripped.to_string();
+            }
+            if m.is_empty() {
+                m = "gemini-2.0-flash".to_string();
+            }
+        } else if (p == "openrouter" || b.contains("openrouter.ai"))
+            && (m == "openrouter/auto" || m == "auto" || m.is_empty()) {
+                m = "meta-llama/llama-3.3-70b-instruct".to_string();
+            }
+
+        m
     }
 
     /// Resolve effective base URL for current provider
     pub fn resolve_base_url(&self) -> String {
-        if !self.base_url.trim().is_empty() {
-            return self.base_url.trim_end_matches('/').to_string();
-        }
-
-        match self.provider.to_lowercase().as_str() {
-            "grok" if self.api_key.starts_with("gsk_") => "https://api.groq.com/openai/v1".to_string(),
-            "grok" | "xai" => "https://api.x.ai/v1".to_string(),
-            "groq" => "https://api.groq.com/openai/v1".to_string(),
-            "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
-            "deepseek" => "https://api.deepseek.com/v1".to_string(),
-            "ollama" => "http://localhost:11434/v1".to_string(),
-            "anthropic" => "https://api.anthropic.com/v1".to_string(),
-            _ => "https://api.openai.com/v1".to_string(),
-        }
+        let raw = if !self.base_url.trim().is_empty() {
+            self.base_url.clone()
+        } else {
+            match self.provider.to_lowercase().as_str() {
+                "openrouter" => "https://openrouter.ai/api/v1".to_string(),
+                "nvidia" => "https://integrate.api.nvidia.com/v1".to_string(),
+                "grok" if self.api_key.starts_with("gsk_") => "https://api.groq.com/openai/v1".to_string(),
+                "grok" | "xai" => "https://api.x.ai/v1".to_string(),
+                "groq" => "https://api.groq.com/openai/v1".to_string(),
+                "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
+                "deepseek" => "https://api.deepseek.com/v1".to_string(),
+                "ollama" => "http://localhost:11434/v1".to_string(),
+                "anthropic" => "https://api.anthropic.com/v1".to_string(),
+                _ => "https://api.openai.com/v1".to_string(),
+            }
+        };
+        Self::clean_base_url(&raw)
     }
 
     /// Resolve default model slug if empty
@@ -89,30 +175,61 @@ impl LlmClient {
         self.resolve_model_for_intensity(TaskIntensity::Light)
     }
 
+    /// Resolve role-based model (Default, Script, Vision, Research)
+    pub fn resolve_model_for_role(&self, role: TaskRole) -> String {
+        let raw = match role {
+            TaskRole::Script if !self.script_model.trim().is_empty() => self.script_model.trim().to_string(),
+            TaskRole::Vision if !self.vision_model.trim().is_empty() => self.vision_model.trim().to_string(),
+            TaskRole::Research if !self.research_model.trim().is_empty() => self.research_model.trim().to_string(),
+            TaskRole::Script => self.resolve_model_for_intensity(TaskIntensity::Heavy),
+            TaskRole::Vision => match self.provider.to_lowercase().as_str() {
+                "openrouter" => "google/gemini-2.0-flash-exp:free".to_string(),
+                "nvidia" => "nvidia/neva-22b".to_string(),
+                "groq" => "llama-3.2-11b-vision-preview".to_string(),
+                "grok" => "grok-2-vision-1212".to_string(),
+                "gemini" => "gemini-2.0-flash".to_string(),
+                _ => "gpt-4o".to_string(),
+            },
+            TaskRole::Research => self.resolve_model_for_intensity(TaskIntensity::Heavy),
+            TaskRole::Default => self.resolve_model_for_intensity(TaskIntensity::Light),
+        };
+        Self::clean_model_name_for_provider(&self.provider, &self.base_url, &raw)
+    }
+
     /// Resolve model slug based on task intensity (Light vs Heavy dynamic switching)
     pub fn resolve_model_for_intensity(&self, intensity: TaskIntensity) -> String {
         let is_groq = (self.provider.to_lowercase() == "grok" && self.api_key.starts_with("gsk_"))
             || self.provider.to_lowercase() == "groq"
-            || self.api_key.starts_with("gsk_");
+            || self.api_key.starts_with("gsk_")
+            || self.base_url.contains("groq.com");
 
-        if is_groq {
+        let raw = if is_groq {
             match intensity {
                 TaskIntensity::Light => {
-                    if !self.model.trim().is_empty() {
-                        self.model.trim().to_string()
+                    let m = self.model.trim();
+                    if !m.is_empty() && m != "groq/compound-mini" && m != "compound-mini" {
+                        m.to_string()
                     } else {
-                        "groq/compound-mini".to_string()
+                        "llama-3.3-70b-versatile".to_string()
                     }
                 }
                 TaskIntensity::Heavy => {
-                    // For heavy reasoning, self-engineering code, and deep research, switch dynamically to 70B
-                    "llama-3.3-70b-versatile".to_string()
+                    let m = self.script_model.trim();
+                    if !m.is_empty() && m != "groq/compound-mini" && m != "compound-mini" {
+                        m.to_string()
+                    } else {
+                        "llama-3.3-70b-versatile".to_string()
+                    }
                 }
             }
+        } else if intensity == TaskIntensity::Heavy && !self.script_model.trim().is_empty() {
+            self.script_model.trim().to_string()
         } else if !self.model.trim().is_empty() {
             self.model.trim().to_string()
         } else {
             match self.provider.to_lowercase().as_str() {
+                "openrouter" => if intensity == TaskIntensity::Heavy { "anthropic/claude-3.5-sonnet".to_string() } else { "meta-llama/llama-3.3-70b-instruct".to_string() },
+                "nvidia" => "meta/llama-3.3-70b-instruct".to_string(),
                 "grok" | "xai" => "grok-2".to_string(),
                 "gemini" => "gemini-2.0-flash".to_string(),
                 "deepseek" => if intensity == TaskIntensity::Heavy { "deepseek-reasoner".to_string() } else { "deepseek-chat".to_string() },
@@ -120,7 +237,9 @@ impl LlmClient {
                 "ollama" => "llama3:8b".to_string(),
                 _ => "gpt-4o-mini".to_string(),
             }
-        }
+        };
+
+        Self::clean_model_name_for_provider(&self.provider, &self.base_url, &raw)
     }
 }
 
@@ -212,6 +331,19 @@ impl LlmClient {
         user_prompt: &str,
         intensity: TaskIntensity,
     ) -> Result<String, String> {
+        let messages = vec![
+            json!({ "role": "system", "content": system_prompt }),
+            json!({ "role": "user", "content": user_prompt }),
+        ];
+        self.complete_messages_with_intensity(&messages, intensity).await
+    }
+
+    /// Query the configured LLM endpoint with an arbitrary multi-turn conversation (for ReAct agent loops)
+    pub async fn complete_messages_with_intensity(
+        &self,
+        messages: &[Value],
+        intensity: TaskIntensity,
+    ) -> Result<String, String> {
         let client = reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
             .build()
@@ -221,15 +353,40 @@ impl LlmClient {
         let model_name = self.resolve_model_for_intensity(intensity);
         let base_url = self.resolve_base_url();
 
+        // Enforce Authoritative Privacy Gate & Outbound Data Egress Policy
+        let gate = crate::privacy::PrivacyGate::new();
+        let payload_sample = messages
+            .iter()
+            .filter_map(|m| m["content"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+
+        gate.validate_egress(&payload_sample, &base_url)
+            .map_err(|e| format!("Privacy policy blocked outbound LLM request: {e}"))?;
+
         if provider_lower == "anthropic" {
             let url = format!("{base_url}/messages");
+            let mut system_text = String::new();
+            let mut non_system_messages = Vec::new();
+
+            for m in messages {
+                if m["role"].as_str() == Some("system") {
+                    if let Some(content) = m["content"].as_str() {
+                        if !system_text.is_empty() {
+                            system_text.push_str("\n\n");
+                        }
+                        system_text.push_str(content);
+                    }
+                } else {
+                    non_system_messages.push(m.clone());
+                }
+            }
+
             let body = json!({
                 "model": model_name,
-                "max_tokens": 1024,
-                "system": system_prompt,
-                "messages": [
-                    { "role": "user", "content": user_prompt }
-                ]
+                "max_tokens": 2048,
+                "system": system_text,
+                "messages": non_system_messages
             });
 
             let resp = client
@@ -254,35 +411,54 @@ impl LlmClient {
             return Err("Unexpected Anthropic response structure".to_string());
         }
 
-        // Standard OpenAI-compatible format (Grok, Groq, Gemini, DeepSeek, OpenAI, Ollama)
+        // Standard OpenAI-compatible format (Grok, Groq, Gemini, DeepSeek, OpenAI, NVIDIA NIM, Ollama)
         let url = format!("{base_url}/chat/completions");
-        let body = json!({
-            "model": model_name,
-            "messages": [
-                { "role": "system", "content": system_prompt },
-                { "role": "user", "content": user_prompt }
-            ],
-            "temperature": 0.2
-        });
+        let lower_m = model_name.to_lowercase();
+        let is_reasoning_model = lower_m.starts_with("o1")
+            || lower_m.starts_with("o3")
+            || lower_m.contains("/o1")
+            || lower_m.contains("/o3")
+            || lower_m.contains("reasoner")
+            || lower_m.contains("deepseek-r1")
+            || lower_m.contains("/r1");
+
+        let body = if is_reasoning_model {
+            json!({
+                "model": model_name,
+                "messages": messages,
+                "max_completion_tokens": 4096
+            })
+        } else {
+            json!({
+                "model": model_name,
+                "messages": messages,
+                "temperature": 0.2,
+                "max_tokens": 4096
+            })
+        };
 
         let mut req = client.post(&url).json(&body);
         if !self.api_key.trim().is_empty() {
             req = req.header("Authorization", format!("Bearer {}", self.api_key.trim()));
+        }
+        if self.provider.to_lowercase() == "openrouter" || base_url.contains("openrouter.ai") {
+            req = req.header("HTTP-Referer", "https://dex.local")
+                     .header("X-Title", "Dex");
         }
 
         let resp = req.send().await.map_err(|e| format!("LLM request to {} failed: {e}", url))?;
         if !resp.status().is_success() {
             let status = resp.status();
             let err_body = resp.text().await.unwrap_or_default();
-            return Err(format!("LLM provider ({}) returned HTTP {status}: {err_body}", self.provider));
+            return Err(format!("LLM provider ({}) model '{}' returned HTTP {status}: {err_body}", self.provider, model_name));
         }
 
-        let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse LLM JSON: {e}"))?;
+        let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse LLM JSON from {}: {e}", self.provider))?;
         if let Some(text) = resp_json["choices"][0]["message"]["content"].as_str() {
             return Ok(text.to_string());
         }
 
-        Err("Failed to extract content from LLM response".to_string())
+        Err(format!("Failed to extract message content from {} response: {resp_json}", self.provider))
     }
 
     /// Self-Engineering: Generate a robust PowerShell (.ps1) script for a desired intent using Heavy model
@@ -338,6 +514,132 @@ impl LlmClient {
         );
 
         self.complete_chat(&system_prompt, user_query).await
+    }
+
+    /// Analyze an image using the active Vision model
+    pub async fn complete_vision(&self, prompt: &str, base64_jpeg: &str) -> Result<String, String> {
+        let client = reqwest::Client::builder()
+            .timeout(Duration::from_secs(30))
+            .build()
+            .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+
+        let model_name = self.resolve_model_for_role(TaskRole::Vision);
+        let base_url = self.resolve_base_url();
+
+        // Enforce Privacy Gate for Vision
+        let gate = crate::privacy::PrivacyGate::new();
+        gate.validate_egress(prompt, &base_url)
+            .map_err(|e| format!("Privacy policy blocked outbound Vision request: {e}"))?;
+
+        if self.provider.to_lowercase() == "anthropic" {
+            let url = format!("{base_url}/messages");
+            let body = json!({
+                "model": model_name,
+                "max_tokens": 1024,
+                "messages": [
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "image",
+                                "source": {
+                                    "type": "base64",
+                                    "media_type": "image/jpeg",
+                                    "data": base64_jpeg
+                                }
+                            },
+                            {
+                                "type": "text",
+                                "text": prompt
+                            }
+                        ]
+                    }
+                ]
+            });
+
+            let resp = client
+                .post(&url)
+                .header("anthropic-version", "2023-06-01")
+                .header("x-api-key", &self.api_key)
+                .json(&body)
+                .send()
+                .await
+                .map_err(|e| format!("Anthropic vision request failed: {e}"))?;
+
+            if !resp.status().is_success() {
+                let status = resp.status();
+                let err_body = resp.text().await.unwrap_or_default();
+                return Err(format!("Anthropic vision returned HTTP {status}: {err_body}"));
+            }
+
+            let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse response: {e}"))?;
+            if let Some(text) = resp_json["content"][0]["text"].as_str() {
+                return Ok(text.to_string());
+            }
+            return Err("Unexpected Anthropic response structure".to_string());
+        }
+
+        // Standard OpenAI-compatible multimodal endpoint (Groq, OpenRouter, Gemini, OpenAI, xAI)
+        let url = format!("{base_url}/chat/completions");
+        let lower_m = model_name.to_lowercase();
+        let is_reasoning = lower_m.starts_with("o1")
+            || lower_m.starts_with("o3")
+            || lower_m.contains("/o1")
+            || lower_m.contains("/o3")
+            || lower_m.contains("reasoner")
+            || lower_m.contains("deepseek-r1")
+            || lower_m.contains("/r1");
+
+        let mut body = json!({
+            "model": model_name,
+            "messages": [
+                {
+                    "role": "user",
+                    "content": [
+                        {
+                            "type": "text",
+                            "text": prompt
+                        },
+                        {
+                            "type": "image_url",
+                            "image_url": {
+                                "url": format!("data:image/jpeg;base64,{}", base64_jpeg)
+                            }
+                        }
+                    ]
+                }
+            ]
+        });
+
+        if is_reasoning {
+            body["max_completion_tokens"] = json!(2048);
+        } else {
+            body["max_tokens"] = json!(1024);
+            body["temperature"] = json!(0.1);
+        }
+
+        let mut req = client.post(&url).json(&body);
+        if !self.api_key.trim().is_empty() {
+            req = req.header("Authorization", format!("Bearer {}", self.api_key.trim()));
+        }
+        if self.provider.to_lowercase() == "openrouter" {
+            req = req.header("HTTP-Referer", "https://dex.local")
+                     .header("X-Title", "Dex");
+        }
+
+        let resp = req.send().await.map_err(|e| format!("Vision request to {} failed: {e}", url))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = resp.text().await.unwrap_or_default();
+            return Err(format!("Vision provider ({}) returned HTTP {status}: {err_body}", self.provider));
+        }
+
+        let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse vision JSON: {e}"))?;
+        if let Some(text) = resp_json["choices"][0]["message"]["content"].as_str() {
+            return Ok(text.to_string());
+        }
+
+        Err("Failed to extract content from Vision model response".to_string())
     }
 
     /// Fast ping to validate API Key and connection

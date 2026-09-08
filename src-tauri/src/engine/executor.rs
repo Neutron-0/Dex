@@ -10,6 +10,12 @@ use tokio::sync::broadcast::Sender;
 
 pub struct Executor;
 
+impl Default for Executor {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Executor {
     pub fn new() -> Self {
         Self

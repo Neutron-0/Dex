@@ -1,0 +1,312 @@
+//! Background Coding Agent & Git Worktree Manager
+//!
+//! Native autonomous agent module enabling Dex to delegate background development,
+//! PR reviews, refactors, and feature builds to autonomous workers inside isolated
+//! Git worktrees, ensuring zero accidental corruption of the user's primary checkout.
+
+use super::registry::{Tool, ToolCategory, ToolError, ToolOutput};
+use async_trait::async_trait;
+use serde_json::json;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::sync::{Arc, Mutex};
+use tokio::process::Command;
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct WorkerSession {
+    pub id: String,
+    pub task_name: String,
+    pub worktree_path: String,
+    pub branch: String,
+    pub command: String,
+    pub status: String, // "running", "completed", "failed"
+    pub start_time_ms: u64,
+    pub exit_code: Option<i32>,
+}
+
+pub struct CodingAgentTool {
+    sessions: Arc<Mutex<HashMap<String, WorkerSession>>>,
+}
+
+impl Default for CodingAgentTool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl CodingAgentTool {
+    pub fn new() -> Self {
+        Self {
+            sessions: Arc::new(Mutex::new(HashMap::new())),
+        }
+    }
+
+    fn resolve_worktrees_root() -> PathBuf {
+        if let Some(app_data) = dirs::data_dir() {
+            let p = app_data.join("Dex").join("worktrees");
+            let _ = std::fs::create_dir_all(&p);
+            return p;
+        }
+        PathBuf::from(".dex_worktrees")
+    }
+}
+
+#[async_trait]
+impl Tool for CodingAgentTool {
+    fn id(&self) -> &'static str {
+        "coding_agent"
+    }
+
+    fn name(&self) -> &'static str {
+        "Coding Agent & Worktree Manager"
+    }
+
+    fn description(&self) -> &'static str {
+        "Delegate background coding, PR reviews, and feature builds to CLI agents (Codex, Claude Code, OpenCode) inside isolated Git worktrees."
+    }
+
+    fn category(&self) -> ToolCategory {
+        ToolCategory::Files
+    }
+
+    fn input_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "prepare_worktree",
+                        "spawn_worker",
+                        "check_status",
+                        "clean_worktree",
+                        "list_sessions"
+                    ],
+                    "description": "Coding agent action to perform"
+                },
+                "task_name": {
+                    "type": "string",
+                    "description": "Short identifier for the feature/fix task (e.g. 'fix-auth', 'add-dark-mode')"
+                },
+                "repo_path": {
+                    "type": "string",
+                    "description": "Absolute path to the Git repository (defaults to current directory)"
+                },
+                "worker_bin": {
+                    "type": "string",
+                    "description": "Worker executable or command (e.g. 'claude', 'codex', 'opencode', or 'cargo test')"
+                },
+                "worker_args": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Arguments to pass to the coding worker"
+                },
+                "session_id": {
+                    "type": "string",
+                    "description": "Worker session ID for check_status or clean_worktree"
+                }
+            }
+        })
+    }
+
+    fn requires_approval(&self, args: &serde_json::Value) -> bool {
+        let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        action == "run_worker" || action == "clean_worktree"
+    }
+
+    async fn execute(&self, arguments: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let action = arguments
+            .get("action")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ToolError::InvalidArguments("Missing 'action' parameter".into()))?;
+
+        match action {
+            "list_sessions" => {
+                let list = self.sessions.lock().unwrap().values().cloned().collect::<Vec<_>>();
+                Ok(ToolOutput::with_data(
+                    format!("Total active coding sessions: {}", list.len()),
+                    json!({ "sessions": list }),
+                ))
+            }
+
+            "prepare_worktree" => {
+                let task_name = arguments
+                    .get("task_name")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("task");
+                let repo_dir = arguments
+                    .get("repo_path")
+                    .and_then(|v| v.as_str())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+
+                let session_id = format!("worktree_{}_{}", task_name, chrono::Utc::now().timestamp_millis());
+                let worktree_dir = Self::resolve_worktrees_root().join(&session_id);
+                let branch_name = format!("dex/{session_id}");
+
+                // Run git worktree add -b <branch> <dir> HEAD
+                let output = Command::new("git")
+                    .current_dir(&repo_dir)
+                    .args([
+                        "worktree",
+                        "add",
+                        "-b",
+                        &branch_name,
+                        &worktree_dir.to_string_lossy(),
+                        "HEAD",
+                    ])
+                    .output()
+                    .await
+                    .map_err(|e| ToolError::ExecutionFailed(format!("Failed to invoke git: {e}")))?;
+
+                if !output.status.success() {
+                    let err = String::from_utf8_lossy(&output.stderr);
+                    return Err(ToolError::ExecutionFailed(format!("Git worktree preparation failed: {err}")));
+                }
+
+                let session = WorkerSession {
+                    id: session_id.clone(),
+                    task_name: task_name.to_string(),
+                    worktree_path: worktree_dir.to_string_lossy().to_string(),
+                    branch: branch_name.clone(),
+                    command: String::new(),
+                    status: "prepared".to_string(),
+                    start_time_ms: chrono::Utc::now().timestamp_millis() as u64,
+                    exit_code: None,
+                };
+
+                self.sessions.lock().unwrap().insert(session_id.clone(), session.clone());
+
+                Ok(ToolOutput::with_data(
+                    format!("Prepared isolated Git worktree at {}", worktree_dir.display()),
+                    json!(session),
+                ))
+            }
+
+            "spawn_worker" => {
+                let session_id = arguments
+                    .get("session_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| ToolError::InvalidArguments("spawn_worker requires 'session_id'".into()))?;
+
+                let worker_bin = arguments
+                    .get("worker_bin")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("cargo");
+
+                if worker_bin.contains("..") || worker_bin.contains('/') || worker_bin.contains('\\') {
+                    return Err(ToolError::InvalidArguments("Worker binary must be a command name without directory path separators".into()));
+                }
+
+                let worker_args = arguments
+                    .get("worker_args")
+                    .and_then(|v| v.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .filter_map(|x| x.as_str().map(String::from))
+                            .collect::<Vec<_>>()
+                    })
+                    .unwrap_or_else(|| vec!["check".to_string()]);
+
+                let worktree_path = {
+                    let guard = self.sessions.lock().unwrap();
+                    let sess = guard.get(session_id).ok_or_else(|| {
+                        ToolError::InvalidArguments(format!("Session '{session_id}' not found"))
+                    })?;
+                    sess.worktree_path.clone()
+                };
+
+                let mut cmd = Command::new(worker_bin);
+                cmd.current_dir(&worktree_path);
+                cmd.args(&worker_args);
+                cmd.stdout(Stdio::piped());
+                cmd.stderr(Stdio::piped());
+
+                let mut child = cmd
+                    .spawn()
+                    .map_err(|e| ToolError::ExecutionFailed(format!("Failed to spawn worker '{worker_bin}': {e}")))?;
+
+                // Update session state
+                {
+                    let mut guard = self.sessions.lock().unwrap();
+                    if let Some(s) = guard.get_mut(session_id) {
+                        s.command = format!("{} {}", worker_bin, worker_args.join(" "));
+                        s.status = "running".to_string();
+                    }
+                }
+
+                let sessions_clone = self.sessions.clone();
+                let sid = session_id.to_string();
+
+                // Background watcher task
+                tokio::spawn(async move {
+                    if let Ok(status) = child.wait().await {
+                        let mut guard = sessions_clone.lock().unwrap();
+                        if let Some(s) = guard.get_mut(&sid) {
+                            s.status = if status.success() { "completed".to_string() } else { "failed".to_string() };
+                            s.exit_code = status.code();
+                        }
+                    }
+                });
+
+                Ok(ToolOutput::text(format!(
+                    "Spawned background worker '{worker_bin}' in isolated worktree for session {session_id}"
+                )))
+            }
+
+            "check_status" => {
+                let session_id = arguments
+                    .get("session_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| ToolError::InvalidArguments("check_status requires 'session_id'".into()))?;
+
+                let guard = self.sessions.lock().unwrap();
+                let sess = guard.get(session_id).ok_or_else(|| {
+                    ToolError::InvalidArguments(format!("Session '{session_id}' not found"))
+                })?;
+
+                Ok(ToolOutput::with_data(
+                    format!("Session {session_id} is {}", sess.status),
+                    json!(sess),
+                ))
+            }
+
+            "clean_worktree" => {
+                let session_id = arguments
+                    .get("session_id")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| ToolError::InvalidArguments("clean_worktree requires 'session_id'".into()))?;
+
+                let (worktree_path, branch) = {
+                    let guard = self.sessions.lock().unwrap();
+                    let sess = guard.get(session_id).ok_or_else(|| {
+                        ToolError::InvalidArguments(format!("Session '{session_id}' not found"))
+                    })?;
+                    (sess.worktree_path.clone(), sess.branch.clone())
+                };
+
+                // Prune worktree via git worktree remove --force <path>
+                let _ = Command::new("git")
+                    .args(["worktree", "remove", "--force", &worktree_path])
+                    .output()
+                    .await;
+
+                // Delete temporary branch
+                let _ = Command::new("git")
+                    .args(["branch", "-D", &branch])
+                    .output()
+                    .await;
+
+                let _ = std::fs::remove_dir_all(Path::new(&worktree_path));
+
+                self.sessions.lock().unwrap().remove(session_id);
+
+                Ok(ToolOutput::text(format!("Cleaned and removed worktree for session {session_id}")))
+            }
+
+            other => Err(ToolError::InvalidArguments(format!("Unknown action: {other}"))),
+        }
+    }
+}

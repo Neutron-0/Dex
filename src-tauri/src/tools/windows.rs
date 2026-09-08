@@ -265,8 +265,11 @@ impl Tool for LaunchAppTool {
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let app_name = args
             .get("app_name")
+            .or_else(|| args.get("app"))
+            .or_else(|| args.get("name"))
+            .or_else(|| args.get("application"))
             .and_then(|v| v.as_str())
-            .ok_or_else(|| ToolError::InvalidArguments("Missing 'app_name'".into()))?;
+            .ok_or_else(|| ToolError::InvalidArguments("Missing 'app_name' parameter".into()))?;
 
         let res = win32::launch_app(app_name).map_err(ToolError::ExecutionFailed)?;
         Ok(ToolOutput::text(res))

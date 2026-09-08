@@ -2,9 +2,12 @@
 
 pub mod browser;
 pub mod code;
+pub mod coding_agent;
+pub mod computer;
 pub mod files;
 pub mod git;
 pub mod memory;
+pub mod orchestrator;
 pub mod registry;
 pub mod screen;
 pub mod som;
@@ -36,6 +39,7 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(windows::LaunchAppTool));
     reg.register(Arc::new(windows::SendHotkeyTool));
     reg.register(Arc::new(windows::ScrollMouseTool));
+    reg.register(Arc::new(orchestrator::MultiAppOrchestratorTool::new()));
 
     // ConPTY Interactive Terminal Sessions
     reg.register(Arc::new(terminal_session::TerminalSessionCreateTool));
@@ -43,7 +47,8 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(terminal_session::TerminalSessionReadTool));
     reg.register(Arc::new(terminal_session::TerminalSessionCloseTool));
 
-    // Screen & Set-of-Mark (SOM)
+    // Screen & CUA Computer Use & Set-of-Mark (SOM)
+    reg.register(Arc::new(computer::ComputerTool::new()));
     reg.register(Arc::new(screen::TakeScreenshotTool));
     reg.register(Arc::new(som::ShowSomNumbersTool));
     reg.register(Arc::new(som::ClickSomNumberTool));
@@ -70,6 +75,7 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(code::CodeEditTool));
     reg.register(Arc::new(code::ApplyPatchTool));
     reg.register(Arc::new(git::GitStatusTool));
+    reg.register(Arc::new(coding_agent::CodingAgentTool::new()));
 
     // Voice Text Manipulation
     reg.register(Arc::new(text_edit::VoiceTextEditTool));

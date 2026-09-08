@@ -65,7 +65,13 @@ impl Tool for FocusWindowTool {
         })
     }
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
-        let title = args.get("title").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'title'".into()))?;
+        let title = args
+            .get("title")
+            .or_else(|| args.get("window"))
+            .or_else(|| args.get("name"))
+            .or_else(|| args.get("app"))
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ToolError::InvalidArguments("Missing 'title' parameter".into()))?;
         win32::focus_window(title).map_err(ToolError::ExecutionFailed)?;
         Ok(ToolOutput::text(format!("Brought window '{title}' to foreground")))
     }

@@ -62,10 +62,9 @@ async fn test_runtime_starts_and_completes_system_stats_execution() {
 #[tokio::test]
 async fn test_tool_registry_file_operations() {
     let runtime = ExecutionRuntime::new();
+    let mut rx = runtime.subscribe();
     let goal = "List files in current directory".to_string();
     let exec_id = runtime.start_execution(goal).await.expect("Failed to start execution");
-
-    let mut rx = runtime.subscribe();
     let timeout = tokio::time::sleep(tokio::time::Duration::from_secs(5));
     tokio::pin!(timeout);
 

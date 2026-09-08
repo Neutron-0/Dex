@@ -5,6 +5,12 @@ use serde_json::json;
 
 pub struct Planner;
 
+impl Default for Planner {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Planner {
     pub fn new() -> Self {
         Self
@@ -19,9 +25,19 @@ impl Planner {
     ) -> ExecutionPlan {
         let plan_version = 1;
 
-        // 1. Try dynamic LLM planning if an LLM provider / API key / Local endpoint is configured
+        // 1. Try dynamic LLM planning if an LLM provider / API key / Local endpoint is configured and egress is allowed
         let llm = LlmClient::from_settings();
-        if llm.is_configured() {
+        let gate = crate::privacy::PrivacyGate::new();
+        let policy = gate.get_policy();
+        let is_local_endpoint = {
+            let p = llm.provider.to_lowercase();
+            let b = llm.base_url.to_lowercase();
+            p == "ollama" || b.contains("localhost") || b.contains("127.0.0.1")
+        };
+        let egress_permitted = !policy.local_only_mode && policy.allow_cloud_egress;
+        let can_use_llm = llm.is_configured() && (is_local_endpoint || egress_permitted);
+
+        if can_use_llm {
             let available_tools = [
                 ("get_system_stats", "Query Win32 kernel metrics for CPU, RAM, and battery state"),
                 ("list_windows", "List all visible desktop application windows with titles and process IDs"),
@@ -50,6 +66,12 @@ impl Planner {
                 ("recall", "Recall a fact from semantic memory: {\"key\": string}"),
                 ("list_memories", "List all stored semantic memories"),
                 ("active_context", "Retrieve active foreground window, git branch, and workspace context"),
+                ("computer", "Desktop Computer-Use Agent: capture frame-anchored screenshot, click coordinates, drag, type text, send key shortcut, scroll, or wait: {\"action\": \"screenshot\"|\"wait\"|\"left_click\"|\"right_click\"|\"double_click\"|\"left_click_drag\"|\"type\"|\"key\"|\"scroll\", \"coordinate\": [x,y], \"text\": string}"),
+                ("multi_app_orchestrator", "Coordinate workflows across multiple desktop apps and browser tabs (Antigravity, ChatGPT, Spotify, VS Code): {\"action\": \"switch_app\"|\"copy_selection\"|\"paste_text\"|\"antigravity_to_chatgpt\"|\"list_targets\", \"target_app\": string, \"text\": string}"),
+                ("coding_agent", "Delegate background coding tasks and refactors in isolated Git worktrees: {\"action\": \"prepare_worktree\"|\"spawn_worker\"|\"check_status\"|\"clean_worktree\", \"task_name\": string}"),
+                ("browser_dom_inspect", "Inspect live DOM tree and extract text from active browser tab via Chrome DevTools: {\"query\": string, \"extract_text\": boolean}"),
+                ("browser_actuate", "Execute action in active browser tab: {\"action_type\": \"click\"|\"type\"|\"evaluate\"|\"navigate\", \"selector\": string, \"text\": string}"),
+                ("browser_tabs", "Manage open browser tabs: {\"action\": \"list\"|\"switch\"|\"new\"|\"close\", \"tab_id\": string}"),
             ];
 
             if let Ok(llm_steps) = llm.generate_plan(goal, &available_tools, "").await {

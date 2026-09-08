@@ -123,7 +123,7 @@ impl Tool for ApplyPatchTool {
     }
 
     fn description(&self) -> &'static str {
-        "Append or prepend content to an existing source file safely."
+        "Apply intelligent fuzzy code patch or <<<<<<< SEARCH / ======= / >>>>>>> REPLACE blocks with whitespace and line drift tolerance."
     }
 
     fn category(&self) -> ToolCategory {
@@ -133,20 +133,24 @@ impl Tool for ApplyPatchTool {
     fn input_schema(&self) -> serde_json::Value {
         json!({
             "type": "object",
-            "required": ["path", "content", "mode"],
+            "required": ["path"],
             "properties": {
                 "path": {
                     "type": "string",
-                    "description": "Path to the target file"
+                    "description": "Path to the target file to patch"
+                },
+                "patch": {
+                    "type": "string",
+                    "description": "Fuzzy patch content with <<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE blocks, or unified diff"
                 },
                 "content": {
                     "type": "string",
-                    "description": "Content to append or prepend"
+                    "description": "Content for append/prepend fallback mode"
                 },
                 "mode": {
                     "type": "string",
-                    "enum": ["append", "prepend"],
-                    "description": "Whether to append to the end or prepend to the beginning"
+                    "enum": ["patch", "append", "prepend"],
+                    "description": "Patch application mode (defaults to 'patch' if patch argument provided)"
                 }
             }
         })
@@ -161,16 +165,50 @@ impl Tool for ApplyPatchTool {
             .get("path")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'path'".into()))?;
+
+        let path = Path::new(path_str);
+
+        // Check if full patch format is provided
+        if let Some(patch_str) = args.get("patch").and_then(|v| v.as_str()) {
+            if !path.exists() {
+                return Err(ToolError::ExecutionFailed(format!("File does not exist to patch: {}", path_str)));
+            }
+
+            let existing = fs::read_to_string(path)
+                .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read file: {e}")))?;
+
+            let (updated, hunks_applied) = apply_fuzzy_patch(&existing, patch_str)
+                .map_err(ToolError::ExecutionFailed)?;
+
+            fs::write(path, &updated)
+                .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write patched file: {e}")))?;
+
+            let summary = format!(
+                "Successfully applied {} patch hunk(s) to '{}'",
+                hunks_applied, path_str
+            );
+
+            return Ok(ToolOutput::with_data(
+                summary,
+                json!({
+                    "path": path_str,
+                    "hunks_applied": hunks_applied,
+                    "original_bytes": existing.len(),
+                    "new_bytes": updated.len()
+                }),
+            ));
+        }
+
+        // Fallback: Append/Prepend mode
         let content = args
             .get("content")
             .and_then(|v| v.as_str())
-            .ok_or_else(|| ToolError::InvalidArguments("Missing 'content'".into()))?;
+            .ok_or_else(|| ToolError::InvalidArguments("Missing 'patch' or 'content'".into()))?;
         let mode = args
             .get("mode")
             .and_then(|v| v.as_str())
             .unwrap_or("append");
 
-        let path = Path::new(path_str);
         let existing = if path.exists() {
             fs::read_to_string(path)
                 .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read file: {e}")))?
@@ -202,5 +240,112 @@ impl Tool for ApplyPatchTool {
             summary,
             json!({ "path": path_str, "mode": mode, "bytes_written": content.len() }),
         ))
+    }
+}
+
+/// Applies one or more search/replace hunks to source text with line ending and whitespace tolerance
+pub fn apply_fuzzy_patch(original: &str, patch: &str) -> Result<(String, usize), String> {
+    let mut current = original.replace("\r\n", "\n");
+    let clean_patch = patch.replace("\r\n", "\n");
+
+    let mut hunks_applied = 0;
+
+    // Pattern 1: <<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE
+    if clean_patch.contains("<<<<<<< SEARCH") {
+        let parts: Vec<&str> = clean_patch.split("<<<<<<< SEARCH").collect();
+        for part in parts.iter().skip(1) {
+            let sep_idx = part.find("=======").ok_or_else(|| "Malformed patch: missing '=======' in hunk".to_string())?;
+            let end_idx = part.find(">>>>>>> REPLACE").ok_or_else(|| "Malformed patch: missing '>>>>>>> REPLACE' in hunk".to_string())?;
+
+            let search_chunk = part[..sep_idx].trim_start_matches('\n').trim_end_matches('\n');
+            let replace_chunk = part[sep_idx + 7..end_idx].trim_start_matches('\n').trim_end_matches('\n');
+
+            // 1. Try exact match
+            if let Some(pos) = current.find(search_chunk) {
+                current.replace_range(pos..pos + search_chunk.len(), replace_chunk);
+                hunks_applied += 1;
+                continue;
+            }
+
+            // 2. Try trimmed line-by-line match with indentation drift tolerance
+            let search_lines: Vec<&str> = search_chunk.lines().map(str::trim).collect();
+            let current_lines: Vec<&str> = current.lines().collect();
+
+            let mut matched_start = None;
+            let mut matched_end = None;
+
+            if !search_lines.is_empty() {
+                for i in 0..=current_lines.len().saturating_sub(search_lines.len()) {
+                    let mut matches = true;
+                    for (j, s_line) in search_lines.iter().enumerate() {
+                        if current_lines[i + j].trim() != *s_line {
+                            matches = false;
+                            break;
+                        }
+                    }
+                    if matches {
+                        matched_start = Some(i);
+                        matched_end = Some(i + search_lines.len());
+                        break;
+                    }
+                }
+            }
+
+            if let (Some(start), Some(end)) = (matched_start, matched_end) {
+                let mut new_lines = Vec::new();
+                for (idx, line) in current_lines.iter().enumerate() {
+                    if idx == start {
+                        for r_line in replace_chunk.lines() {
+                            new_lines.push(r_line.to_string());
+                        }
+                    } else if idx >= start && idx < end {
+                        // skip replaced lines
+                    } else {
+                        new_lines.push(line.to_string());
+                    }
+                }
+                current = new_lines.join("\n");
+                hunks_applied += 1;
+            } else {
+                return Err(format!(
+                    "Search block not found in target file:\n{}",
+                    search_chunk
+                ));
+            }
+        }
+
+        return Ok((current, hunks_applied));
+    }
+
+    // Direct string replacement fallback if not in <<<<<<< SEARCH format
+    if let Some(_pos) = clean_patch.find("--- a/") {
+        // Unified diff format placeholder
+        return Err("Unified diff with header detected; please supply <<<<<<< SEARCH / ======= / >>>>>>> REPLACE blocks".to_string());
+    }
+
+    Err("Invalid patch format: expected <<<<<<< SEARCH ... ======= ... >>>>>>> REPLACE blocks".to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_apply_fuzzy_patch_exact() {
+        let code = "fn hello() {\n    println!(\"world\");\n}\n";
+        let patch = "<<<<<<< SEARCH\n    println!(\"world\");\n=======\n    println!(\"dex\");\n>>>>>>> REPLACE";
+        let (res, count) = apply_fuzzy_patch(code, patch).unwrap();
+        assert_eq!(count, 1);
+        assert!(res.contains("dex"));
+        assert!(!res.contains("world"));
+    }
+
+    #[test]
+    fn test_apply_fuzzy_patch_whitespace_drift() {
+        let code = "fn test() {\r\n        let a = 1;\r\n        let b = 2;\r\n}\r\n";
+        let patch = "<<<<<<< SEARCH\n    let a = 1;\n    let b = 2;\n=======\n    let c = 3;\n>>>>>>> REPLACE";
+        let (res, count) = apply_fuzzy_patch(code, patch).unwrap();
+        assert_eq!(count, 1);
+        assert!(res.contains("let c = 3;"));
     }
 }

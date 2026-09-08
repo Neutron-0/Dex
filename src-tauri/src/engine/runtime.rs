@@ -7,8 +7,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::{broadcast, RwLock};
 
+use super::agent_loop::AgentTurnLoop;
 use super::events::ExecutionEvent;
 use super::executor::Executor;
+use super::llm::LlmClient;
 use super::planner::Planner;
 use super::state::{Execution, ExecutionStatus, ExecutionSummary, StepStatus};
 use crate::storage::Database;
@@ -76,7 +78,7 @@ impl ExecutionRuntime {
     /// Start a new autonomous execution run for a goal.
     pub async fn start_execution(&self, goal: String) -> Result<String, String> {
         let execution_id = uuid::Uuid::new_v4().to_string();
-        let mut execution = Execution::new(execution_id.clone(), goal.clone());
+        let execution = Execution::new(execution_id.clone(), goal.clone());
         let start_time = execution.created_at_ms;
 
         // 1. Emit ExecutionStarted
@@ -86,31 +88,127 @@ impl ExecutionRuntime {
             timestamp_ms: start_time,
         });
 
-        // 2. Planning phase
-        execution.status = ExecutionStatus::Planning;
-        let plan = self.planner.create_plan(&goal, &self.tools).await;
-        execution.set_plan(plan.clone());
-
-        let _ = self.event_tx.send(ExecutionEvent::PlanCreated {
-            execution_id: execution_id.clone(),
-            plan: plan.clone(),
-            timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
-        });
-
         // Store active execution
         {
             let mut active = self.active_executions.write().await;
             active.insert(execution_id.clone(), execution);
         }
 
-        // Spawn background task to run the execution steps
+        // Spawn background task to run the execution
         let runtime_cloned = self.clone();
         let exec_id_cloned = execution_id.clone();
+        let goal_cloned = goal.clone();
         tokio::spawn(async move {
-            runtime_cloned.run_loop(exec_id_cloned).await;
+            runtime_cloned.run_execution(exec_id_cloned, goal_cloned).await;
         });
 
         Ok(execution_id)
+    }
+
+    /// Master execution dispatcher: uses dynamic ReAct turn loop if LLM is configured,
+    /// or falls back to offline deterministic pattern matcher.
+    async fn run_execution(&self, execution_id: String, goal: String) {
+        let llm = LlmClient::from_settings();
+        let gate = crate::privacy::PrivacyGate::new();
+        let policy = gate.get_policy();
+        let is_local_endpoint = {
+            let p = llm.provider.to_lowercase();
+            let b = llm.base_url.to_lowercase();
+            p == "ollama" || b.contains("localhost") || b.contains("127.0.0.1")
+        };
+        let egress_permitted = !policy.local_only_mode && policy.allow_cloud_egress;
+        let can_use_llm = llm.is_configured() && (is_local_endpoint || egress_permitted);
+
+        if can_use_llm {
+            let agent_loop = AgentTurnLoop::new(
+                execution_id.clone(),
+                goal.clone(),
+                self.tools.clone(),
+                llm,
+                self.event_tx.clone(),
+            );
+
+            // Fetch clone of execution to run ReAct loop
+            let mut temp_exec = {
+                let active = self.active_executions.read().await;
+                match active.get(&execution_id) {
+                    Some(e) => e.clone(),
+                    None => return,
+                }
+            };
+
+            let res = agent_loop.run(&mut temp_exec).await;
+
+            let mut active = self.active_executions.write().await;
+            if let Some(exec) = active.get_mut(&execution_id) {
+                exec.steps = temp_exec.steps;
+                exec.current_plan = temp_exec.current_plan;
+
+                let end_time = chrono::Utc::now().timestamp_millis() as u64;
+                let duration_ms = end_time.saturating_sub(exec.created_at_ms);
+
+                if exec.status != ExecutionStatus::Cancelled {
+                    match res {
+                        Ok(final_ans) => {
+                            exec.status = ExecutionStatus::Completed;
+                            exec.final_answer = Some(final_ans.clone());
+
+                            let _ = self.event_tx.send(ExecutionEvent::ExecutionCompleted {
+                                execution_id: execution_id.clone(),
+                                final_answer: final_ans,
+                                total_duration_ms: duration_ms,
+                                timestamp_ms: end_time,
+                            });
+                        }
+                        Err(err) => {
+                            exec.status = ExecutionStatus::Failed;
+                            exec.error = Some(err.clone());
+
+                            let _ = self.event_tx.send(ExecutionEvent::ExecutionFailed {
+                                execution_id: execution_id.clone(),
+                                error: err,
+                                timestamp_ms: end_time,
+                            });
+                        }
+                    }
+                }
+
+                // Persist summary
+                let summary = ExecutionSummary {
+                    id: exec.id.clone(),
+                    goal: exec.goal.clone(),
+                    status: exec.status,
+                    created_at_ms: exec.created_at_ms,
+                    duration_ms: Some(duration_ms),
+                    step_count: exec.steps.len(),
+                    has_error: exec.error.is_some(),
+                };
+
+                if let Some(d) = &self.db {
+                    let _ = d.save_execution(&summary, exec.final_answer.as_deref());
+                }
+
+                let mut hist = self.history.write().await;
+                hist.push(summary);
+            }
+        } else {
+            // Offline fallback planner
+            let plan = self.planner.create_plan(&goal, &self.tools).await;
+            {
+                let mut active = self.active_executions.write().await;
+                if let Some(exec) = active.get_mut(&execution_id) {
+                    exec.status = ExecutionStatus::Planning;
+                    exec.set_plan(plan.clone());
+                }
+            }
+            let _ = self.event_tx.send(ExecutionEvent::PlanCreated {
+                execution_id: execution_id.clone(),
+                plan,
+                timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+            });
+
+            self.run_loop(execution_id).await;
+        }
     }
 
     /// Background step execution loop.

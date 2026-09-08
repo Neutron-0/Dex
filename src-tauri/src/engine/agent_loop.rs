@@ -1,0 +1,540 @@
+//! Dynamic Multi-Turn ReAct Agent Engine
+//!
+//! Native Rust dynamic multi-turn execution loop with observation feedback,
+//! loop churn detection, and terminal natural language synthesis.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use tokio::sync::broadcast::Sender;
+
+use super::events::ExecutionEvent;
+use super::llm::{contains_explicit_heavy_model_request, LlmClient, TaskIntensity};
+use super::state::{Execution, ExecutionPlan, ExecutionStep, ExecutionStatus, StepStatus};
+use crate::tools::{ToolOutput, ToolRegistry};
+
+/// Loop detection state to prevent repetitive identical tool calls
+#[derive(Debug, Clone, Default)]
+pub struct ToolLoopDetector {
+    recent_calls: VecDeque<String>,
+    repeat_count: usize,
+    max_repeats: usize,
+}
+
+impl ToolLoopDetector {
+    pub fn new(max_repeats: usize) -> Self {
+        Self {
+            recent_calls: VecDeque::with_capacity(10),
+            repeat_count: 0,
+            max_repeats,
+        }
+    }
+
+    /// Record a tool call and return true if an infinite/churn loop is detected
+    pub fn record_and_check(&mut self, tool_name: &str, args: &Value) -> bool {
+        let key = format!("{}:{}", tool_name, args);
+        if let Some(last) = self.recent_calls.back() {
+            if last == &key {
+                self.repeat_count += 1;
+            } else {
+                self.repeat_count = 0;
+            }
+        }
+        self.recent_calls.push_back(key);
+        if self.recent_calls.len() > 10 {
+            self.recent_calls.pop_front();
+        }
+
+        self.repeat_count >= self.max_repeats
+    }
+}
+
+/// A parsed decision from the LLM on each turn
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum AgentDecision {
+    ToolCall {
+        thought: String,
+        tool_name: String,
+        tool_args: Value,
+    },
+    FinalAnswer {
+        thought: String,
+        text: String,
+    },
+}
+
+/// The master multi-turn ReAct agent loop
+pub struct AgentTurnLoop {
+    execution_id: String,
+    goal: String,
+    tools: Arc<ToolRegistry>,
+    llm: LlmClient,
+    event_tx: Sender<ExecutionEvent>,
+    max_turns: usize,
+}
+
+impl AgentTurnLoop {
+    pub fn new(
+        execution_id: String,
+        goal: String,
+        tools: Arc<ToolRegistry>,
+        llm: LlmClient,
+        event_tx: Sender<ExecutionEvent>,
+    ) -> Self {
+        Self {
+            execution_id,
+            goal,
+            tools,
+            llm,
+            event_tx,
+            max_turns: 15,
+        }
+    }
+
+    /// Run the iterative ReAct loop until goal completion or budget exhaustion
+    pub async fn run(&self, execution: &mut Execution) -> Result<String, String> {
+        let mut loop_detector = ToolLoopDetector::new(3);
+        let mut messages: Vec<Value> = Vec::new();
+        let plan_version = 1;
+
+        // 1. Build authoritative system prompt with available tool catalog
+        let system_prompt = self.build_system_prompt();
+        messages.push(json!({
+            "role": "system",
+            "content": system_prompt
+        }));
+
+        // 2. Initial user goal
+        messages.push(json!({
+            "role": "user",
+            "content": format!("User Goal: {}", self.goal)
+        }));
+
+        let intensity = if contains_explicit_heavy_model_request(&self.goal) {
+            TaskIntensity::Heavy
+        } else {
+            TaskIntensity::Light
+        };
+
+        let mut turn_count = 0;
+        let mut final_answer_str = String::new();
+
+        while turn_count < self.max_turns {
+            turn_count += 1;
+
+            // Check if cancelled
+            if execution.status == ExecutionStatus::Cancelled {
+                return Err("Execution was cancelled by user".to_string());
+            }
+
+            // Call LLM with the full conversation history
+            let llm_output = match self.llm.complete_messages_with_intensity(&messages, intensity).await {
+                Ok(out) => out,
+                Err(e) => {
+                    let err_msg = format!("LLM completion failed at turn {}: {}", turn_count, e);
+                    let _ = self.event_tx.send(ExecutionEvent::StepFailed {
+                        execution_id: self.execution_id.clone(),
+                        step_id: uuid::Uuid::new_v4().to_string(),
+                        step_number: turn_count,
+                        error: err_msg.clone(),
+                        timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+                    });
+                    return Err(err_msg);
+                }
+            };
+
+            // Parse model decision
+            let decision = parse_agent_decision(&llm_output);
+
+            match decision {
+                AgentDecision::FinalAnswer { thought, text } => {
+                    let now_ms = chrono::Utc::now().timestamp_millis() as u64;
+                    let _ = self.event_tx.send(ExecutionEvent::DecisionMade {
+                        execution_id: self.execution_id.clone(),
+                        thought: thought.clone(),
+                        action: "final_answer".to_string(),
+                        timestamp_ms: now_ms,
+                    });
+
+                    let step_id = uuid::Uuid::new_v4().to_string();
+                    let mut step = ExecutionStep::new(
+                        step_id.clone(),
+                        turn_count,
+                        plan_version,
+                        "Synthesize Final Answer".to_string(),
+                        thought,
+                        None,
+                        None,
+                        false,
+                    );
+                    step.status = StepStatus::Success;
+                    step.observation_summary = Some(text.clone());
+                    step.completed_at_ms = Some(now_ms);
+                    execution.steps.push(step);
+
+                    final_answer_str = text;
+                    break;
+                }
+                AgentDecision::ToolCall {
+                    thought,
+                    tool_name,
+                    tool_args,
+                } => {
+                    let now_ms = chrono::Utc::now().timestamp_millis() as u64;
+                    let step_id = uuid::Uuid::new_v4().to_string();
+
+                    // Check for infinite tool churn loop
+                    if loop_detector.record_and_check(&tool_name, &tool_args) {
+                        let warning_msg = format!(
+                            "Repeated tool call '{}' with identical arguments detected. Halting repetition.",
+                            tool_name
+                        );
+                        messages.push(json!({
+                            "role": "user",
+                            "content": format!("SYSTEM ALERT: {}. Do not repeat this action. Analyze your previous observations and provide your final answer or an alternate strategy.", warning_msg)
+                        }));
+                        continue;
+                    }
+
+                    // Record decision
+                    let _ = self.event_tx.send(ExecutionEvent::DecisionMade {
+                        execution_id: self.execution_id.clone(),
+                        thought: thought.clone(),
+                        action: tool_name.clone(),
+                        timestamp_ms: now_ms,
+                    });
+
+                    // Create execution step
+                    let mut step = ExecutionStep::new(
+                        step_id.clone(),
+                        turn_count,
+                        plan_version,
+                        format!("Run tool: {}", tool_name),
+                        thought.clone(),
+                        Some(tool_name.clone()),
+                        Some(tool_args.clone()),
+                        false,
+                    );
+                    step.started_at_ms = Some(now_ms);
+                    step.status = StepStatus::Executing;
+
+                    let _ = self.event_tx.send(ExecutionEvent::StepStarted {
+                        execution_id: self.execution_id.clone(),
+                        step_id: step_id.clone(),
+                        step_number: turn_count,
+                        tool_name: Some(tool_name.clone()),
+                        intent: step.intent.clone(),
+                        timestamp_ms: now_ms,
+                    });
+
+                    let _ = self.event_tx.send(ExecutionEvent::ToolCalled {
+                        execution_id: self.execution_id.clone(),
+                        step_id: step_id.clone(),
+                        tool_name: tool_name.clone(),
+                        args_summary: tool_args.to_string(),
+                        timestamp_ms: now_ms,
+                    });
+
+                    // Execute tool in registry
+                    let tool_result: Result<ToolOutput, crate::tools::ToolError> =
+                        self.tools.execute(&tool_name, tool_args.clone()).await;
+
+                    let end_time = chrono::Utc::now().timestamp_millis() as u64;
+                    let duration_ms = end_time.saturating_sub(now_ms);
+
+                    let observation_text = match tool_result {
+                        Ok(output) => {
+                            let summary = output.summary.clone();
+                            step.observation_summary = Some(summary.clone());
+                            step.completed_at_ms = Some(end_time);
+                            step.status = StepStatus::Success;
+
+                            if let Some(ref_key) = &output.payload_ref {
+                                step.payload_ref = Some(ref_key.clone());
+                                if let Some(data) = output.full_data {
+                                    execution.store_payload(ref_key.clone(), data);
+                                }
+                            }
+
+                            let _ = self.event_tx.send(ExecutionEvent::ToolCompleted {
+                                execution_id: self.execution_id.clone(),
+                                step_id: step_id.clone(),
+                                tool_name: tool_name.clone(),
+                                observation_summary: summary.clone(),
+                                payload_ref: output.payload_ref,
+                                duration_ms,
+                                timestamp_ms: end_time,
+                            });
+
+                            let _ = self.event_tx.send(ExecutionEvent::ObservationReceived {
+                                execution_id: self.execution_id.clone(),
+                                step_id: step_id.clone(),
+                                observation: summary.clone(),
+                                timestamp_ms: end_time,
+                            });
+
+                            let _ = self.event_tx.send(ExecutionEvent::StepCompleted {
+                                execution_id: self.execution_id.clone(),
+                                step_id: step_id.clone(),
+                                step_number: turn_count,
+                                observation_summary: Some(summary.clone()),
+                                timestamp_ms: end_time,
+                            });
+
+                            summary
+                        }
+                        Err(e) => {
+                            let err_msg = e.to_string();
+                            step.completed_at_ms = Some(end_time);
+                            step.status = StepStatus::Failed;
+                            step.error = Some(err_msg.clone());
+
+                            let _ = self.event_tx.send(ExecutionEvent::StepFailed {
+                                execution_id: self.execution_id.clone(),
+                                step_id: step_id.clone(),
+                                step_number: turn_count,
+                                error: err_msg.clone(),
+                                timestamp_ms: end_time,
+                            });
+
+                            format!("ERROR: Tool '{}' failed: {}", tool_name, err_msg)
+                        }
+                    };
+
+                    execution.steps.push(step);
+
+                    // FEED OBSERVATION BACK TO MODEL
+                    // We append the assistant's previous call and the user/system observation
+                    messages.push(json!({
+                        "role": "assistant",
+                        "content": format!("Thought: {}\nAction: {}\nAction Input: {}", thought, tool_name, tool_args)
+                    }));
+
+                    messages.push(json!({
+                        "role": "user",
+                        "content": format!("Observation: {}", observation_text)
+                    }));
+                }
+            }
+        }
+
+        if final_answer_str.is_empty() {
+            final_answer_str = format!(
+                "Reached maximum turn limit ({}) for goal: {}. Actions were performed, but no explicit final answer was synthesized.",
+                self.max_turns, self.goal
+            );
+        }
+
+        // Update plan in execution state
+        execution.current_plan = Some(ExecutionPlan {
+            version: plan_version,
+            goal: self.goal.clone(),
+            steps: execution.steps.clone(),
+            created_at_ms: chrono::Utc::now().timestamp_millis() as u64,
+            replan_reason: None,
+        });
+
+        Ok(final_answer_str)
+    }
+
+    /// Build comprehensive system prompt with all registered tools and their exact argument schemas
+    fn build_system_prompt(&self) -> String {
+        let tools_list = self.tools.list_definitions();
+        let mut tools_desc = String::new();
+        for t in &tools_list {
+            let schema_str = serde_json::to_string(&t.input_schema).unwrap_or_else(|_| "{}".to_string());
+            tools_desc.push_str(&format!("- {}: {}\n  Parameters: {}\n", t.id, t.description, schema_str));
+        }
+
+        format!(
+            "You are Dex, an autonomous ambient desktop AI assistant on Windows with direct OS and desktop actuation capabilities.\n\
+             You solve the user's request through a dynamic, iterative Reason + Act (ReAct) turn loop.\n\n\
+             AVAILABLE TOOLS AND SCHEMAS:\n{}\n\n\
+             DECISION FORMAT RULES:\n\
+             On each turn, you MUST output a valid JSON object with NO surrounding markdown or backticks (or a clean ```json block).\n\
+             To call a tool, respond with:\n\
+             {{\n\
+               \"thought\": \"your step-by-step reasoning on what to do next based on observations\",\n\
+               \"action\": \"tool_name\",\n\
+               \"action_input\": {{ \"exact_parameter_name\": \"value\" }}\n\
+             }}\n\n\
+             When you have achieved the goal, gathered enough information, or completed all requested actions, respond with:\n\
+             {{\n\
+               \"thought\": \"why the goal is now achieved\",\n\
+               \"final_answer\": \"your direct, comprehensive, helpful answer to the user confirming actions or summarizing findings\"\n\
+             }}\n\n\
+             CRITICAL BEHAVIOR RULES:\n\
+             1. DIRECT OS COMMANDS: When the user asks to open an app (e.g. 'open Spotify', 'launch VS Code'), immediately call 'launch_app' with {{\"app_name\": \"Spotify\"}}. Once the tool succeeds, confirm the action in 'final_answer' (e.g. 'I launched Spotify.'). NEVER say you cannot open an app if the tool reported success!\n\
+             2. DESKTOP MEDIA & HARDWARE: To play/pause music, use 'control_hardware_setting' with {{\"action\": \"media_play_pause\"}}. To adjust volume, use 'control_hardware_setting' with 'volume_up', 'volume_down', or 'volume_mute'. Never search the web for local playback.\n\
+             3. VISUAL SCREEN PERCEPTION: To locate specific buttons or text visually on screen (e.g. 'play button', 'search box'), call 'vlm_visual_ground' with {{\"target_description\": \"...\"}} or 'computer' with {{\"action\": \"screenshot\"}}. Use the returned coordinates to click using 'computer' with {{\"action\": \"left_click\", \"coordinate\": [x, y]}}.\n\
+             4. WEB SEARCH & RESEARCH: ONLY use 'web_search' or 'deep_research' when the user explicitly asks to look up information online or research a topic. NEVER use web search to perform local desktop actions.\n\
+             5. MULTI-APP ORCHESTRATION: To shuttle between Antigravity, ChatGPT, Spotify, and VS Code, use 'multi_app_orchestrator' with 'switch_app', 'copy_selection', or 'paste_text'.\n\
+             6. CONVERSATIONAL VS COMMAND INTENT: If the user is asking a general informational question, answer it directly in 'final_answer'. If the user gives a command, execute the relevant tool first.",
+            tools_desc
+        )
+    }
+}
+
+/// Parse LLM output into an AgentDecision, handling JSON, code fences, and text ReAct fallback
+pub fn parse_agent_decision(raw: &str) -> AgentDecision {
+    let trimmed = raw.trim();
+
+    // 1. Try JSON parsing directly or after stripping markdown fences
+    let json_candidate = if trimmed.starts_with("```") {
+        let lines: Vec<&str> = trimmed.lines().collect();
+        if lines.len() >= 3 {
+            lines[1..lines.len() - 1].join("\n")
+        } else {
+            trimmed.to_string()
+        }
+    } else {
+        trimmed.to_string()
+    };
+
+    // If there's an embedded JSON object within text
+    let candidate = if let Some(start) = json_candidate.find('{') {
+        if let Some(end) = json_candidate.rfind('}') {
+            if end > start {
+                &json_candidate[start..=end]
+            } else {
+                json_candidate.as_str()
+            }
+        } else {
+            json_candidate.as_str()
+        }
+    } else {
+        json_candidate.as_str()
+    };
+
+    if let Ok(v) = serde_json::from_str::<Value>(candidate) {
+        if let Some(final_ans) = v.get("final_answer").and_then(|a| a.as_str()) {
+            let thought = v.get("thought").and_then(|t| t.as_str()).unwrap_or("Goal achieved").to_string();
+            return AgentDecision::FinalAnswer {
+                thought,
+                text: final_ans.to_string(),
+            };
+        }
+
+        if let Some(action) = v.get("action").or_else(|| v.get("tool_name")).and_then(|a| a.as_str()) {
+            if action == "final_answer" {
+                let ans = v.get("action_input")
+                    .and_then(|i| i.as_str().or_else(|| i.get("text").and_then(|t| t.as_str())))
+                    .unwrap_or(trimmed);
+                return AgentDecision::FinalAnswer {
+                    thought: v.get("thought").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                    text: ans.to_string(),
+                };
+            }
+
+            let thought = v.get("thought").and_then(|t| t.as_str()).unwrap_or("").to_string();
+            let args = v.get("action_input")
+                .or_else(|| v.get("tool_args"))
+                .cloned()
+                .unwrap_or(json!({}));
+
+            return AgentDecision::ToolCall {
+                thought,
+                tool_name: action.to_string(),
+                tool_args: args,
+            };
+        }
+    }
+
+    // 2. Fallback ReAct text parsing:
+    // Thought: ...
+    // Action: ...
+    // Action Input: ...
+    // Final Answer: ...
+    let lower = trimmed.to_lowercase();
+    if lower.contains("final answer:") {
+        if let Some(idx) = lower.find("final answer:") {
+            let thought = if idx > 0 {
+                trimmed[..idx].trim().trim_start_matches("Thought:").trim().to_string()
+            } else {
+                "Final answer reached".to_string()
+            };
+            let answer = trimmed[idx + 13..].trim().to_string();
+            return AgentDecision::FinalAnswer {
+                thought,
+                text: answer,
+            };
+        }
+    }
+
+    if lower.contains("action:") {
+        let action_idx = lower.find("action:").unwrap();
+        let thought = trimmed[..action_idx].trim().trim_start_matches("Thought:").trim().to_string();
+        let rest = &trimmed[action_idx + 7..].trim();
+
+        let (tool_name, args_str) = if let Some(input_idx) = rest.to_lowercase().find("action input:") {
+            let name = rest[..input_idx].trim();
+            let input = rest[input_idx + 13..].trim();
+            (name, input)
+        } else {
+            (*rest, "{}")
+        };
+
+        let args = serde_json::from_str::<Value>(args_str).unwrap_or(json!({}));
+        return AgentDecision::ToolCall {
+            thought,
+            tool_name: tool_name.to_string(),
+            tool_args: args,
+        };
+    }
+
+    // Pure conversational text fallback
+    AgentDecision::FinalAnswer {
+        thought: "Conversational answer".to_string(),
+        text: trimmed.to_string(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_parse_json_tool_call() {
+        let raw = r#"{
+            "thought": "I need to search for news",
+            "action": "web_search",
+            "action_input": { "query": "space exploration" }
+        }"#;
+        let decision = parse_agent_decision(raw);
+        match decision {
+            AgentDecision::ToolCall { thought, tool_name, tool_args } => {
+                assert_eq!(tool_name, "web_search");
+                assert_eq!(thought, "I need to search for news");
+                assert_eq!(tool_args["query"], "space exploration");
+            }
+            _ => panic!("Expected ToolCall"),
+        }
+    }
+
+    #[test]
+    fn test_parse_json_final_answer() {
+        let raw = r#"{
+            "thought": "I have all the facts from web search",
+            "final_answer": "SpaceX launched Starship successfully."
+        }"#;
+        let decision = parse_agent_decision(raw);
+        match decision {
+            AgentDecision::FinalAnswer { thought, text } => {
+                assert_eq!(thought, "I have all the facts from web search");
+                assert_eq!(text, "SpaceX launched Starship successfully.");
+            }
+            _ => panic!("Expected FinalAnswer"),
+        }
+    }
+
+    #[test]
+    fn test_loop_detector() {
+        let mut detector = ToolLoopDetector::new(2);
+        let args = json!({ "query": "test" });
+        assert!(!detector.record_and_check("web_search", &args));
+        assert!(!detector.record_and_check("web_search", &args));
+        // 3rd time matches threshold
+        assert!(detector.record_and_check("web_search", &args));
+    }
+}

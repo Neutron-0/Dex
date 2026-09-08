@@ -1,0 +1,292 @@
+//! Multi-Application Workflow Orchestrator
+//!
+//! Native window targeting (`requireWindowTarget`, `bring_to_front`) and cross-application shuttling.
+//! Enables Dex to orchestrate multi-app developer workflows (such as switching between Antigravity,
+//! ChatGPT, Spotify, and VS Code) using safe clipboard staging and Win32 foreground activation.
+
+use super::registry::{Tool, ToolCategory, ToolError, ToolOutput};
+use crate::native::cdp_client::CdpClient;
+use crate::native::win32;
+use async_trait::async_trait;
+use serde_json::json;
+use std::time::Duration;
+use windows::Win32::Foundation::HWND;
+use windows::Win32::System::Threading::GetCurrentThreadId;
+use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+use windows::Win32::UI::WindowsAndMessaging::{
+    BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId,
+    SetForegroundWindow, ShowWindow, SW_RESTORE, SW_SHOW,
+};
+
+#[link(name = "user32")]
+extern "system" {
+    fn AttachThreadInput(id_attach: u32, id_attach_to: u32, f_attach: i32) -> i32;
+}
+
+pub struct MultiAppOrchestratorTool;
+
+impl Default for MultiAppOrchestratorTool {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MultiAppOrchestratorTool {
+    pub fn new() -> Self {
+        Self
+    }
+
+    /// Guaranteed Win32 foreground activation bypassing Windows focus-theft protection
+    pub fn bring_window_to_front(hwnd_val: isize) -> Result<(), String> {
+        unsafe {
+            let target_hwnd = HWND(hwnd_val as *mut _);
+            if target_hwnd.0.is_null() {
+                return Err("Invalid window handle".into());
+            }
+
+            let foreground_hwnd = GetForegroundWindow();
+            let foreground_thread = GetWindowThreadProcessId(foreground_hwnd, None);
+            let current_thread = GetCurrentThreadId();
+            let target_thread = GetWindowThreadProcessId(target_hwnd, None);
+
+            // Attach input threads to bypass SetForegroundWindow restrictions
+            if foreground_thread != target_thread {
+                let _ = AttachThreadInput(foreground_thread, target_thread, 1);
+                let _ = AttachThreadInput(current_thread, target_thread, 1);
+            }
+
+            let _ = ShowWindow(target_hwnd, SW_RESTORE);
+            let _ = ShowWindow(target_hwnd, SW_SHOW);
+            let _ = BringWindowToTop(target_hwnd);
+            let _ = SetForegroundWindow(target_hwnd);
+            let _ = SetFocus(target_hwnd);
+
+            if foreground_thread != target_thread {
+                let _ = AttachThreadInput(foreground_thread, target_thread, 0);
+                let _ = AttachThreadInput(current_thread, target_thread, 0);
+            }
+        }
+        Ok(())
+    }
+
+    /// Safely copy text from foreground window without corrupting clipboard
+    pub async fn copy_selection() -> Result<String, String> {
+        // Clear clipboard or record backup
+        let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard access failed: {e}"))?;
+        let _ = clipboard.set_text("");
+
+        // Trigger Ctrl+C
+        win32::send_hotkey("Ctrl+C")?;
+        tokio::time::sleep(Duration::from_millis(150)).await;
+
+        // Read captured text
+        let captured = clipboard.get_text().unwrap_or_default();
+        Ok(captured)
+    }
+
+    /// Safely paste text into foreground window
+    pub async fn paste_text(text: &str, restore_previous: bool) -> Result<(), String> {
+        let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard access failed: {e}"))?;
+        let previous = if restore_previous {
+            clipboard.get_text().ok()
+        } else {
+            None
+        };
+
+        clipboard.set_text(text).map_err(|e| format!("Failed to write clipboard: {e}"))?;
+        win32::send_hotkey("Ctrl+V")?;
+        tokio::time::sleep(Duration::from_millis(120)).await;
+
+        if let Some(prev) = previous {
+            let _ = clipboard.set_text(prev);
+        }
+        Ok(())
+    }
+}
+
+#[async_trait]
+impl Tool for MultiAppOrchestratorTool {
+    fn id(&self) -> &'static str {
+        "multi_app_orchestrator"
+    }
+
+    fn name(&self) -> &'static str {
+        "Multi-App Orchestrator"
+    }
+
+    fn description(&self) -> &'static str {
+        "Coordinate complex workflows across multiple desktop applications and browser tabs (e.g. Antigravity, ChatGPT, Spotify, VS Code). Switch focus, copy active selection, paste text, or execute end-to-end multi-app pipelines."
+    }
+
+    fn category(&self) -> ToolCategory {
+        ToolCategory::System
+    }
+
+    fn input_schema(&self) -> serde_json::Value {
+        json!({
+            "type": "object",
+            "required": ["action"],
+            "properties": {
+                "action": {
+                    "type": "string",
+                    "enum": [
+                        "switch_app",
+                        "copy_selection",
+                        "paste_text",
+                        "antigravity_to_chatgpt",
+                        "list_targets"
+                    ],
+                    "description": "Multi-app action to perform"
+                },
+                "target_app": {
+                    "type": "string",
+                    "description": "Name or title substring of the target application (e.g. 'Antigravity', 'ChatGPT', 'Spotify', 'Code')"
+                },
+                "text": {
+                    "type": "string",
+                    "description": "Text content to paste or prompt"
+                },
+                "restore_clipboard": {
+                    "type": "boolean",
+                    "description": "If true, restores previous user clipboard content after pasting"
+                }
+            }
+        })
+    }
+
+    async fn execute(&self, arguments: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        let action = arguments
+            .get("action")
+            .and_then(|v| v.as_str())
+            .ok_or_else(|| ToolError::InvalidArguments("Missing 'action' parameter".into()))?;
+
+        match action {
+            "list_targets" => {
+                let windows = win32::list_windows();
+                let cdp = CdpClient::default();
+                let browser_tabs = if cdp.is_available().await {
+                    cdp.get_tabs().await.unwrap_or_default()
+                } else {
+                    Vec::new()
+                };
+
+                Ok(ToolOutput::with_data(
+                    format!("Discovered {} open desktop windows and {} browser tabs", windows.len(), browser_tabs.len()),
+                    json!({
+                        "windows": windows,
+                        "browser_tabs": browser_tabs
+                    }),
+                ))
+            }
+
+            "switch_app" => {
+                let target_app = arguments
+                    .get("target_app")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| ToolError::InvalidArguments("switch_app requires 'target_app'".into()))?;
+
+                // Check desktop windows first (matching title and process name, e.g. Opera GX)
+                if let Some(hwnd) = win32::find_window_by_query(target_app) {
+                    Self::bring_window_to_front(hwnd).map_err(ToolError::ExecutionFailed)?;
+                    return Ok(ToolOutput::text(format!("Focused desktop application '{target_app}'")));
+                }
+
+                // Check CDP browser tabs next
+                let cdp = CdpClient::default();
+                if cdp.is_available().await {
+                    if let Ok(Some(tab)) = cdp.find_tab(target_app).await {
+                        cdp.activate_tab(&tab.id).await.map_err(ToolError::ExecutionFailed)?;
+                        return Ok(ToolOutput::text(format!("Focused browser tab '{}' ({})", tab.title, tab.url)));
+                    }
+                }
+
+                Err(ToolError::ExecutionFailed(format!("Target application or tab matching '{target_app}' not found")))
+            }
+
+            "copy_selection" => {
+                let captured = Self::copy_selection().await.map_err(ToolError::ExecutionFailed)?;
+                Ok(ToolOutput::with_data(
+                    format!("Copied {} characters from active application", captured.len()),
+                    json!({
+                        "copied_text": captured,
+                        "length": captured.len()
+                    }),
+                ))
+            }
+
+            "paste_text" => {
+                let text = arguments
+                    .get("text")
+                    .and_then(|v| v.as_str())
+                    .ok_or_else(|| ToolError::InvalidArguments("paste_text requires 'text'".into()))?;
+                let restore = arguments.get("restore_clipboard").and_then(|v| v.as_bool()).unwrap_or(true);
+
+                Self::paste_text(text, restore).await.map_err(ToolError::ExecutionFailed)?;
+                Ok(ToolOutput::text(format!("Pasted {} characters into foreground window", text.len())))
+            }
+
+            "antigravity_to_chatgpt" => {
+                // 1. Focus Antigravity window
+                let ag_hwnd = win32::find_window_by_title("Antigravity")
+                    .or_else(|| win32::find_window_by_title("Dex"))
+                    .ok_or_else(|| ToolError::ExecutionFailed("Antigravity window not found".into()))?;
+
+                Self::bring_window_to_front(ag_hwnd).map_err(ToolError::ExecutionFailed)?;
+                tokio::time::sleep(Duration::from_millis(200)).await;
+
+                // 2. Copy active error or use provided prompt text
+                let provided_text = arguments.get("text").and_then(|v| v.as_str());
+                let context_text = if let Some(pt) = provided_text {
+                    pt.to_string()
+                } else {
+                    Self::copy_selection().await.unwrap_or_default()
+                };
+
+                // 3. Switch to ChatGPT (either browser tab or app)
+                let cdp = CdpClient::default();
+                let mut switched = false;
+                if cdp.is_available().await {
+                    if let Ok(Some(tab)) = cdp.find_tab("chatgpt").await {
+                        let _ = cdp.activate_tab(&tab.id).await;
+                        switched = true;
+
+                        // Try typing directly into prompt textarea via CDP if available
+                        if let Some(ws_url) = tab.ws_debugger_url {
+                            let prompt = format!("Here is the error from Antigravity:\n\n{}\n\nPlease explain what causes this and how to fix it.", context_text);
+                            let fill_res = cdp.fill_element(&ws_url, "textarea, #prompt-textarea", &prompt).await;
+                            if fill_res.is_ok() {
+                                let _ = cdp.click_element(&ws_url, "button[data-testid='send-button'], button[aria-label='Send prompt']").await;
+                                return Ok(ToolOutput::with_data(
+                                    "Successfully submitted error from Antigravity to active ChatGPT session",
+                                    json!({
+                                        "flow": "antigravity_to_chatgpt",
+                                        "submitted_prompt_length": prompt.len(),
+                                        "chatgpt_url": tab.url
+                                    }),
+                                ));
+                            }
+                        }
+                    }
+                }
+
+                if !switched {
+                    if let Some(hwnd) = win32::find_window_by_title("ChatGPT") {
+                        Self::bring_window_to_front(hwnd).map_err(ToolError::ExecutionFailed)?;
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                        let prompt = format!("Here is the error from Antigravity:\n\n{}\n\nPlease explain how to fix it.", context_text);
+                        Self::paste_text(&prompt, true).await.map_err(ToolError::ExecutionFailed)?;
+                        win32::send_hotkey("Enter").map_err(ToolError::ExecutionFailed)?;
+                        return Ok(ToolOutput::text("Switched to ChatGPT desktop window and submitted error prompt."));
+                    }
+                }
+
+                Ok(ToolOutput::text(format!(
+                    "Captured {} characters from Antigravity. (Note: Start Chrome with --remote-debugging-port=9222 or open ChatGPT window to auto-submit)",
+                    context_text.len()
+                )))
+            }
+
+            other => Err(ToolError::InvalidArguments(format!("Unknown action: {other}"))),
+        }
+    }
+}

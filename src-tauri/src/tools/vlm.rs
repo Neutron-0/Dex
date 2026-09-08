@@ -44,7 +44,7 @@ impl Tool for VlmVisualGroundTool {
         })?;
 
         let engine = VlmPerceptionEngine::new();
-        match engine.ground_element(target_description) {
+        match engine.ground_element(target_description).await {
             Ok(grounded) => Ok(ToolOutput::with_data(
                 format!("Located '{}' at ({}, {}) with confidence {:.2}", grounded.label, grounded.screen_x, grounded.screen_y, grounded.confidence),
                 json!({
@@ -91,7 +91,7 @@ impl Tool for VlmDescribeScreenTool {
 
     async fn execute(&self, _arguments: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let engine = VlmPerceptionEngine::new();
-        let summary = engine.describe_screen();
+        let summary = engine.describe_screen().await;
 
         Ok(ToolOutput::with_data(
             summary.high_level_description.clone(),
