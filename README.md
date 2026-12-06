@@ -1,4 +1,4 @@
-# Dex — Native Ambient AI Desktop Agent & Zero-Touch Computing OS
+# Dex— Native Ambient AI Desktop Agent & Zero-Touch Computing OS
 
 > **A native Windows ambient AI agent whose living character is the interface, whose execution engine is the core operating system, and whose visual execution graph exposes what the agent is doing, why it is doing it, and what happens next.**
 
