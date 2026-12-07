@@ -1,0 +1,217 @@
+//! Native Windows Desktop Pet ("widget") Lifecycle, Positioning & Multi-Monitor Recovery
+//!
+//! Ensures the transparent, always-on-top desktop companion window (`widget`)
+//! spawns reliably on a visible monitor work area, persists its position,
+//! recovers cleanly from off-screen/resolution changes, and never duplicates.
+
+use crate::storage::Database;
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager, PhysicalPosition};
+
+const PET_POS_KV_KEY: &str = "pet_window_position";
+const DEFAULT_MARGIN_PX: i32 = 24;
+const MIN_VISIBLE_OVERLAP_PX: i32 = 64;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkArea {
+    pub left: i32,
+    pub top: i32,
+    pub right: i32,
+    pub bottom: i32,
+}
+
+impl WorkArea {
+    pub fn width(&self) -> i32 {
+        (self.right - self.left).max(1)
+    }
+
+    pub fn height(&self) -> i32 {
+        (self.bottom - self.top).max(1)
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PetWindowInfo {
+    pub exists: bool,
+    pub visible: bool,
+    pub always_on_top: bool,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+struct SavedPosition {
+    x: i32,
+    y: i32,
+}
+
+/// Compute default bottom-right placement inside the primary monitor's work area.
+pub fn compute_default_pet_position(
+    work_area: WorkArea,
+    pet_width: i32,
+    pet_height: i32,
+    margin: i32,
+) -> (i32, i32) {
+    let x = (work_area.right - pet_width - margin).max(work_area.left);
+    let y = (work_area.bottom - pet_height - margin).max(work_area.top);
+    (x, y)
+}
+
+/// Validate a candidate `(x, y)` against available monitor work areas.
+/// If the pet would be off-screen (less than `MIN_VISIBLE_OVERLAP_PX` visible on any monitor),
+/// fall back to the primary monitor's default bottom-right placement.
+pub fn clamp_position_to_monitors(
+    x: i32,
+    y: i32,
+    pet_width: i32,
+    pet_height: i32,
+    monitors: &[WorkArea],
+) -> (i32, i32) {
+    let Some(primary) = monitors.first().copied() else {
+        return (x.max(0), y.max(0));
+    };
+
+    let visible_on_any = monitors.iter().any(|m| {
+        let overlap_x = (x + pet_width).min(m.right) - x.max(m.left);
+        let overlap_y = (y + pet_height).min(m.bottom) - y.max(m.top);
+        overlap_x >= MIN_VISIBLE_OVERLAP_PX && overlap_y >= MIN_VISIBLE_OVERLAP_PX
+    });
+
+    if visible_on_any {
+        (x, y)
+    } else {
+        compute_default_pet_position(primary, pet_width, pet_height, DEFAULT_MARGIN_PX)
+    }
+}
+
+pub fn save_pet_position(x: i32, y: i32) {
+    if let Some(db) = Database::shared() {
+        if let Ok(json) = serde_json::to_string(&SavedPosition { x, y }) {
+            let _ = db.set_kv(PET_POS_KV_KEY, &json);
+        }
+    }
+}
+
+pub fn load_pet_position() -> Option<(i32, i32)> {
+    let db = Database::shared()?;
+    let raw = db.get_kv(PET_POS_KV_KEY)?;
+    let parsed = serde_json::from_str::<SavedPosition>(&raw).ok()?;
+    Some((parsed.x, parsed.y))
+}
+
+fn collect_monitor_work_areas(win: &tauri::WebviewWindow) -> Vec<WorkArea> {
+    let mut areas = Vec::new();
+    if let Ok(Some(primary)) = win.primary_monitor() {
+        let wa = primary.work_area();
+        areas.push(WorkArea {
+            left: wa.position.x,
+            top: wa.position.y,
+            right: wa.position.x + wa.size.width as i32,
+            bottom: wa.position.y + wa.size.height as i32,
+        });
+    }
+    if let Ok(all) = win.available_monitors() {
+        for m in all {
+            let wa = m.work_area();
+            let area = WorkArea {
+                left: wa.position.x,
+                top: wa.position.y,
+                right: wa.position.x + wa.size.width as i32,
+                bottom: wa.position.y + wa.size.height as i32,
+            };
+            if !areas.contains(&area) {
+                areas.push(area);
+            }
+        }
+    }
+    areas
+}
+
+/// Initialize and reveal the native desktop pet window (`widget`) on startup.
+/// Places it cleanly on a valid monitor work area without stealing keyboard focus.
+pub fn init_pet_window(app: &AppHandle) -> Result<PetWindowInfo, String> {
+    let win = app
+        .get_webview_window("widget")
+        .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
+
+    let size = win
+        .outer_size()
+        .map(|s| (s.width as i32, s.height as i32))
+        .unwrap_or((260, 320));
+
+    let monitors = collect_monitor_work_areas(&win);
+    let (target_x, target_y) = if let Some((saved_x, saved_y)) = load_pet_position() {
+        clamp_position_to_monitors(saved_x, saved_y, size.0, size.1, &monitors)
+    } else if let Some(primary) = monitors.first().copied() {
+        compute_default_pet_position(primary, size.0, size.1, DEFAULT_MARGIN_PX)
+    } else {
+        (100, 100)
+    };
+
+    let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
+    let _ = win.set_always_on_top(true);
+    let _ = win.set_skip_taskbar(true);
+    let _ = win.show();
+
+    get_pet_window_info(app)
+}
+
+pub fn show_pet_window(app: &AppHandle) -> Result<(), String> {
+    let win = app
+        .get_webview_window("widget")
+        .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
+    let _ = win.set_always_on_top(true);
+    let _ = win.show();
+    Ok(())
+}
+
+pub fn hide_pet_window(app: &AppHandle) -> Result<(), String> {
+    let win = app
+        .get_webview_window("widget")
+        .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
+    let _ = win.hide();
+    Ok(())
+}
+
+pub fn toggle_pet_window(app: &AppHandle) -> Result<bool, String> {
+    let win = app
+        .get_webview_window("widget")
+        .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
+    if win.is_visible().unwrap_or(false) {
+        let _ = win.hide();
+        Ok(false)
+    } else {
+        let _ = win.set_always_on_top(true);
+        let _ = win.show();
+        Ok(true)
+    }
+}
+
+pub fn get_pet_window_info(app: &AppHandle) -> Result<PetWindowInfo, String> {
+    let Some(win) = app.get_webview_window("widget") else {
+        return Ok(PetWindowInfo {
+            exists: false,
+            visible: false,
+            always_on_top: false,
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 0,
+        });
+    };
+
+    let pos = win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
+    let size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(260, 320));
+
+    Ok(PetWindowInfo {
+        exists: true,
+        visible: win.is_visible().unwrap_or(false),
+        always_on_top: win.is_always_on_top().unwrap_or(false),
+        x: pos.x,
+        y: pos.y,
+        width: size.width,
+        height: size.height,
+    })
+}

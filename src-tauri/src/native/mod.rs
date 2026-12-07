@@ -14,4 +14,5 @@ pub mod web;
 pub mod win32;
 pub mod local_bridge;
 pub mod overlay_events;
+pub mod pet_window;
 

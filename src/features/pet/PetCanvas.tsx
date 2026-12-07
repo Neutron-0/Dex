@@ -4,6 +4,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { usePetStore } from '../../stores/petStore';
 import { useVoiceStore } from '../../stores/voiceStore';
+import { useExecutionStore } from '../../stores/executionStore';
 import { ttsService } from '../../services/ttsService';
 
 interface PetCanvasProps {
@@ -20,6 +21,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const { mood, interact } = usePetStore();
   const { state: voiceState, audioLevel } = useVoiceStore();
+  const execStatus = useExecutionStore((s) => s.status);
   const [ttsAmplitude, setTtsAmplitude] = useState<number>(0);
   const [isSpeakingTts, setIsSpeakingTts] = useState<boolean>(false);
 
@@ -53,9 +55,17 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
       const scale = size / 100;
 
       const isListening = voiceState === 'listening';
-      const isThinking = voiceState === 'routing' || voiceState === 'transcribing' || mood === 'thinking';
-      const isSpeaking = isSpeakingTts || mood === 'working';
-      const isCelebration = mood === 'happy';
+      const isWaitingApproval = execStatus === 'waiting_approval';
+      const isRecovering = execStatus === 'recovering';
+      const isError = mood === 'error' || execStatus === 'failed';
+      const isThinking =
+        voiceState === 'routing' ||
+        voiceState === 'transcribing' ||
+        execStatus === 'planning' ||
+        execStatus === 'verifying' ||
+        mood === 'thinking';
+      const isSpeaking = isSpeakingTts || mood === 'working' || execStatus === 'executing';
+      const isCelebration = mood === 'happy' || execStatus === 'completed';
 
       // 1. Dynamic Bobbing Oscillator
       const bobFreq = isThinking ? 3.0 : isListening ? 2.5 : isCelebration ? 4.5 : 1.6;
@@ -95,9 +105,12 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
 
       // 3. Soft Ambient Outer Glow
       const glowGrad = ctx.createRadialGradient(center, center + bob, 12 * scale, center, center + bob, 46 * scale);
-      if (mood === 'error') {
+      if (isError) {
         glowGrad.addColorStop(0, 'rgba(239, 68, 68, 0.45)');
         glowGrad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      } else if (isWaitingApproval || isRecovering) {
+        glowGrad.addColorStop(0, 'rgba(245, 158, 11, 0.5)');
+        glowGrad.addColorStop(1, 'rgba(245, 158, 11, 0)');
       } else if (isListening) {
         glowGrad.addColorStop(0, 'rgba(6, 182, 212, 0.5)');
         glowGrad.addColorStop(1, 'rgba(6, 182, 212, 0)');
@@ -124,10 +137,14 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
       ctx.closePath();
 
       const bodyGrad = ctx.createLinearGradient(0, -30 * scale, 0, 30 * scale);
-      if (mood === 'error') {
+      if (isError) {
         bodyGrad.addColorStop(0, '#f87171');
         bodyGrad.addColorStop(0.5, '#dc2626');
         bodyGrad.addColorStop(1, '#450a0a');
+      } else if (isWaitingApproval || isRecovering) {
+        bodyGrad.addColorStop(0, '#fcd34d');
+        bodyGrad.addColorStop(0.45, '#d97706');
+        bodyGrad.addColorStop(1, '#451a03');
       } else if (isListening) {
         bodyGrad.addColorStop(0, '#67e8f9');
         bodyGrad.addColorStop(0.4, '#0891b2');
@@ -200,7 +217,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
 
     animFrameId = requestAnimationFrame(render);
     return () => cancelAnimationFrame(animFrameId);
-  }, [size, mood, voiceState, audioLevel, ttsAmplitude, isSpeakingTts]);
+  }, [size, mood, voiceState, execStatus, audioLevel, ttsAmplitude, isSpeakingTts]);
 
   return (
     <div

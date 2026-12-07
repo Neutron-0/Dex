@@ -5,6 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:desktop": "tauri dev",
+    "desktop": "tauri dev",
     "build": "tsc && vite build",
     "test": "node scripts/run-frontend-tests.mjs",
     "preview": "vite preview",

@@ -70,7 +70,26 @@ export const FloatingWidget: React.FC = () => {
     }
   }, [voiceError, assistantFeedback, isListening, isBusy, lastTranscript, activeMode]);
 
-  const { startExecution } = useExecutionStore();
+  const { startExecution, status: execStatus, currentExecution } = useExecutionStore();
+
+  useEffect(() => {
+    if (execStatus === 'waiting_approval') {
+      setBubbleText('Approval required — click to open Dex');
+      setShowBubble(true);
+    } else if (execStatus === 'recovering') {
+      setBubbleText('Recovering from UI/tool error...');
+      setShowBubble(true);
+    } else if (execStatus === 'verifying') {
+      setBubbleText('Verifying result...');
+      setShowBubble(true);
+    } else if (execStatus === 'executing' || execStatus === 'planning') {
+      setBubbleText(currentExecution?.goal ? `Working: ${currentExecution.goal}` : 'Working...');
+      setShowBubble(true);
+    } else if (execStatus === 'failed') {
+      setBubbleText('Task encountered an error');
+      setShowBubble(true);
+    }
+  }, [execStatus, currentExecution?.goal]);
 
   useEffect(() => {
     if (isTauri()) return; // Native Tauri uses cpal / Vosk / Whisper pipeline
@@ -140,7 +159,12 @@ export const FloatingWidget: React.FC = () => {
   const handleOpenDashboard = async (tab: string = 'chat') => {
     try {
       await safeInvoke('show_main_window');
-      window.dispatchEvent(new CustomEvent('dex:navigate-tab', { detail: tab }));
+      if (isTauri()) {
+        const { emitTo } = await import('@tauri-apps/api/event');
+        await emitTo('main', 'dex:navigate-tab', tab);
+      } else {
+        window.dispatchEvent(new CustomEvent('dex:navigate-tab', { detail: tab }));
+      }
     } catch (err) {
       console.warn('Failed to show main window:', err);
     }
@@ -148,10 +172,43 @@ export const FloatingWidget: React.FC = () => {
 
   const handleMinimize = async () => {
     try {
-      const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-      await getCurrentWebviewWindow().minimize();
+      await safeInvoke('hide_pet_window');
     } catch (err) {
-      console.warn('Failed to minimize widget window:', err);
+      console.warn('Failed to hide widget window:', err);
+    }
+  };
+
+  const dragStartRef = React.useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+
+  const handlePetPointerDown = (e: React.PointerEvent) => {
+    if (e.button !== 0) return;
+    dragStartRef.current = { x: e.clientX, y: e.clientY, dragged: false };
+  };
+
+  const handlePetPointerMove = (e: React.PointerEvent) => {
+    const start = dragStartRef.current;
+    if (!start || start.dragged) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (dx * dx + dy * dy > 25) {
+      start.dragged = true;
+      if (isTauri()) {
+        void import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) =>
+          getCurrentWebviewWindow().startDragging()
+        );
+      }
+    }
+  };
+
+  const handlePetPointerUp = () => {
+    const start = dragStartRef.current;
+    dragStartRef.current = null;
+    if (start && !start.dragged) {
+      if (execStatus === 'waiting_approval') {
+        void handleOpenDashboard('chat');
+      } else {
+        void handlePetClick();
+      }
     }
   };
 
@@ -160,7 +217,6 @@ export const FloatingWidget: React.FC = () => {
       onMouseEnter={() => setIsHovered(true)}
       onMouseLeave={() => setIsHovered(false)}
       className="w-[260px] h-[320px] select-none flex flex-col items-center justify-center relative bg-transparent overflow-hidden"
-      style={{ WebkitAppRegion: 'drag' } as React.CSSProperties}
     >
       {/* 1. Dynamic Floating Speech Bubble (Only appears when talking, listening, or on feedback) */}
       <div
@@ -181,8 +237,9 @@ export const FloatingWidget: React.FC = () => {
 
       {/* 2. Living Animated Character / Mascot (Draggable & Tap-to-Talk) */}
       <div
-        data-tauri-drag-region
-        onClick={() => void handlePetClick()}
+        onPointerDown={handlePetPointerDown}
+        onPointerMove={handlePetPointerMove}
+        onPointerUp={handlePetPointerUp}
         className="relative flex items-center justify-center cursor-move my-1 group"
         title="Tap Dex to talk or drag to move!"
       >

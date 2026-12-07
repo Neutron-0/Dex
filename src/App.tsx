@@ -67,7 +67,7 @@ export const App: React.FC = () => {
         }
       } else {
         const params = new URLSearchParams(window.location.search);
-        const requested = params.get('window') || 'widget';
+        const requested = params.get('window') || 'main';
         setWindowLabel(requested);
         if (requested === 'widget') {
           document.documentElement.classList.add('widget-window');

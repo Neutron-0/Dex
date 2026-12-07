@@ -119,6 +119,12 @@ pub fn run() {
         .manage(skill_manager_state)
         .setup(move |app| {
             let app_handle = app.handle().clone();
+            if let Ok(info) = crate::native::pet_window::init_pet_window(&app_handle) {
+                eprintln!(
+                    "[Dex] Desktop pet initialized: visible={} pos=({}, {}) size={}x{}",
+                    info.visible, info.x, info.y, info.width, info.height
+                );
+            }
             crate::native::overlay_events::init_app_handle(app_handle.clone());
             let runtime_state = app.state::<ExecutionRuntime>();
             let mut exec_rx = runtime_state.subscribe();
@@ -249,10 +255,7 @@ pub fn run() {
                             app.exit(0);
                         }
                         "show_widget" => {
-                            if let Some(win) = app.get_webview_window("widget") {
-                                let _ = win.show();
-                                let _ = win.set_focus();
-                            }
+                            let _ = crate::native::pet_window::show_pet_window(app);
                         }
                         "show_dashboard" => {
                             if let Some(win) = app.get_webview_window("main") {
@@ -344,6 +347,18 @@ pub fn run() {
 
             Ok(())
         })
+        .on_window_event(|window, event| {
+            match (window.label(), event) {
+                ("main", tauri::WindowEvent::CloseRequested { api, .. }) => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                ("widget", tauri::WindowEvent::Moved(pos)) => {
+                    crate::native::pet_window::save_pet_position(pos.x, pos.y);
+                }
+                _ => {}
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             commands::execution::start_execution,
             commands::execution::cancel_execution,
@@ -361,6 +376,11 @@ pub fn run() {
             commands::system::show_main_window,
             commands::system::hide_main_window,
             commands::system::toggle_main_window,
+            commands::system::show_pet_window,
+            commands::system::hide_pet_window,
+            commands::system::toggle_pet_window,
+            commands::system::get_pet_window_info,
+            commands::system::save_pet_window_position,
             commands::voice::start_dictation,
             commands::voice::start_assistant,
             commands::voice::start_continuous_listening,

@@ -36,7 +36,22 @@ export const AppLayout: React.FC = () => {
       }
     };
     window.addEventListener('dex:navigate-tab', handleNavigate);
-    return () => window.removeEventListener('dex:navigate-tab', handleNavigate);
+
+    let unlistenIpc: (() => void) | undefined;
+    void import('../services/tauriBridge').then(({ safeListen }) =>
+      safeListen<TabType>('dex:navigate-tab', (ev) => {
+        if (ev.payload) {
+          setActiveTab(ev.payload);
+        }
+      }).then((fn) => {
+        unlistenIpc = fn;
+      })
+    );
+
+    return () => {
+      window.removeEventListener('dex:navigate-tab', handleNavigate);
+      if (unlistenIpc) unlistenIpc();
+    };
   }, []);
 
   return (
