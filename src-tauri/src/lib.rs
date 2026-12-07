@@ -3,7 +3,9 @@
 pub mod activity;
 pub mod agents;
 pub mod attention;
+pub mod collaboration;
 pub mod commands;
+pub mod computer_use;
 pub mod context;
 pub mod engine;
 pub mod models;

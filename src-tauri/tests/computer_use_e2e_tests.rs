@@ -1,0 +1,311 @@
+use dex_lib::collaboration::{AntiGravityHandoffAdapter, DevelopmentAgentAdapter};
+use dex_lib::computer_use::{
+    ActionPrimitive, ActionRequest, AutonomyDecision, AutonomyPolicy, AutonomyTier,
+    ComputerUseEngine, DesktopObservation, MonitorMetrics, PerceptionBackend,
+    UnifiedPerceptionEngine, VerificationSpec, WindowRect,
+};
+use dex_lib::engine::ExecutionRuntime;
+use dex_lib::native::web;
+use dex_lib::tools::code::CodeEditTool;
+use dex_lib::tools::files::WriteFileTool;
+use dex_lib::tools::Tool;
+use dex_lib::voice::conversational::{ConversationalSessionManager, ConversationalState};
+use dex_lib::voice::router::{ContinuityDirective, DeterministicAction, RoutingDecision, VoiceRouter};
+use serde_json::json;
+use std::io::{Read, Write};
+use std::net::TcpListener;
+use std::time::Instant;
+
+#[tokio::test]
+async fn scenario_1_native_document_creation_and_verification() {
+    let temp_dir = std::env::temp_dir().join(format!("dex_s1_{}", std::process::id()));
+    std::fs::create_dir_all(&temp_dir).unwrap();
+    let doc_path = temp_dir.join("notes.txt");
+    let doc_str = doc_path.to_string_lossy().to_string();
+
+    // 1. Verify Tier 2 autonomy policy permits authorized workspace write with checkpoint
+    let policy = AutonomyPolicy::with_workspaces(vec![temp_dir.to_string_lossy().to_string()]);
+    let write_args = json!({ "path": doc_str, "content": "Dex 2.0 Autonomous Verification" });
+    let (tier, decision) = policy.evaluate_tool("write_file", &write_args);
+    assert_eq!(tier, AutonomyTier::Tier2WorkspaceOperation);
+    assert_eq!(decision, AutonomyDecision::AllowWithCheckpoint);
+
+    // 2. Execute write tool
+    let writer = WriteFileTool;
+    let out = writer.execute(write_args).await.expect("write_file should succeed");
+    assert!(out.summary.contains("Successfully wrote"));
+
+    // 3. Verify via ComputerUseEngine closed-loop FileExists postcondition
+    let engine = ComputerUseEngine::new();
+    let outcome = engine
+        .execute_action(
+            ActionRequest {
+                task_id: "s1_task".to_string(),
+                step_id: "s1_verify".to_string(),
+                primitive: ActionPrimitive::ReadUiState,
+                verify: VerificationSpec::FileExists {
+                    path: doc_path.to_string_lossy().to_string(),
+                    expected_substring: Some("Dex 2.0 Autonomous Verification".to_string()),
+                },
+                max_retries: 1,
+                observation_ttl_ms: 5000,
+            },
+            None,
+        )
+        .await;
+
+    assert!(outcome.success && outcome.verified);
+    let _ = std::fs::remove_dir_all(&temp_dir);
+}
+
+#[tokio::test]
+async fn scenario_2_browser_intelligence_controlled_test_site() {
+    // Ephemeral local HTTP server on 127.0.0.1:0
+    let listener = TcpListener::bind("127.0.0.1:0").expect("bind ephemeral port");
+    let addr = listener.local_addr().unwrap();
+
+    let server_handle = std::thread::spawn(move || {
+        if let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 1024];
+            let _ = stream.read(&mut buf);
+            let html = "<html><head><title>Dex Test Portal</title></head><body>\
+                        <main><h1>Project Dex Status</h1><p>Release Code: DEX-2026-ALPHA</p></main>\
+                        </body></html>";
+            let resp = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                html.len(),
+                html
+            );
+            let _ = stream.write_all(resp.as_bytes());
+        }
+    });
+
+    let url = format!("http://127.0.0.1:{}/status", addr.port());
+    let start = Instant::now();
+    let extracted = web::fetch_url(&url).await.expect("fetch_url should succeed on local test site");
+    let fetch_ms = start.elapsed().as_secs_f64() * 1000.0;
+
+    assert!(extracted.contains("DEX-2026-ALPHA"));
+    println!("[PERF] Scenario 2 local HTTP observation & extraction: {:.2}ms", fetch_ms);
+    let _ = server_handle.join();
+}
+
+#[tokio::test]
+async fn scenario_3_stale_observation_detection_and_bounded_recovery() {
+    let obs_1 = DesktopObservation {
+        observation_id: "obs_old".to_string(),
+        timestamp_ms: 1000,
+        active_hwnd: 101,
+        active_title: "Untitled - Notepad".to_string(),
+        active_process: "notepad.exe".to_string(),
+        is_browser: false,
+        window_rect: WindowRect {
+            left: 100,
+            top: 100,
+            width: 800,
+            height: 600,
+        },
+        monitor: MonitorMetrics {
+            screen_width: 1920,
+            screen_height: 1080,
+            dpi_scale: 1.0,
+        },
+        mouse_x: 200,
+        mouse_y: 200,
+        frame_hash: Some(11111),
+        selected_backend: PerceptionBackend::UiAutomation,
+        elements: vec![],
+        capture_latency_ms: 4,
+    };
+
+    // Simulate window moved & title changed
+    let obs_2 = DesktopObservation {
+        observation_id: "obs_new".to_string(),
+        timestamp_ms: 1500,
+        active_title: "Save As".to_string(),
+        window_rect: WindowRect {
+            left: 150,
+            top: 120,
+            width: 800,
+            height: 600,
+        },
+        ..obs_1.clone()
+    };
+
+    assert!(obs_1.is_stale_compared_to(&obs_2, 5000));
+
+    // Bounded recovery when expected postcondition is missing (must not loop infinitely)
+    let engine = ComputerUseEngine::new();
+    let outcome = engine
+        .execute_action(
+            ActionRequest {
+                task_id: "s3_recovery".to_string(),
+                step_id: "s3_step".to_string(),
+                primitive: ActionPrimitive::ReadUiState,
+                verify: VerificationSpec::WindowAppeared {
+                    title_contains: "__NONEXISTENT_DEX_DIALOG_99999__".to_string(),
+                },
+                max_retries: 2,
+                observation_ttl_ms: 5000,
+            },
+            Some(&obs_1),
+        )
+        .await;
+
+    assert!(!outcome.success);
+    assert!(!outcome.verified);
+    assert_eq!(outcome.recovery_attempts, 2);
+}
+
+#[tokio::test]
+async fn scenario_4_autonomous_engineering_task_and_handoff_verification() {
+    let repo_dir = std::env::temp_dir().join(format!("dex_s4_repo_{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&repo_dir);
+    std::fs::create_dir_all(&repo_dir).unwrap();
+
+    // Initialize a controlled test Git repo with a buggy JS module and a test script
+    let _ = std::process::Command::new("git")
+        .args(["init"])
+        .current_dir(&repo_dir)
+        .output();
+
+    let math_file = repo_dir.join("math.mjs");
+    std::fs::write(&math_file, "export function add(a, b) { return a - b; }\n").unwrap();
+
+    let test_file = repo_dir.join("math.test.mjs");
+    std::fs::write(
+        &test_file,
+        "import assert from 'node:assert/strict'; import { add } from './math.mjs'; assert.equal(add(2, 3), 5);\n",
+    )
+    .unwrap();
+
+    let adapter = AntiGravityHandoffAdapter::new();
+    let handoff = AntiGravityHandoffAdapter::build_handoff(
+        &repo_dir,
+        "test-math-repo",
+        "Fix add(a, b) bug in math.mjs",
+        vec!["math.mjs".to_string(), "math.test.mjs".to_string()],
+        vec!["node math.test.mjs exits 0".to_string()],
+    );
+
+    let dispatched = adapter.dispatch_handoff(&handoff).await.expect("dispatch handoff");
+    assert!(dispatched.artifact_path.exists());
+
+    // 1. Verify test fails before fix
+    let pre_check = adapter
+        .verify_handoff_outcome(&repo_dir, Some("node math.test.mjs"))
+        .await
+        .expect("pre-fix verify");
+    assert!(!pre_check.verified);
+    assert_ne!(pre_check.test_exit_code, Some(0));
+
+    // 2. Apply fix via CodeEditTool
+    let editor = CodeEditTool;
+    editor
+        .execute(json!({
+            "path": math_file.to_string_lossy().to_string(),
+            "target": "return a - b;",
+            "replacement": "return a + b;"
+        }))
+        .await
+        .expect("code_edit should fix add()");
+
+    // 3. Re-verify independently
+    let post_check = adapter
+        .verify_handoff_outcome(&repo_dir, Some("node math.test.mjs"))
+        .await
+        .expect("post-fix verify");
+    assert!(post_check.verified);
+    assert_eq!(post_check.test_exit_code, Some(0));
+
+    let _ = std::fs::remove_dir_all(&repo_dir);
+}
+
+#[tokio::test]
+async fn scenario_5_voice_interruption_and_continuity() {
+    // 1. Conversational barge-in preserves active task context
+    let mgr = ConversationalSessionManager::new(10);
+    mgr.bind_task_context(
+        Some("exec_123".to_string()),
+        Some("Open VS Code and run tests".to_string()),
+    );
+    mgr.set_state(ConversationalState::SpeakingResponse);
+
+    let (was_speaking, task_id, prev_goal) =
+        mgr.interrupt_and_preserve_context(Some("Actually, change that to run clippy"));
+    assert!(was_speaking);
+    assert_eq!(task_id.as_deref(), Some("exec_123"));
+    assert_eq!(prev_goal.as_deref(), Some("Open VS Code and run tests"));
+    assert_eq!(mgr.get_state(), ConversationalState::ActiveListening);
+
+    // 2. VoiceRouter continuity directives
+    let cases = [
+        ("Wait, don't do that", ContinuityDirective::StopOrPause),
+        ("Use the other window", ContinuityDirective::SwitchWindow),
+        ("Actually, change that to dark mode", ContinuityDirective::ModifyLastAction),
+        ("Explain what you're doing", ContinuityDirective::ExplainCurrentAction),
+        ("Continue", ContinuityDirective::ResumeOrContinue),
+        ("Undo that if possible", ContinuityDirective::UndoLastAction),
+    ];
+
+    for (utterance, expected_dir) in cases {
+        match VoiceRouter::route(utterance) {
+            RoutingDecision::Deterministic {
+                action: DeterministicAction::TaskContinuity { directive, .. },
+                ..
+            } => assert_eq!(directive, expected_dir, "Failed for '{utterance}'"),
+            other => panic!("Expected TaskContinuity for '{utterance}', got {other:?}"),
+        }
+    }
+
+    // 3. Cancel active ExecutionRuntime task cleanly
+    let runtime = ExecutionRuntime::new_offline_in_memory();
+    let exec_id = runtime
+        .start_execution("What is my current system memory usage?".to_string())
+        .await
+        .unwrap();
+    runtime.cancel_execution(&exec_id).await.unwrap();
+    let exec = runtime.get_execution(&exec_id).await.unwrap();
+    assert_eq!(exec.status, dex_lib::engine::ExecutionStatus::Cancelled);
+}
+
+#[tokio::test]
+async fn test_autonomy_tiers_and_perception_latency_benchmark() {
+    let policy = AutonomyPolicy::with_workspaces(vec!["d:\\Vault\\Dex".to_string()]);
+
+    // Tier 4 destructive command must be blocked
+    let (tier4, dec4) = policy.evaluate_tool(
+        "execute_terminal_command",
+        &json!({ "command": "Format-Volume -DriveLetter C" }),
+    );
+    assert_eq!(tier4, AutonomyTier::Tier4RestrictedBlocked);
+    assert!(matches!(dec4, AutonomyDecision::Block { .. }));
+
+    // Tier 2 outside workspace requires approval
+    let (tier2, dec2) = policy.evaluate_tool(
+        "write_file",
+        &json!({ "path": "C:\\Windows\\System32\\drivers\\etc\\hosts", "content": "x" }),
+    );
+    assert_eq!(tier2, AutonomyTier::Tier2WorkspaceOperation);
+    assert!(matches!(dec2, AutonomyDecision::RequireApproval { .. }));
+
+    // Measure live Windows observation latency (without screenshot vs with frame hash)
+    let perception = UnifiedPerceptionEngine::new();
+    let t0 = Instant::now();
+    let obs_semantic = perception.observe(false).await;
+    let semantic_ms = t0.elapsed().as_secs_f64() * 1000.0;
+
+    let t1 = Instant::now();
+    let obs_visual = perception.observe(true).await;
+    let visual_ms = t1.elapsed().as_secs_f64() * 1000.0;
+
+    println!(
+        "[PERF] Perception observe(semantic-only): {:.2}ms ({} elements via {:?}) | observe(with frame_hash): {:.2}ms",
+        semantic_ms,
+        obs_semantic.elements.len(),
+        obs_semantic.selected_backend,
+        visual_ms
+    );
+    assert!(!obs_semantic.observation_id.is_empty());
+    assert!(obs_visual.timestamp_ms >= obs_semantic.timestamp_ms);
+}
