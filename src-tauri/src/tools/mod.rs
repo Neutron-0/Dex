@@ -4,6 +4,7 @@ pub mod browser;
 pub mod code;
 pub mod coding_agent;
 pub mod computer;
+pub mod computer_use;
 pub mod files;
 pub mod git;
 pub mod memory;
@@ -48,6 +49,7 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(terminal_session::TerminalSessionCloseTool));
 
     // Screen & CUA Computer Use & Set-of-Mark (SOM)
+    reg.register(Arc::new(computer_use::ComputerUseTool::new()));
     reg.register(Arc::new(computer::ComputerTool::new()));
     reg.register(Arc::new(screen::TakeScreenshotTool));
     reg.register(Arc::new(som::ShowSomNumbersTool));

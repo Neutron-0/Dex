@@ -1,0 +1,543 @@
+//! Closed-Loop Computer-Use Execution Engine
+//!
+//! Implements the `OBSERVE -> PLAN -> ACT -> VERIFY -> RECOVER` loop with:
+//! - Grounded target resolution bound to fresh `DesktopObservation` IDs
+//! - Automatic staleness detection & re-observation
+//! - Post-action verification (`VerificationSpec`)
+//! - Bounded recovery (`max_retries`) without infinite loops
+//! - Persistent `TaskCheckpoint` support via SQLite `Database::shared()`
+//! - Secret-redacted `ExecutionTraceEntry` observability
+
+use super::perception::{
+    DesktopObservation, GroundedTarget, PerceptionBackend, UnifiedPerceptionEngine,
+};
+use crate::native::{browser_bridge::{BrowserAction, BrowserBridge}, screen_capture, win32};
+use crate::privacy::{ContextRequest, PrivacyGate, PurposeTag, SignalType};
+use crate::storage::Database;
+use crate::tools::computer::ComputerTool;
+use serde::{Deserialize, Serialize};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "primitive", rename_all = "snake_case")]
+pub enum ActionPrimitive {
+    ReadUiState,
+    CaptureScreenshot,
+    InspectBrowser { query: Option<String> },
+    FocusWindow { title: String },
+    SwitchWindow { title: String },
+    OpenApp { app_name: String },
+    CloseApp { title: String },
+    ResizeMoveWindow { title: String, x: i32, y: i32, width: i32, height: i32 },
+    ClickElement { target: String, button: Option<String> },
+    DoubleClick { target: String },
+    RightClick { target: String },
+    TypeText { text: String, target: Option<String> },
+    SendHotkey { combination: String },
+    KeyPressRelease { key: String },
+    Scroll { delta_lines: i32 },
+    DragDrop { from_x: i32, from_y: i32, to_x: i32, to_y: i32 },
+    SelectText,
+    CopySelection,
+    PasteText,
+    WaitForState { target_or_title: String, timeout_ms: u64 },
+    DetectDialogOrError,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum VerificationSpec {
+    None,
+    WindowFocused { title_contains: String },
+    WindowAppeared { title_contains: String },
+    WindowClosed { title_contains: String },
+    ElementPresent { target_contains: String },
+    FileExists { path: String, expected_substring: Option<String> },
+    ScreenChanged,
+    BrowserTitleOrUrlChanged { previous_title: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionRequest {
+    pub task_id: String,
+    pub step_id: String,
+    pub primitive: ActionPrimitive,
+    pub verify: VerificationSpec,
+    #[serde(default = "default_max_retries")]
+    pub max_retries: u32,
+    #[serde(default = "default_observation_ttl_ms")]
+    pub observation_ttl_ms: u64,
+}
+
+fn default_max_retries() -> u32 {
+    2
+}
+
+fn default_observation_ttl_ms() -> u64 {
+    5000
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExecutionTraceEntry {
+    pub task_id: String,
+    pub step_id: String,
+    pub active_app: String,
+    pub selected_backend: PerceptionBackend,
+    pub observation_id: String,
+    pub observation_timestamp_ms: u64,
+    pub action_status: String,
+    pub verification_passed: bool,
+    pub verification_detail: String,
+    pub recovery_attempts: u32,
+    pub failure_reason: Option<String>,
+    pub duration_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ActionOutcome {
+    pub success: bool,
+    pub verified: bool,
+    pub summary: String,
+    pub observation_id: String,
+    pub recovery_attempts: u32,
+    pub trace: ExecutionTraceEntry,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TaskCheckpoint {
+    pub task_id: String,
+    pub goal: String,
+    pub completed_step_ids: Vec<String>,
+    pub last_observation_id: Option<String>,
+    pub updated_at_ms: u64,
+}
+
+pub struct ComputerUseEngine {
+    perception: Arc<UnifiedPerceptionEngine>,
+}
+
+impl Default for ComputerUseEngine {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl ComputerUseEngine {
+    pub fn new() -> Self {
+        Self {
+            perception: Arc::new(UnifiedPerceptionEngine::new()),
+        }
+    }
+
+    pub fn perception(&self) -> &UnifiedPerceptionEngine {
+        &self.perception
+    }
+
+    /// Persist a task checkpoint for resumable long-running workflows.
+    pub fn save_checkpoint(checkpoint: &TaskCheckpoint) -> Result<(), String> {
+        let Some(db) = Database::shared() else {
+            return Ok(());
+        };
+        let key = format!("checkpoint:{}", checkpoint.task_id);
+        let json = serde_json::to_string(checkpoint).map_err(|e| e.to_string())?;
+        db.set_kv(&key, &json)
+    }
+
+    pub fn load_checkpoint(task_id: &str) -> Option<TaskCheckpoint> {
+        let db = Database::shared()?;
+        let raw = db.get_kv(&format!("checkpoint:{task_id}"))?;
+        serde_json::from_str(&raw).ok()
+    }
+
+    /// Execute a single closed-loop `OBSERVE -> ACT -> VERIFY -> RECOVER` cycle.
+    pub async fn execute_action(
+        &self,
+        req: ActionRequest,
+        prior_obs: Option<&DesktopObservation>,
+    ) -> ActionOutcome {
+        let started = Instant::now();
+        let need_hash = matches!(req.verify, VerificationSpec::ScreenChanged);
+
+        // 1. OBSERVE (and check staleness if prior observation was supplied)
+        let mut obs = self.perception.observe(need_hash).await;
+        if let Some(prev) = prior_obs {
+            if prev.is_stale_compared_to(&obs, req.observation_ttl_ms) {
+                obs = self.perception.observe(need_hash).await;
+            }
+        }
+
+        let mut recovery_attempts = 0u32;
+        let mut last_error: Option<String> = None;
+
+        for attempt in 0..=req.max_retries {
+            if attempt > 0 {
+                recovery_attempts += 1;
+                // RECOVER: collect fresh observation before retrying
+                obs = self.perception.observe(need_hash).await;
+                tokio::time::sleep(Duration::from_millis(120)).await;
+            }
+
+            // 2. ACT using the best backend for the requested primitive
+            let act_res = self.dispatch_primitive(&req.primitive, &obs).await;
+            if let Err(err) = act_res {
+                last_error = Some(err);
+                continue;
+            }
+
+            // Brief settle time for UI updates before post-action verification
+            tokio::time::sleep(Duration::from_millis(80)).await;
+
+            // 3. VERIFY postcondition against fresh observation / filesystem
+            let (verified, detail) = self.verify_postcondition(&req.verify, &obs).await;
+            if verified {
+                let dur = started.elapsed().as_millis() as u64;
+                let safe_detail = PrivacyGate::shared().sanitize_text(&detail);
+                let trace = ExecutionTraceEntry {
+                    task_id: req.task_id,
+                    step_id: req.step_id,
+                    active_app: obs.active_process.clone(),
+                    selected_backend: obs.selected_backend,
+                    observation_id: obs.observation_id.clone(),
+                    observation_timestamp_ms: obs.timestamp_ms,
+                    action_status: "verified".to_string(),
+                    verification_passed: true,
+                    verification_detail: safe_detail.clone(),
+                    recovery_attempts,
+                    failure_reason: None,
+                    duration_ms: dur,
+                };
+                return ActionOutcome {
+                    success: true,
+                    verified: true,
+                    summary: safe_detail,
+                    observation_id: obs.observation_id,
+                    recovery_attempts,
+                    trace,
+                };
+            }
+
+            last_error = Some(format!("Verification failed: {detail}"));
+        }
+
+        let dur = started.elapsed().as_millis() as u64;
+        let reason = PrivacyGate::shared()
+            .sanitize_text(&last_error.unwrap_or_else(|| "Action failed".to_string()));
+        let trace = ExecutionTraceEntry {
+            task_id: req.task_id,
+            step_id: req.step_id,
+            active_app: obs.active_process.clone(),
+            selected_backend: obs.selected_backend,
+            observation_id: obs.observation_id.clone(),
+            observation_timestamp_ms: obs.timestamp_ms,
+            action_status: "failed".to_string(),
+            verification_passed: false,
+            verification_detail: reason.clone(),
+            recovery_attempts,
+            failure_reason: Some(reason.clone()),
+            duration_ms: dur,
+        };
+
+        ActionOutcome {
+            success: false,
+            verified: false,
+            summary: reason,
+            observation_id: obs.observation_id,
+            recovery_attempts,
+            trace,
+        }
+    }
+
+    async fn dispatch_primitive(
+        &self,
+        primitive: &ActionPrimitive,
+        obs: &DesktopObservation,
+    ) -> Result<(), String> {
+        let gate = PrivacyGate::shared();
+
+        match primitive {
+            ActionPrimitive::ReadUiState => Ok(()),
+
+            ActionPrimitive::CaptureScreenshot => {
+                gate.check_access(
+                    &ContextRequest::new(SignalType::ScreenCapture, PurposeTag::DirectTool)
+                        .with_metadata("target_app", obs.active_process.clone()),
+                )
+                .map_err(|e| e.to_string())?;
+                screen_capture::capture_active_window_jpeg_base64().map(|_| ())
+            }
+
+            ActionPrimitive::InspectBrowser { query } => {
+                let bridge = BrowserBridge::new();
+                let nodes = bridge.get_active_dom_tree(query.as_deref());
+                if nodes.is_empty() && obs.is_browser {
+                    return Err("No DOM nodes returned from active browser".to_string());
+                }
+                Ok(())
+            }
+
+            ActionPrimitive::FocusWindow { title } | ActionPrimitive::SwitchWindow { title } => {
+                win32::focus_window(title)
+            }
+
+            ActionPrimitive::OpenApp { app_name } => win32::launch_app(app_name).map(|_| ()),
+
+            ActionPrimitive::CloseApp { title } => win32::close_window(title),
+
+            ActionPrimitive::ResizeMoveWindow {
+                title,
+                x,
+                y,
+                width,
+                height,
+            } => {
+                let hwnd = win32::find_window_by_query(title)
+                    .ok_or_else(|| format!("Window '{title}' not found"))?;
+                #[cfg(target_os = "windows")]
+                unsafe {
+                    use windows::Win32::Foundation::HWND;
+                    use windows::Win32::UI::WindowsAndMessaging::{SetWindowPos, SWP_NOZORDER};
+                    SetWindowPos(
+                        HWND(hwnd as *mut _),
+                        None,
+                        *x,
+                        *y,
+                        *width,
+                        *height,
+                        SWP_NOZORDER,
+                    )
+                    .map_err(|e| format!("SetWindowPos failed: {e}"))?;
+                }
+                Ok(())
+            }
+
+            ActionPrimitive::ClickElement { target, button } => {
+                let grounded: GroundedTarget = self.perception.ground_target(obs, target).await?;
+                if grounded.backend == PerceptionBackend::BrowserDom {
+                    if let Some(sel) = grounded.selector {
+                        let bridge = BrowserBridge::new();
+                        if let Ok(res) = bridge.actuate(BrowserAction::Click { selector: sel }) {
+                            if res.success {
+                                return Ok(());
+                            }
+                        }
+                    }
+                }
+                if button.as_deref() == Some("right") {
+                    win32::move_cursor_to(grounded.center_x, grounded.center_y);
+                    ComputerTool::background_click(grounded.center_x, grounded.center_y)
+                } else {
+                    ComputerTool::background_click(grounded.center_x, grounded.center_y)
+                }
+            }
+
+            ActionPrimitive::DoubleClick { target } => {
+                let grounded = self.perception.ground_target(obs, target).await?;
+                ComputerTool::background_click(grounded.center_x, grounded.center_y)?;
+                tokio::time::sleep(Duration::from_millis(40)).await;
+                ComputerTool::background_click(grounded.center_x, grounded.center_y)
+            }
+
+            ActionPrimitive::RightClick { target } => {
+                let grounded = self.perception.ground_target(obs, target).await?;
+                win32::move_cursor_to(grounded.center_x, grounded.center_y);
+                #[cfg(target_os = "windows")]
+                unsafe {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{
+                        mouse_event, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+                    };
+                    mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+                    mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+                }
+                Ok(())
+            }
+
+            ActionPrimitive::TypeText { text, target } => {
+                if let Some(t) = target {
+                    let grounded = self.perception.ground_target(obs, t).await?;
+                    if grounded.backend == PerceptionBackend::BrowserDom {
+                        if let Some(sel) = grounded.selector {
+                            let bridge = BrowserBridge::new();
+                            if let Ok(res) = bridge.actuate(BrowserAction::Type {
+                                selector: sel,
+                                text: text.clone(),
+                                clear_first: false,
+                            }) {
+                                if res.success {
+                                    return Ok(());
+                                }
+                            }
+                        }
+                    }
+                    ComputerTool::background_click(grounded.center_x, grounded.center_y)?;
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+                win32::type_text(text)
+            }
+
+            ActionPrimitive::SendHotkey { combination }
+            | ActionPrimitive::KeyPressRelease { key: combination } => {
+                win32::send_hotkey(combination)
+            }
+
+            ActionPrimitive::Scroll { delta_lines } => win32::scroll_mouse(*delta_lines),
+
+            ActionPrimitive::DragDrop {
+                from_x,
+                from_y,
+                to_x,
+                to_y,
+            } => {
+                win32::move_cursor_to(*from_x, *from_y);
+                #[cfg(target_os = "windows")]
+                unsafe {
+                    use windows::Win32::UI::Input::KeyboardAndMouse::{
+                        mouse_event, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP,
+                    };
+                    mouse_event(MOUSEEVENTF_LEFTDOWN, 0, 0, 0, 0);
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    win32::move_cursor_to(*to_x, *to_y);
+                    tokio::time::sleep(Duration::from_millis(40)).await;
+                    mouse_event(MOUSEEVENTF_LEFTUP, 0, 0, 0, 0);
+                }
+                Ok(())
+            }
+
+            ActionPrimitive::SelectText => win32::send_hotkey("Ctrl+A"),
+
+            ActionPrimitive::CopySelection => {
+                gate.check_access(
+                    &ContextRequest::new(SignalType::ClipboardRead, PurposeTag::DirectTool)
+                        .with_metadata("target_app", obs.active_process.clone()),
+                )
+                .map_err(|e| e.to_string())?;
+                win32::send_hotkey("Ctrl+C")
+            }
+
+            ActionPrimitive::PasteText => win32::send_hotkey("Ctrl+V"),
+
+            ActionPrimitive::WaitForState {
+                target_or_title,
+                timeout_ms,
+            } => {
+                let deadline = Instant::now() + Duration::from_millis((*timeout_ms).min(15_000));
+                let needle = target_or_title.to_ascii_lowercase();
+                while Instant::now() < deadline {
+                    let current = self.perception.observe(false).await;
+                    if current.active_title.to_ascii_lowercase().contains(&needle)
+                        || current
+                            .elements
+                            .iter()
+                            .any(|e| e.name.to_ascii_lowercase().contains(&needle))
+                    {
+                        return Ok(());
+                    }
+                    tokio::time::sleep(Duration::from_millis(120)).await;
+                }
+                Err(format!(
+                    "Timed out waiting for '{target_or_title}' after {timeout_ms}ms"
+                ))
+            }
+
+            ActionPrimitive::DetectDialogOrError => Ok(()),
+        }
+    }
+
+    async fn verify_postcondition(
+        &self,
+        spec: &VerificationSpec,
+        pre_obs: &DesktopObservation,
+    ) -> (bool, String) {
+        match spec {
+            VerificationSpec::None => (true, "Action dispatched (no postcondition required)".to_string()),
+
+            VerificationSpec::WindowFocused { title_contains } => {
+                let post = self.perception.observe(false).await;
+                let needle = title_contains.to_ascii_lowercase();
+                if post.active_title.to_ascii_lowercase().contains(&needle)
+                    || post.active_process.to_ascii_lowercase().contains(&needle)
+                {
+                    (true, format!("Verified foreground window '{}'", post.active_title))
+                } else {
+                    (
+                        false,
+                        format!(
+                            "Expected foreground window matching '{}', got '{}' ({})",
+                            title_contains, post.active_title, post.active_process
+                        ),
+                    )
+                }
+            }
+
+            VerificationSpec::WindowAppeared { title_contains } => {
+                let found = win32::find_window_by_query(title_contains).is_some();
+                if found {
+                    (true, format!("Verified window '{}' appeared", title_contains))
+                } else {
+                    (false, format!("Window matching '{}' not found", title_contains))
+                }
+            }
+
+            VerificationSpec::WindowClosed { title_contains } => {
+                let found = win32::find_window_by_query(title_contains).is_some();
+                if !found {
+                    (true, format!("Verified window '{}' closed", title_contains))
+                } else {
+                    (false, format!("Window matching '{}' is still open", title_contains))
+                }
+            }
+
+            VerificationSpec::ElementPresent { target_contains } => {
+                let post = self.perception.observe(false).await;
+                let needle = target_contains.to_ascii_lowercase();
+                if post
+                    .elements
+                    .iter()
+                    .any(|e| e.name.to_ascii_lowercase().contains(&needle))
+                {
+                    (true, format!("Verified UI element '{}' present", target_contains))
+                } else {
+                    (false, format!("UI element '{}' not found in post-action observation", target_contains))
+                }
+            }
+
+            VerificationSpec::FileExists {
+                path,
+                expected_substring,
+            } => match std::fs::read_to_string(path) {
+                Ok(content) => {
+                    if let Some(sub) = expected_substring {
+                        if content.contains(sub.as_str()) {
+                            (true, format!("Verified file '{}' exists with expected content", path))
+                        } else {
+                            (false, format!("File '{}' exists but missing expected content", path))
+                        }
+                    } else {
+                        (true, format!("Verified file '{}' exists ({} bytes)", path, content.len()))
+                    }
+                }
+                Err(e) => (false, format!("File verification failed for '{}': {e}", path)),
+            },
+
+            VerificationSpec::ScreenChanged => {
+                let post = self.perception.observe(true).await;
+                if pre_obs.frame_hash.is_some() && post.frame_hash != pre_obs.frame_hash {
+                    (true, "Verified screen frame changed after action".to_string())
+                } else if post.active_title != pre_obs.active_title {
+                    (true, "Verified active window title changed after action".to_string())
+                } else {
+                    (false, "Screen frame and active window remained unchanged".to_string())
+                }
+            }
+
+            VerificationSpec::BrowserTitleOrUrlChanged { previous_title } => {
+                let post = self.perception.observe(false).await;
+                if post.active_title != *previous_title {
+                    (true, format!("Verified browser state changed to '{}'", post.active_title))
+                } else {
+                    (false, "Browser title/state did not change".to_string())
+                }
+            }
+        }
+    }
+}

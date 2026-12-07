@@ -1,0 +1,249 @@
+//! Tiered Autonomy & Permission Policy (Tiers 0–4)
+//!
+//! Note on Windows process isolation:
+//! Neither a Windows Job Object, a command blocklist, nor an interactive approval
+//! dialog constitutes an OS-enforced security sandbox. Tier 4 operations remain
+//! strictly blocked unless a separately verified OS-isolated runtime (such as
+//! Windows Sandbox or an AppContainer) is explicitly configured.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutonomyTier {
+    /// Tier 0: Read-only desktop/UI/workspace observation — autonomous.
+    Tier0Observation = 0,
+    /// Tier 1: Reversible UI interaction (focus, switch tab, type, click) — autonomous within task.
+    Tier1ReversibleInteraction = 1,
+    /// Tier 2: Authorized workspace operations (file edits, builds, tests) — autonomous with checkpoints.
+    Tier2WorkspaceOperation = 2,
+    /// Tier 3: Externally consequential or sensitive operations — requires explicit user approval.
+    Tier3ExternallyConsequential = 3,
+    /// Tier 4: Unrestricted privileged or destructive host operations — strictly blocked.
+    Tier4RestrictedBlocked = 4,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AutonomyDecision {
+    AllowAutonomous,
+    AllowWithCheckpoint,
+    RequireApproval { reason: String },
+    Block { reason: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AutonomyPolicy {
+    /// Maximum tier allowed to run autonomously without prompting (default: Tier 2 within workspace).
+    pub max_autonomous_tier: AutonomyTier,
+    /// Explicit authorized workspace roots for Tier 2 file/build operations.
+    pub authorized_workspaces: Vec<String>,
+    /// Whether an OS-enforced sandbox is verified for Tier 4 (always false by default).
+    pub verified_os_sandbox_available: bool,
+}
+
+impl Default for AutonomyPolicy {
+    fn default() -> Self {
+        let cwd = std::env::current_dir()
+            .map(|p| p.to_string_lossy().to_string())
+            .unwrap_or_else(|_| ".".to_string());
+        Self {
+            max_autonomous_tier: AutonomyTier::Tier2WorkspaceOperation,
+            authorized_workspaces: vec![cwd],
+            verified_os_sandbox_available: false,
+        }
+    }
+}
+
+impl AutonomyPolicy {
+    pub fn with_workspaces(workspaces: Vec<String>) -> Self {
+        Self {
+            authorized_workspaces: workspaces,
+            ..Default::default()
+        }
+    }
+
+    /// Classify a tool invocation into AutonomyTier 0..4 and return an authoritative decision.
+    pub fn evaluate_tool(&self, tool_id: &str, args: &Value) -> (AutonomyTier, AutonomyDecision) {
+        let tier = self.classify_tool(tool_id, args);
+        let decision = match tier {
+            AutonomyTier::Tier0Observation | AutonomyTier::Tier1ReversibleInteraction => {
+                if tier <= self.max_autonomous_tier {
+                    AutonomyDecision::AllowAutonomous
+                } else {
+                    AutonomyDecision::RequireApproval {
+                        reason: format!("Tool '{tool_id}' exceeds max autonomous tier"),
+                    }
+                }
+            }
+            AutonomyTier::Tier2WorkspaceOperation => {
+                if self.is_within_authorized_workspace(args) && tier <= self.max_autonomous_tier {
+                    AutonomyDecision::AllowWithCheckpoint
+                } else {
+                    AutonomyDecision::RequireApproval {
+                        reason: format!(
+                            "Workspace operation '{tool_id}' targets a path outside authorized workspaces"
+                        ),
+                    }
+                }
+            }
+            AutonomyTier::Tier3ExternallyConsequential => AutonomyDecision::RequireApproval {
+                reason: format!("Tool '{tool_id}' performs an externally consequential or sensitive action"),
+            },
+            AutonomyTier::Tier4RestrictedBlocked => {
+                if self.verified_os_sandbox_available {
+                    AutonomyDecision::RequireApproval {
+                        reason: format!("Tier 4 operation '{tool_id}' requires explicit approval in OS sandbox"),
+                    }
+                } else {
+                    AutonomyDecision::Block {
+                        reason: format!(
+                            "Blocked Tier 4 destructive/privileged operation '{tool_id}': no verified OS sandbox available"
+                        ),
+                    }
+                }
+            }
+        };
+
+        (tier, decision)
+    }
+
+    pub fn classify_tool(&self, tool_id: &str, args: &Value) -> AutonomyTier {
+        // Check for Tier 4 destructive patterns in shell/script/file arguments first
+        if Self::contains_tier4_destructive_pattern(args) {
+            return AutonomyTier::Tier4RestrictedBlocked;
+        }
+
+        match tool_id {
+            // Tier 0: Read-only observation
+            "get_system_stats"
+            | "list_windows"
+            | "active_context"
+            | "take_screenshot"
+            | "show_som_numbers"
+            | "find_ui_element"
+            | "dump_accessibility_tree"
+            | "vlm_visual_ground"
+            | "vlm_describe_screen"
+            | "browser_dom_inspect"
+            | "read_file"
+            | "list_directory"
+            | "search_files"
+            | "git_status"
+            | "recall"
+            | "list_memories"
+            | "web_search"
+            | "fetch_url" => AutonomyTier::Tier0Observation,
+
+            // Tier 1: Reversible desktop/browser/memory interaction
+            "focus_window"
+            | "snap_window"
+            | "launch_app"
+            | "scroll_mouse"
+            | "click_som_number"
+            | "browser_tabs"
+            | "remember"
+            | "voice_text_edit" => AutonomyTier::Tier1ReversibleInteraction,
+
+            "browser_actuate" => {
+                let action_type = args
+                    .get("action_type")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                if action_type == "evaluate" {
+                    AutonomyTier::Tier3ExternallyConsequential
+                } else {
+                    AutonomyTier::Tier1ReversibleInteraction
+                }
+            }
+
+            "computer" => {
+                let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                if action == "screenshot" || action == "wait" {
+                    AutonomyTier::Tier0Observation
+                } else {
+                    AutonomyTier::Tier1ReversibleInteraction
+                }
+            }
+
+            "computer_use" => {
+                let primitive = args.get("primitive").and_then(|v| v.as_str()).unwrap_or("");
+                match primitive {
+                    "read_ui_state" | "capture_screenshot" | "inspect_browser" | "wait_for_state"
+                    | "detect_dialog_or_error" => AutonomyTier::Tier0Observation,
+                    "close_app" => AutonomyTier::Tier3ExternallyConsequential,
+                    _ => AutonomyTier::Tier1ReversibleInteraction,
+                }
+            }
+
+            // Tier 2: Authorized workspace file/build operations
+            "write_file" | "code_edit" | "apply_patch" => AutonomyTier::Tier2WorkspaceOperation,
+
+            // Tier 3: Externally consequential or arbitrary host shell/skill execution
+            "execute_terminal_command"
+            | "terminal_create_session"
+            | "terminal_send_input"
+            | "execute_skill"
+            | "self_engineer_skill"
+            | "control_hardware_setting"
+            | "send_hotkey"
+            | "type_text"
+            | "ui_automation_actuate"
+            | "multi_app_orchestrator"
+            | "coding_agent"
+            | "deep_research" => AutonomyTier::Tier3ExternallyConsequential,
+
+            _ => AutonomyTier::Tier3ExternallyConsequential,
+        }
+    }
+
+    fn is_within_authorized_workspace(&self, args: &Value) -> bool {
+        let Some(path_str) = args.get("path").and_then(|v| v.as_str()) else {
+            return false;
+        };
+        let target = std::path::Path::new(path_str);
+        let abs_target = if target.is_absolute() {
+            target.to_path_buf()
+        } else if let Ok(cwd) = std::env::current_dir() {
+            cwd.join(target)
+        } else {
+            return false;
+        };
+
+        let norm_target = abs_target.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+        // Reject explicit parent-traversal segments if not canonicalized
+        if path_str.contains("..") {
+            if let (Ok(canon_t), true) = (std::fs::canonicalize(&abs_target), true) {
+                let ct = canon_t.to_string_lossy().to_ascii_lowercase();
+                return self.authorized_workspaces.iter().any(|ws| {
+                    std::fs::canonicalize(ws)
+                        .map(|c| ct.starts_with(&c.to_string_lossy().to_ascii_lowercase()))
+                        .unwrap_or(false)
+                });
+            }
+            return false;
+        }
+
+        self.authorized_workspaces.iter().any(|ws| {
+            let norm_ws = ws.to_ascii_lowercase().replace('/', "\\");
+            norm_target.starts_with(&norm_ws)
+        })
+    }
+
+    fn contains_tier4_destructive_pattern(args: &Value) -> bool {
+        let serialized = args.to_string().to_ascii_lowercase();
+        const BLOCKED_PATTERNS: &[&str] = &[
+            "format-volume",
+            "format-partition",
+            "remove-item -recurse c:\\",
+            "rm -rf /",
+            "del /s /q c:\\",
+            "bcdedit",
+            "diskpart",
+            "cipher /w:c:",
+            "reg delete hklm\\",
+        ];
+        BLOCKED_PATTERNS.iter().any(|p| serialized.contains(p))
+    }
+}
