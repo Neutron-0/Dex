@@ -43,6 +43,10 @@ impl Tool for ExecuteSkillTool {
         })
     }
 
+    fn requires_approval(&self, _args: &serde_json::Value) -> bool {
+        true
+    }
+
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let skill_id = args
             .get("skill_id")
@@ -112,6 +116,10 @@ impl Tool for SelfEngineerSkillTool {
                 }
             }
         })
+    }
+
+    fn requires_approval(&self, _args: &serde_json::Value) -> bool {
+        true
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {

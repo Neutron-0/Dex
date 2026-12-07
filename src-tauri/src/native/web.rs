@@ -92,16 +92,14 @@ pub async fn search_duckduckgo_structured(query: &str) -> Result<Vec<SearchResul
 }
 
 async fn search_duckduckgo_post(query: &str) -> Result<Vec<SearchResultItem>, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0")
-        .timeout(std::time::Duration::from_secs(7))
-        .build()
-        .map_err(|e| format!("Client error: {e}"))?;
+    let client = crate::utils::shared_http_client();
 
     let params = [("q", query), ("b", "")];
     let resp = client
         .post("https://html.duckduckgo.com/html/")
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0")
         .header("Referer", "https://html.duckduckgo.com/")
+        .timeout(std::time::Duration::from_secs(7))
         .form(&params)
         .send()
         .await
@@ -141,15 +139,13 @@ async fn search_duckduckgo_post(query: &str) -> Result<Vec<SearchResultItem>, St
 }
 
 async fn search_duckduckgo_lite(query: &str) -> Result<Vec<SearchResultItem>, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
-        .timeout(std::time::Duration::from_secs(6))
-        .build()
-        .map_err(|e| format!("Client error: {e}"))?;
+    let client = crate::utils::shared_http_client();
 
     let url = format!("https://lite.duckduckgo.com/lite/?q={}", urlencoding(query));
     let html = client
         .get(&url)
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+        .timeout(std::time::Duration::from_secs(6))
         .send()
         .await
         .map_err(|e| format!("Request failed: {e}"))?
@@ -224,15 +220,13 @@ async fn search_duckduckgo_api(query: &str) -> Result<Vec<SearchResultItem>, Str
 }
 
 async fn search_bing_html(query: &str) -> Result<Vec<SearchResultItem>, String> {
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0")
-        .timeout(std::time::Duration::from_secs(6))
-        .build()
-        .map_err(|e| format!("Client error: {e}"))?;
+    let client = crate::utils::shared_http_client();
 
     let url = format!("https://www.bing.com/search?q={}", urlencoding(query));
     let html = client
         .get(&url)
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0")
+        .timeout(std::time::Duration::from_secs(6))
         .send()
         .await
         .map_err(|e| format!("Request failed: {e}"))?
@@ -283,18 +277,16 @@ pub async fn fetch_url(url: &str) -> Result<String, String> {
         return Err("Invalid URL: only http:// and https:// URLs are supported".to_string());
     }
 
-    let gate = crate::privacy::PrivacyGate::new();
+    let gate = crate::privacy::PrivacyGate::shared();
     gate.validate_egress(clean_url, clean_url)
         .map_err(|e| format!("Privacy policy blocked web request: {e}"))?;
 
-    let client = reqwest::Client::builder()
-        .user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
-        .timeout(std::time::Duration::from_secs(8))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+    let client = crate::utils::shared_http_client();
 
     let text = client
-        .get(url)
+        .get(clean_url)
+        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+        .timeout(std::time::Duration::from_secs(8))
         .send()
         .await
         .map_err(|e| format!("Failed to fetch URL {url}: {e}"))?

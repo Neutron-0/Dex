@@ -9,11 +9,31 @@ use std::time::Duration;
 static SHARED_HTTP_CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
 
 /// Returns a process-wide pooled `reqwest::Client` for connection/TLS reuse.
+/// Enforces `PrivacyGate` on HTTP redirects so local-only mode cannot be bypassed via 302 redirects.
 pub fn shared_http_client() -> &'static reqwest::Client {
     SHARED_HTTP_CLIENT.get_or_init(|| {
+        let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
+            let next_url = attempt.url().as_str().to_string();
+            if !is_local_url(&next_url) {
+                let policy = crate::privacy::PrivacyGate::shared().get_policy();
+                if policy.local_only_mode || !policy.allow_cloud_egress {
+                    return attempt.error(std::io::Error::new(
+                        std::io::ErrorKind::PermissionDenied,
+                        format!("Redirect to '{next_url}' blocked by privacy policy"),
+                    ));
+                }
+            }
+            if attempt.previous().len() >= 5 {
+                attempt.stop()
+            } else {
+                attempt.follow()
+            }
+        });
+
         reqwest::Client::builder()
             .timeout(Duration::from_secs(45))
             .pool_max_idle_per_host(8)
+            .redirect(redirect_policy)
             .build()
             .unwrap_or_else(|_| reqwest::Client::new())
     })
@@ -82,7 +102,10 @@ pub fn is_local_url(destination: &str) -> bool {
         host_port.split(':').next().unwrap_or("")
     };
 
-    matches!(host, "localhost" | "127.0.0.1" | "[::1]" | "::1")
+    matches!(
+        host,
+        "localhost" | "localhost." | "127.0.0.1" | "[::1]" | "::1" | "[::ffff:127.0.0.1]"
+    )
 }
 
 #[cfg(test)]

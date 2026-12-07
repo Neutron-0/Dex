@@ -122,10 +122,11 @@ pub async fn fetch_available_models(
     }
 
     let url = format!("{effective_base_url}/models");
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(12))
-        .build()
-        .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+    crate::privacy::PrivacyGate::shared()
+        .validate_egress("", &url)
+        .map_err(|e| format!("Privacy policy blocked model discovery request: {e}"))?;
+
+    let client = crate::utils::shared_http_client();
 
     let mut req = client.get(&url);
     if !api_key.trim().is_empty() {

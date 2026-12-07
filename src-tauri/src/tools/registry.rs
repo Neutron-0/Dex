@@ -130,7 +130,7 @@ impl ToolRegistry {
                 description: t.description().to_string(),
                 category: t.category(),
                 input_schema: t.input_schema(),
-                requires_approval: false,
+                requires_approval: t.requires_approval(&serde_json::Value::Null),
             })
             .collect()
     }

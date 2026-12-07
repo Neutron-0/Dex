@@ -245,7 +245,22 @@ impl ExecutionRuntime {
                 } else {
                     let step = &mut exec.steps[step_idx];
                     if step.status == StepStatus::WaitingApproval {
+                        let already_waiting = exec.status == ExecutionStatus::WaitingApproval;
                         exec.status = ExecutionStatus::WaitingApproval;
+                        if !already_waiting {
+                            let _ = self.event_tx.send(ExecutionEvent::ApprovalRequested {
+                                execution_id: execution_id.clone(),
+                                step_id: step.id.clone(),
+                                tool_name: step.tool_name.clone().unwrap_or_else(|| "action".to_string()),
+                                description: step.intent.clone(),
+                                args_json: step
+                                    .tool_arguments
+                                    .as_ref()
+                                    .map(|v| serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string()))
+                                    .unwrap_or_default(),
+                                timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+                            });
+                        }
                         (None, false, true)
                     } else {
                         exec.status = ExecutionStatus::Executing;

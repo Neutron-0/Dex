@@ -124,3 +124,101 @@ async fn test_read_file_and_terminal_utf8_safety_and_negative_cases() {
     let missing_cmd = term_tool.execute(json!({})).await;
     assert!(missing_cmd.is_err());
 }
+
+#[test]
+fn test_privileged_tools_require_approval_in_registry_definitions() {
+    let reg = dex_lib::tools::create_default_tool_registry();
+    let defs = reg.list_definitions();
+
+    let must_require_approval = [
+        "execute_terminal_command",
+        "write_file",
+        "code_edit",
+        "apply_patch",
+        "terminal_create_session",
+        "terminal_send_input",
+        "execute_skill",
+        "self_engineer_skill",
+    ];
+
+    for tool_id in must_require_approval {
+        let def = defs
+            .iter()
+            .find(|d| d.id == tool_id)
+            .unwrap_or_else(|| panic!("Missing tool definition for {tool_id}"));
+        assert!(
+            def.requires_approval,
+            "Privileged tool '{tool_id}' MUST report requires_approval = true"
+        );
+    }
+}
+
+#[test]
+fn test_adversarial_url_loopback_edge_cases() {
+    // Rejects spoofing, metadata endpoints, 0.0.0.0, and non-local hosts
+    assert!(!is_local_url("http://user@localhost.evil.com/api"));
+    assert!(!is_local_url("http://169.254.169.254/latest/meta-data/"));
+    assert!(!is_local_url("http://0.0.0.0:8000/api"));
+    assert!(!is_local_url("https://127.0.0.1.nip.io/api"));
+
+    // Accepts genuine loopback variants
+    assert!(is_local_url("http://localhost.:11434/v1"));
+    assert!(is_local_url("http://[::ffff:127.0.0.1]:8000/api"));
+}
+
+#[test]
+fn test_database_concurrent_access_and_shared_vs_reopen_latency() {
+    use dex_lib::storage::Database;
+    use std::sync::Arc;
+    use std::time::Instant;
+
+    let mut db_path = std::env::temp_dir();
+    db_path.push(format!("dex_concurrency_bench_{}.db", std::process::id()));
+    let _ = std::fs::remove_file(&db_path);
+
+    let shared_db = Arc::new(Database::new(&db_path).expect("create temp db"));
+    shared_db.set_kv("bench_key", "bench_val").expect("seed kv");
+
+    // 1. Concurrent 8-thread read/write stress test (400 total ops)
+    let start_concurrent = Instant::now();
+    let mut handles = Vec::new();
+    for tid in 0..8 {
+        let db = Arc::clone(&shared_db);
+        handles.push(std::thread::spawn(move || {
+            for i in 0..25 {
+                let k = format!("t{tid}_k{i}");
+                let v = format!("v_{i}");
+                db.set_kv(&k, &v).expect("concurrent set_kv");
+                assert_eq!(db.get_kv(&k).as_deref(), Some(v.as_str()));
+            }
+        }));
+    }
+    for h in handles {
+        h.join().expect("thread join");
+    }
+    let concurrent_ms = start_concurrent.elapsed().as_secs_f64() * 1000.0;
+
+    // 2. Compare 50 reads on shared handle vs 50 fresh Database::new() opens
+    let start_shared = Instant::now();
+    for _ in 0..50 {
+        assert_eq!(shared_db.get_kv("bench_key").as_deref(), Some("bench_val"));
+    }
+    let shared_50_ms = start_shared.elapsed().as_secs_f64() * 1000.0;
+
+    let start_reopen = Instant::now();
+    for _ in 0..50 {
+        let d = Database::new(&db_path).expect("reopen");
+        assert_eq!(d.get_kv("bench_key").as_deref(), Some("bench_val"));
+    }
+    let reopen_50_ms = start_reopen.elapsed().as_secs_f64() * 1000.0;
+
+    println!(
+        "[PERF] 8-thread 400-op SQLite stress: {:.2}ms | 50 shared reads: {:.2}ms | 50 reopen reads: {:.2}ms",
+        concurrent_ms, shared_50_ms, reopen_50_ms
+    );
+
+    drop(shared_db);
+    let _ = std::fs::remove_file(&db_path);
+    let _ = std::fs::remove_file(db_path.with_extension("db-wal"));
+    let _ = std::fs::remove_file(db_path.with_extension("db-shm"));
+}

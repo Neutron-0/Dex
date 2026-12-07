@@ -242,6 +242,12 @@ impl AgentTurnLoop {
                         timestamp_ms: now_ms,
                     });
 
+                    let requires_approval = self
+                        .tools
+                        .get(&tool_name)
+                        .map(|t| t.requires_approval(&tool_args))
+                        .unwrap_or(false);
+
                     // Create execution step
                     let mut step = ExecutionStep::new(
                         step_id.clone(),
@@ -251,9 +257,82 @@ impl AgentTurnLoop {
                         thought.clone(),
                         Some(tool_name.clone()),
                         Some(tool_args.clone()),
-                        false,
+                        requires_approval,
                     );
                     step.started_at_ms = Some(now_ms);
+
+                    let mut pushed_for_approval = false;
+                    let mut approval_denied: Option<String> = None;
+
+                    if requires_approval {
+                        if let Some(ref active_map) = self.active_executions {
+                            step.status = StepStatus::WaitingApproval;
+                            execution.steps.push(step.clone());
+                            pushed_for_approval = true;
+
+                            {
+                                let mut active = active_map.write().await;
+                                if let Some(e) = active.get_mut(&self.execution_id) {
+                                    e.status = ExecutionStatus::WaitingApproval;
+                                    e.steps = execution.steps.clone();
+                                }
+                            }
+
+                            let _ = self.event_tx.send(ExecutionEvent::ApprovalRequested {
+                                execution_id: self.execution_id.clone(),
+                                step_id: step_id.clone(),
+                                tool_name: tool_name.clone(),
+                                description: format!("Agent requests permission to run '{}'", tool_name),
+                                args_json: serde_json::to_string_pretty(&tool_args)
+                                    .unwrap_or_else(|_| tool_args.to_string()),
+                                timestamp_ms: now_ms,
+                            });
+
+                            let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
+                            loop {
+                                if tokio::time::Instant::now() >= deadline {
+                                    approval_denied = Some("Approval request timed out after 300s".to_string());
+                                    break;
+                                }
+                                let decision_opt = {
+                                    let active = active_map.read().await;
+                                    active.get(&self.execution_id).and_then(|e| {
+                                        if e.status == ExecutionStatus::Cancelled {
+                                            Some(None)
+                                        } else {
+                                            e.steps.iter().find(|s| s.id == step_id).map(|s| match s.status {
+                                                StepStatus::Pending => Some(true),
+                                                StepStatus::Cancelled => Some(false),
+                                                _ => None,
+                                            })
+                                        }
+                                    })
+                                };
+
+                                match decision_opt {
+                                    Some(Some(true)) => break,
+                                    Some(Some(false)) => {
+                                        approval_denied = Some("User rejected tool execution".to_string());
+                                        break;
+                                    }
+                                    None => {
+                                        // Execution cancelled
+                                        execution.status = ExecutionStatus::Cancelled;
+                                        return Err("Execution cancelled while waiting for approval".to_string());
+                                    }
+                                    Some(None) => {
+                                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                                    }
+                                }
+                            }
+                        } else {
+                            approval_denied = Some(format!(
+                                "Tool '{}' requires explicit user approval, but no interactive approval channel is active",
+                                tool_name
+                            ));
+                        }
+                    }
+
                     step.status = StepStatus::Executing;
 
                     let _ = self.event_tx.send(ExecutionEvent::StepStarted {
@@ -273,9 +352,12 @@ impl AgentTurnLoop {
                         timestamp_ms: now_ms,
                     });
 
-                    // Execute tool in registry
-                    let tool_result: Result<ToolOutput, crate::tools::ToolError> =
-                        self.tools.execute(&tool_name, tool_args.clone()).await;
+                    // Execute tool in registry (only if approved or no approval required)
+                    let tool_result: Result<ToolOutput, crate::tools::ToolError> = if let Some(reason) = approval_denied {
+                        Err(crate::tools::ToolError::PermissionDenied(reason))
+                    } else {
+                        self.tools.execute(&tool_name, tool_args.clone()).await
+                    };
 
                     let end_time = chrono::Utc::now().timestamp_millis() as u64;
                     let duration_ms = end_time.saturating_sub(now_ms);
@@ -339,7 +421,13 @@ impl AgentTurnLoop {
                         }
                     };
 
-                    execution.steps.push(step);
+                    if pushed_for_approval {
+                        if let Some(existing) = execution.steps.iter_mut().find(|s| s.id == step_id) {
+                            *existing = step;
+                        }
+                    } else {
+                        execution.steps.push(step);
+                    }
                     if let Some(ref active_map) = self.active_executions {
                         let mut active = active_map.write().await;
                         if let Some(e) = active.get_mut(&self.execution_id) {

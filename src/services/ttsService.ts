@@ -226,6 +226,12 @@ class TTSService {
     }
 
     try {
+      const { usePrivacyStore } = await import('../stores/privacyStore');
+      const policy = usePrivacyStore.getState().policy;
+      if (policy.local_only_mode || !policy.allow_cloud_egress) {
+        this.fallbackWebSpeech(cleanText, voice);
+        return;
+      }
       const audioBuffer = await this.synthesizeEdgeNeural(cleanText, voice);
       await this.playAudioBuffer(audioBuffer);
     } catch {

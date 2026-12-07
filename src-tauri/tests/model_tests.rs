@@ -42,6 +42,7 @@ fn test_model_status_evaluation() {
 
 #[tokio::test]
 async fn test_model_manager_download_and_progress() {
+    std::env::set_var("DEX_TEST_MODE", "1");
     let temp_dir = get_unique_temp_dir("download");
     let manager = Arc::new(ModelManager::with_models_dir(temp_dir.clone()));
 

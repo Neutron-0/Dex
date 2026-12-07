@@ -42,6 +42,10 @@ impl Tool for TerminalSessionCreateTool {
         })
     }
 
+    fn requires_approval(&self, _args: &serde_json::Value) -> bool {
+        true
+    }
+
     async fn execute(&self, arguments: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let shell_type = arguments.get("shell_type").and_then(|v| v.as_str()).unwrap_or("powershell");
         let cwd = arguments.get("cwd").and_then(|v| v.as_str()).unwrap_or(".");
@@ -97,6 +101,10 @@ impl Tool for TerminalSessionSendTool {
                 }
             }
         })
+    }
+
+    fn requires_approval(&self, _args: &serde_json::Value) -> bool {
+        true
     }
 
     async fn execute(&self, arguments: serde_json::Value) -> Result<ToolOutput, ToolError> {
@@ -162,6 +170,10 @@ impl Tool for TerminalSessionReadTool {
         })
     }
 
+    fn requires_approval(&self, _args: &serde_json::Value) -> bool {
+        true
+    }
+
     async fn execute(&self, arguments: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let session_id = arguments.get("session_id").and_then(|v| v.as_str()).ok_or_else(|| {
             ToolError::InvalidArguments("Missing required 'session_id'".to_string())
@@ -218,6 +230,10 @@ impl Tool for TerminalSessionCloseTool {
                 }
             }
         })
+    }
+
+    fn requires_approval(&self, _args: &serde_json::Value) -> bool {
+        true
     }
 
     async fn execute(&self, arguments: serde_json::Value) -> Result<ToolOutput, ToolError> {

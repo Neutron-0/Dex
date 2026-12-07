@@ -169,11 +169,13 @@ impl ModelManager {
                 return Ok(());
             }
 
-            // Attempt real streaming download via reqwest
-            let client = reqwest::Client::builder()
-                .timeout(std::time::Duration::from_secs(300))
-                .build()
-                .map_err(|e| format!("Failed to create HTTP client: {e}"))?;
+            // Enforce PrivacyGate before remote model download
+            crate::privacy::PrivacyGate::shared()
+                .validate_egress("", &download_url)
+                .map_err(|e| format!("Privacy policy blocked model download: {e}"))?;
+
+            // Attempt real streaming download via pooled reqwest client
+            let client = crate::utils::shared_http_client();
 
             let resp = client.get(&download_url).send().await.map_err(|e| format!("Failed to connect to model URL: {e}"))?;
 

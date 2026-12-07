@@ -48,8 +48,8 @@ pub fn run() {
     let runtime = ExecutionRuntime::new();
     let runtime_arc = Arc::new(runtime.clone());
 
-    // Privacy & Onboarding Subsystems
-    let privacy_gate = Arc::new(PrivacyGate::new());
+    // Privacy & Onboarding Subsystems (shared process-wide PrivacyGate so UI toggles take effect immediately)
+    let privacy_gate = PrivacyGate::shared().clone();
     let onboarding_manager = Arc::new(OnboardingManager::new());
 
     // Model Management Subsystem
