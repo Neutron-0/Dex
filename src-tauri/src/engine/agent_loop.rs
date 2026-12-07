@@ -3,14 +3,15 @@
 //! Native Rust dynamic multi-turn execution loop with observation feedback,
 //! loop churn detection, and terminal natural language synthesis.
 
-use std::collections::VecDeque;
+use std::collections::{HashMap, VecDeque};
 use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tokio::sync::broadcast::Sender;
+use tokio::sync::RwLock;
 
 use super::events::ExecutionEvent;
-use super::llm::{contains_explicit_heavy_model_request, LlmClient, TaskIntensity};
+use super::llm::LlmClient;
 use super::state::{Execution, ExecutionPlan, ExecutionStep, ExecutionStatus, StepStatus};
 use crate::tools::{ToolOutput, ToolRegistry};
 
@@ -72,6 +73,7 @@ pub struct AgentTurnLoop {
     llm: LlmClient,
     event_tx: Sender<ExecutionEvent>,
     max_turns: usize,
+    active_executions: Option<Arc<RwLock<HashMap<String, Execution>>>>,
 }
 
 impl AgentTurnLoop {
@@ -89,7 +91,17 @@ impl AgentTurnLoop {
             llm,
             event_tx,
             max_turns: 15,
+            active_executions: None,
         }
+    }
+
+    /// Bind active executions map to synchronize live steps and detect real-time cancellation
+    pub fn with_active_executions(
+        mut self,
+        active_executions: Arc<RwLock<HashMap<String, Execution>>>,
+    ) -> Self {
+        self.active_executions = Some(active_executions);
+        self
     }
 
     /// Run the iterative ReAct loop until goal completion or budget exhaustion
@@ -111,11 +123,13 @@ impl AgentTurnLoop {
             "content": format!("User Goal: {}", self.goal)
         }));
 
-        let intensity = if contains_explicit_heavy_model_request(&self.goal) {
-            TaskIntensity::Heavy
-        } else {
-            TaskIntensity::Light
-        };
+        let settings = crate::state::settings::load_settings();
+        let laya_engine = crate::engine::LayaEngine::new(
+            &settings.laya_endpoint,
+            settings.laya_enabled,
+            settings.laya_confidence_threshold,
+        );
+        let intensity = crate::engine::llm::evaluate_intensity_with_laya(&self.goal, &laya_engine).await;
 
         let mut turn_count = 0;
         let mut final_answer_str = String::new();
@@ -123,8 +137,18 @@ impl AgentTurnLoop {
         while turn_count < self.max_turns {
             turn_count += 1;
 
-            // Check if cancelled
-            if execution.status == ExecutionStatus::Cancelled {
+            // Check if cancelled in execution or in shared active executions
+            let is_cancelled = if execution.status == ExecutionStatus::Cancelled {
+                true
+            } else if let Some(ref active_map) = self.active_executions {
+                let active = active_map.read().await;
+                active.get(&self.execution_id).map(|e| e.status == ExecutionStatus::Cancelled).unwrap_or(false)
+            } else {
+                false
+            };
+
+            if is_cancelled {
+                execution.status = ExecutionStatus::Cancelled;
                 return Err("Execution was cancelled by user".to_string());
             }
 
@@ -132,15 +156,21 @@ impl AgentTurnLoop {
             let llm_output = match self.llm.complete_messages_with_intensity(&messages, intensity).await {
                 Ok(out) => out,
                 Err(e) => {
-                    let err_msg = format!("LLM completion failed at turn {}: {}", turn_count, e);
+                    let friendly_err = if e.contains("401") || e.to_lowercase().contains("invalid api key") || e.to_lowercase().contains("unauthorized") {
+                        format!("Authentication failed with {} (401 Unauthorized). Please verify your API key in Settings.", self.llm.provider)
+                    } else if e.contains("429") || e.to_lowercase().contains("rate limit") {
+                        format!("Rate limit reached for {} (429 Too Many Requests). Please wait a moment or switch models in Settings.", self.llm.provider)
+                    } else {
+                        format!("AI provider request failed at turn {}: {}", turn_count, e)
+                    };
                     let _ = self.event_tx.send(ExecutionEvent::StepFailed {
                         execution_id: self.execution_id.clone(),
                         step_id: uuid::Uuid::new_v4().to_string(),
                         step_number: turn_count,
-                        error: err_msg.clone(),
+                        error: friendly_err.clone(),
                         timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
                     });
-                    return Err(err_msg);
+                    return Err(friendly_err);
                 }
             };
 
@@ -172,6 +202,13 @@ impl AgentTurnLoop {
                     step.observation_summary = Some(text.clone());
                     step.completed_at_ms = Some(now_ms);
                     execution.steps.push(step);
+                    if let Some(ref active_map) = self.active_executions {
+                        let mut active = active_map.write().await;
+                        if let Some(e) = active.get_mut(&self.execution_id) {
+                            e.steps = execution.steps.clone();
+                            e.final_answer = Some(text.clone());
+                        }
+                    }
 
                     final_answer_str = text;
                     break;
@@ -303,6 +340,23 @@ impl AgentTurnLoop {
                     };
 
                     execution.steps.push(step);
+                    if let Some(ref active_map) = self.active_executions {
+                        let mut active = active_map.write().await;
+                        if let Some(e) = active.get_mut(&self.execution_id) {
+                            e.steps = execution.steps.clone();
+                        }
+                    }
+
+                    // Truncate observation to prevent context window exhaustion
+                    let truncated_observation = if observation_text.len() > 3000 {
+                        format!(
+                            "{}... [Truncated {} characters to preserve context limit]",
+                            &observation_text[..3000],
+                            observation_text.len() - 3000
+                        )
+                    } else {
+                        observation_text.clone()
+                    };
 
                     // FEED OBSERVATION BACK TO MODEL
                     // We append the assistant's previous call and the user/system observation
@@ -313,8 +367,20 @@ impl AgentTurnLoop {
 
                     messages.push(json!({
                         "role": "user",
-                        "content": format!("Observation: {}", observation_text)
+                        "content": format!("Observation: {}", truncated_observation)
                     }));
+
+                    // Sliding window context management: keep system prompt [0] + user goal [1] + summary marker + last 8 turns
+                    if messages.len() > 12 {
+                        let mut pruned = vec![messages[0].clone(), messages[1].clone()];
+                        pruned.push(json!({
+                            "role": "system",
+                            "content": "[Context pruned: previous turns condensed to preserve context window]"
+                        }));
+                        let tail_start = messages.len().saturating_sub(8);
+                        pruned.extend_from_slice(&messages[tail_start..]);
+                        messages = pruned;
+                    }
                 }
             }
         }
@@ -370,7 +436,7 @@ impl AgentTurnLoop {
              3. VISUAL SCREEN PERCEPTION: To locate specific buttons or text visually on screen (e.g. 'play button', 'search box'), call 'vlm_visual_ground' with {{\"target_description\": \"...\"}} or 'computer' with {{\"action\": \"screenshot\"}}. Use the returned coordinates to click using 'computer' with {{\"action\": \"left_click\", \"coordinate\": [x, y]}}.\n\
              4. WEB SEARCH & RESEARCH: ONLY use 'web_search' or 'deep_research' when the user explicitly asks to look up information online or research a topic. NEVER use web search to perform local desktop actions.\n\
              5. MULTI-APP ORCHESTRATION: To shuttle between Antigravity, ChatGPT, Spotify, and VS Code, use 'multi_app_orchestrator' with 'switch_app', 'copy_selection', or 'paste_text'.\n\
-             6. CONVERSATIONAL VS COMMAND INTENT: If the user is asking a general informational question, answer it directly in 'final_answer'. If the user gives a command, execute the relevant tool first.",
+             6. CONVERSATIONAL VS OS ACTUATION: If the user is asking a general question, coding question, explanation, greeting, or fact query (e.g. 'explain async in Rust', 'write a python snippet', 'who created Linux', 'hello'), immediately provide your complete, detailed Markdown response in 'final_answer' on turn 1! Do NOT call tools or search the web unless explicitly requested. If the user gives a desktop command, execute the relevant tool first.",
             tools_desc
         )
     }

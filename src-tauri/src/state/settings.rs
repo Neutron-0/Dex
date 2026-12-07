@@ -38,6 +38,24 @@ pub struct AppSettings {
     pub voice_language: String,
     pub hotkey: String,
     pub voice_hotkey: String,
+    #[serde(default = "default_laya_enabled")]
+    pub laya_enabled: bool,
+    #[serde(default = "default_laya_endpoint")]
+    pub laya_endpoint: String,
+    #[serde(default = "default_laya_threshold")]
+    pub laya_confidence_threshold: f32,
+}
+
+fn default_laya_enabled() -> bool {
+    true
+}
+
+fn default_laya_endpoint() -> String {
+    "http://127.0.0.1:8000/api/decide".to_string()
+}
+
+fn default_laya_threshold() -> f32 {
+    0.80
 }
 
 impl Default for AppSettings {
@@ -124,6 +142,9 @@ impl Default for AppSettings {
             voice_language: "en-us".to_string(),
             hotkey: "Ctrl+Shift+D".to_string(),
             voice_hotkey: "Ctrl+Shift+V".to_string(),
+            laya_enabled: true,
+            laya_endpoint: default_laya_endpoint(),
+            laya_confidence_threshold: default_laya_threshold(),
         }
     }
 }

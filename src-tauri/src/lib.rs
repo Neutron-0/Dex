@@ -221,8 +221,12 @@ pub fn run() {
                         guard.poll_toggle_silence()
                     };
                     if should_stop {
-                        let mut guard = voice_ticker_handle.lock().await;
-                        let _ = guard.stop_session().await;
+                        let ticker_clone = voice_ticker_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let mut guard = ticker_clone.lock().await;
+                            let _ = guard.stop_session().await;
+                        });
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                     }
                 }
             });
@@ -282,10 +286,18 @@ pub fn run() {
                 let _ = overlay_win.set_ignore_cursor_events(true);
             }
 
-            // 2. Register Global Hotkeys (F8: Dictation, F9: Assistant)
-            // Register both bare function keys (F8, F9) and universal modifier fallbacks (Alt+V, Alt+A)
+            // Auto-display dashboard if first-run / onboarding not yet completed
+            if !onboarding_manager.get_status().is_completed {
+                if let Some(main_win) = app.get_webview_window("main") {
+                    let _ = main_win.show();
+                    let _ = main_win.set_focus();
+                }
+            }
+
+            // 2. Register Global Hotkeys (F8: Dictation, F9: Assistant, Ctrl+Shift+D: Dashboard Toggle)
             let app_handle_f8 = app.handle().clone();
             let app_handle_f9 = app.handle().clone();
+            let app_handle_dashboard = app.handle().clone();
 
             for key in &["F8", "Alt+V"] {
                 if let Ok(sc) = key.parse::<Shortcut>() {
@@ -309,6 +321,24 @@ pub fn run() {
                 }
             }
 
+            if let Ok(sc) = "Ctrl+Shift+D".parse::<Shortcut>() {
+                let handle = app_handle_dashboard.clone();
+                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        if let Some(win) = handle.get_webview_window("main") {
+                            if let Ok(visible) = win.is_visible() {
+                                if visible {
+                                    let _ = win.hide();
+                                } else {
+                                    let _ = win.show();
+                                    let _ = win.set_focus();
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -321,6 +351,8 @@ pub fn run() {
             commands::settings::get_app_settings,
             commands::settings::save_app_settings,
             commands::settings::test_llm_connection,
+            commands::settings::test_laya_connection,
+            commands::settings::evaluate_laya_decision,
             commands::system::get_system_stats,
             commands::system::list_desktop_windows,
             commands::system::show_main_window,

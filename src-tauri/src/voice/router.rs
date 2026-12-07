@@ -614,4 +614,112 @@ impl VoiceRouter {
             _ => target.to_string(),
         }
     }
+
+    /// 3-Tier Hybrid Routing: Regex (<0.05ms) -> Laya System 1 Decision Engine (~25ms) -> ReAct LLM Planner
+    pub async fn route_with_laya(
+        transcript: &str,
+        laya_engine: &crate::engine::LayaEngine,
+    ) -> RoutingDecision {
+        let initial_decision = Self::route(transcript);
+        match initial_decision {
+            RoutingDecision::Deterministic { .. } => initial_decision,
+            RoutingDecision::ExecutionEngine { prompt } => {
+                let raw = prompt.trim();
+                let lower = raw.to_lowercase();
+
+                // Respect compound or explicit meta questions
+                if Self::is_compound_utterance(&lower) || Self::is_meta_or_explanatory_question(&lower) {
+                    return RoutingDecision::ExecutionEngine { prompt: prompt.clone() };
+                }
+
+                // Query Laya System 1 Decision Engine
+                if let Some((intent, confidence)) = laya_engine.classify_voice_intent(raw).await {
+                    match intent.as_str() {
+                        "snap_window" => {
+                            let direction = if lower.contains("left") {
+                                "left"
+                            } else if lower.contains("right") {
+                                "right"
+                            } else if lower.contains("top") || lower.contains("up") {
+                                "top"
+                            } else if lower.contains("bottom") || lower.contains("down") {
+                                "bottom"
+                            } else if lower.contains("max") {
+                                "maximize"
+                            } else if lower.contains("min") {
+                                "minimize"
+                            } else {
+                                "left"
+                            };
+                            return RoutingDecision::Deterministic {
+                                action: DeterministicAction::SnapWindow {
+                                    direction: direction.to_string(),
+                                },
+                                confirmation_message: format!("Snapping window to {} (Laya: {:.0}%).", direction, confidence * 100.0),
+                            };
+                        }
+                        "system_stats" => {
+                            return RoutingDecision::Deterministic {
+                                action: DeterministicAction::GetSystemStats,
+                                confirmation_message: format!("Gathering system stats (Laya: {:.0}%).", confidence * 100.0),
+                            };
+                        }
+                        "take_screenshot" => {
+                            return RoutingDecision::Deterministic {
+                                action: DeterministicAction::TakeScreenshot,
+                                confirmation_message: format!("Capturing screenshot (Laya: {:.0}%).", confidence * 100.0),
+                            };
+                        }
+                        "control_hardware" => {
+                            if lower.contains("mute") {
+                                return RoutingDecision::Deterministic {
+                                    action: DeterministicAction::ControlHardware {
+                                        setting: "volume".to_string(),
+                                        action: "mute".to_string(),
+                                        value: None,
+                                    },
+                                    confirmation_message: "Muting audio.".to_string(),
+                                };
+                            } else if lower.contains("up") || lower.contains("louder") {
+                                return RoutingDecision::Deterministic {
+                                    action: DeterministicAction::ControlHardware {
+                                        setting: "volume".to_string(),
+                                        action: "up".to_string(),
+                                        value: None,
+                                    },
+                                    confirmation_message: "Increasing volume.".to_string(),
+                                };
+                            } else if lower.contains("down") || lower.contains("quieter") {
+                                return RoutingDecision::Deterministic {
+                                    action: DeterministicAction::ControlHardware {
+                                        setting: "volume".to_string(),
+                                        action: "down".to_string(),
+                                        value: None,
+                                    },
+                                    confirmation_message: "Decreasing volume.".to_string(),
+                                };
+                            }
+                        }
+                        "deep_research" => {
+                            let topic = raw
+                                .trim_start_matches("research")
+                                .trim_start_matches("deep research")
+                                .trim_start_matches("investigate")
+                                .trim()
+                                .to_string();
+                            if !topic.is_empty() {
+                                return RoutingDecision::Deterministic {
+                                    action: DeterministicAction::DeepResearch { topic: topic.clone() },
+                                    confirmation_message: format!("Initiating autonomous deep research on '{}' (Laya: {:.0}%)...", topic, confidence * 100.0),
+                                };
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+
+                RoutingDecision::ExecutionEngine { prompt }
+            }
+        }
+    }
 }

@@ -256,6 +256,19 @@ pub fn contains_explicit_heavy_model_request(prompt: &str) -> bool {
         || lower.contains("with llama")
 }
 
+/// Evaluates task intensity dynamically using Laya System 1 decision engine
+pub async fn evaluate_intensity_with_laya(prompt: &str, laya_engine: &crate::engine::LayaEngine) -> TaskIntensity {
+    if contains_explicit_heavy_model_request(prompt) {
+        return TaskIntensity::Heavy;
+    }
+    let (is_heavy, conf) = laya_engine.evaluate_task_intensity(prompt).await;
+    if is_heavy && conf >= 0.75 {
+        TaskIntensity::Heavy
+    } else {
+        TaskIntensity::Light
+    }
+}
+
 impl LlmClient {
     /// Query the LLM to generate a structured execution plan for a goal
     pub async fn generate_plan(

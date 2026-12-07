@@ -20,7 +20,7 @@ import { useExecutionStore } from '../../stores/executionStore';
 import { useChatStore } from '../../stores/chatStore';
 import { ttsService } from '../../services/ttsService';
 import { webSpeechService } from '../../services/webSpeechService';
-import { safeInvoke } from '../../services/tauriBridge';
+import { safeInvoke, isTauri } from '../../services/tauriBridge';
 
 export const FloatingWidget: React.FC = () => {
   const { mood, interact } = usePetStore();
@@ -73,6 +73,8 @@ export const FloatingWidget: React.FC = () => {
   const { startExecution } = useExecutionStore();
 
   useEffect(() => {
+    if (isTauri()) return; // Native Tauri uses cpal / Vosk / Whisper pipeline
+
     const unsubSpeech = webSpeechService.onTranscript((transcript, isFinal) => {
       setBubbleText(transcript);
       setShowBubble(true);
@@ -105,14 +107,14 @@ export const FloatingWidget: React.FC = () => {
     interact();
     if (isListening) {
       await stopDictation();
-      webSpeechService.stopListening();
+      if (!isTauri()) webSpeechService.stopListening();
     } else {
       if (activeMode === 'assistant') {
         await startAssistant('toggle');
       } else {
         await startDictation('toggle');
       }
-      if (webSpeechService.isSupported()) {
+      if (!isTauri() && webSpeechService.isSupported()) {
         webSpeechService.startListening();
       }
     }
@@ -122,14 +124,14 @@ export const FloatingWidget: React.FC = () => {
     e.stopPropagation();
     if (isListening) {
       await stopDictation();
-      webSpeechService.stopListening();
+      if (!isTauri()) webSpeechService.stopListening();
     } else {
       if (activeMode === 'assistant') {
         await startAssistant('toggle');
       } else {
         await startDictation('toggle');
       }
-      if (webSpeechService.isSupported()) {
+      if (!isTauri() && webSpeechService.isSupported()) {
         webSpeechService.startListening();
       }
     }

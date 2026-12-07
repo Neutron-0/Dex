@@ -553,8 +553,15 @@ impl SkillManager {
         };
 
         if let Some(args) = extra_args {
-            if !args.trim().is_empty() {
-                cmd.arg(args);
+            let trimmed = args.trim();
+            if !trimmed.is_empty() {
+                // Ensure no command chaining injection tokens when passing extra arguments
+                let sanitized = trimmed
+                    .replace(';', " ")
+                    .replace('&', " ")
+                    .replace('|', " ")
+                    .replace('`', "");
+                cmd.arg(sanitized);
             }
         }
 
@@ -664,6 +671,19 @@ impl SkillManager {
             intent.to_lowercase(),
             format!("dex {}", intent.to_lowercase()),
         ];
+
+        // Safety guard: Reject potentially destructive commands before host test execution
+        let lower_code = script_code.to_lowercase();
+        let destructive_patterns = [
+            "format-volume", "format-partition", "remove-item -recurse c:\\",
+            "rm -rf /", "del /s /q c:\\", "stop-computer", "restart-computer",
+            "bcdedit", "diskpart",
+        ];
+        for pat in destructive_patterns {
+            if lower_code.contains(pat) {
+                return Err(format!("Self-engineering rejected script: potentially destructive pattern '{pat}' detected"));
+            }
+        }
 
         let mut learned = self.learn_new_skill(
             &test_name,

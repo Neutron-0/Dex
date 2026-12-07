@@ -9,6 +9,7 @@ import { ApprovalModal } from './ApprovalModal';
 import { ProactiveSuggestionsFeed } from '../proactive/ProactiveSuggestionsFeed';
 import { ttsService } from '../../services/ttsService';
 import { webSpeechService } from '../../services/webSpeechService';
+import { isTauri } from '../../services/tauriBridge';
 import {
   Send,
   Sparkles,
@@ -88,6 +89,8 @@ export const ChatView: React.FC = () => {
   const [isWebSpeechActive, setIsWebSpeechActive] = useState(false);
 
   useEffect(() => {
+    if (isTauri()) return;
+
     const unsubSpeech = webSpeechService.onTranscript((transcript, isFinal) => {
       setInputValue(transcript);
       if (isFinal) {
@@ -118,10 +121,10 @@ export const ChatView: React.FC = () => {
   const handleDictationToggle = () => {
     if (isDictationActive || isWebSpeechActive) {
       void stopDictation();
-      webSpeechService.stopListening();
+      if (!isTauri()) webSpeechService.stopListening();
     } else {
       void startDictation('toggle');
-      if (webSpeechService.isSupported()) {
+      if (!isTauri() && webSpeechService.isSupported()) {
         webSpeechService.startListening();
       }
     }
@@ -130,10 +133,10 @@ export const ChatView: React.FC = () => {
   const handleAssistantToggle = () => {
     if (isAssistantActive || isWebSpeechActive) {
       void stopDictation();
-      webSpeechService.stopListening();
+      if (!isTauri()) webSpeechService.stopListening();
     } else {
       void startAssistant('toggle');
-      if (webSpeechService.isSupported()) {
+      if (!isTauri() && webSpeechService.isSupported()) {
         webSpeechService.startListening();
       }
     }

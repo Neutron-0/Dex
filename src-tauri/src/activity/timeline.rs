@@ -7,12 +7,15 @@ use super::types::ActivityItem;
 use std::collections::VecDeque;
 use std::fs;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::RwLock;
 
 pub struct TimelineStore {
     max_capacity: usize,
     items: RwLock<VecDeque<ActivityItem>>,
     storage_path: Option<PathBuf>,
+    last_saved_ms: AtomicU64,
+    pending_count: AtomicUsize,
 }
 
 impl TimelineStore {
@@ -37,6 +40,8 @@ impl TimelineStore {
             max_capacity,
             items: RwLock::new(initial_items),
             storage_path,
+            last_saved_ms: AtomicU64::new(0),
+            pending_count: AtomicUsize::new(0),
         }
     }
 
@@ -56,8 +61,16 @@ impl TimelineStore {
             guard.pop_back();
         }
 
-        // Trigger asynchronous/eventual save
-        self.save_snapshot_locked(&guard);
+        // Debounce disk writes to at most once every 5 seconds or 20 events to avoid disk thrashing
+        let now = chrono::Utc::now().timestamp_millis() as u64;
+        let last = self.last_saved_ms.load(Ordering::Relaxed);
+        let count = self.pending_count.fetch_add(1, Ordering::Relaxed);
+
+        if now.saturating_sub(last) >= 5000 || count >= 20 {
+            self.last_saved_ms.store(now, Ordering::Relaxed);
+            self.pending_count.store(0, Ordering::Relaxed);
+            self.save_snapshot_locked(&guard);
+        }
     }
 
     /// Get snapshot of recent activities (newest first).

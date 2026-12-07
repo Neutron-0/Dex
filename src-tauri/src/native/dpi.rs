@@ -32,6 +32,24 @@ impl DpiCoordinateNormalizer {
         (norm_x.clamp(0, 65535), norm_y.clamp(0, 65535))
     }
 
+    /// Normalize physical pixel coordinate across multi-monitor virtual desktop bounds (including negative coords)
+    pub fn normalize_to_virtual_desktop(
+        pixel_x: i32,
+        pixel_y: i32,
+        v_left: i32,
+        v_top: i32,
+        v_width: i32,
+        v_height: i32,
+    ) -> (i32, i32) {
+        let w = if v_width <= 0 { 1920 } else { v_width };
+        let h = if v_height <= 0 { 1080 } else { v_height };
+
+        let norm_x = (((pixel_x - v_left) as f64 * 65535.0) / w as f64).round() as i32;
+        let norm_y = (((pixel_y - v_top) as f64 * 65535.0) / h as f64).round() as i32;
+
+        (norm_x.clamp(0, 65535), norm_y.clamp(0, 65535))
+    }
+
     /// Apply monitor scale factor to physical pixel measurements
     pub fn scale_bounds(
         rect: (i32, i32, i32, i32),

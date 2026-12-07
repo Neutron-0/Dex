@@ -58,6 +58,14 @@ impl Database {
     fn init_schema(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
 
+        // Configure WAL mode, synchronous normal, and busy timeout for resilient concurrent access
+        let _ = conn.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA busy_timeout = 5000;
+             PRAGMA foreign_keys = ON;"
+        );
+
         // 1. Generic Key-Value table for serialized configs
         conn.execute(
             "CREATE TABLE IF NOT EXISTS kv_store (

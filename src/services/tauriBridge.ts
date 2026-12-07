@@ -442,6 +442,23 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'read_skill_code':
       return 'rundll32.exe user32.dll,LockWorkStation' as unknown as T;
 
+    case 'get_skill': {
+      const skillId = (args.skillId as string) || (args.skill_id as string) || 'lock_pc';
+      return {
+        id: skillId,
+        name: skillId.replace(/_/g, ' ').toUpperCase(),
+        description: `Executable automation skill for ${skillId}`,
+        triggers: [skillId.replace(/_/g, ' ')],
+        script_path: `skills/presets/${skillId}.ps1`,
+        script_type: 'powershell',
+        created_by: 'system',
+        created_at_ms: Date.now(),
+        last_executed_ms: Date.now(),
+        execution_count: 1,
+        is_favorite: true,
+      } as unknown as T;
+    }
+
     case 'learn_new_skill':
     case 'self_engineer_skill':
       return {
@@ -461,6 +478,17 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'speak_native_tts':
     case 'stop_native_tts':
       return undefined as unknown as T;
+
+    case 'test_laya_connection':
+      return 'Laya Decision Engine operational (Browser Mock)' as unknown as T;
+
+    case 'evaluate_laya_decision':
+      return {
+        intent: 'snap_window',
+        confidence: 0.92,
+        is_confident: true,
+        source: 'laya_system_1_mock'
+      } as unknown as T;
 
     case 'list_native_voices':
       return [

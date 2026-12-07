@@ -6,7 +6,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader, Write};
+use std::io::{Read, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex, RwLock};
 use std::time::Instant;
@@ -80,10 +80,17 @@ impl TerminalSession {
         }
     }
 
-    /// Terminate process session
+    /// Terminate process session and all spawned child processes
     pub fn kill(&self) {
         let mut child_lock = self.child.lock().unwrap();
         if let Some(ref mut c) = *child_lock {
+            let pid = c.id();
+            #[cfg(target_os = "windows")]
+            {
+                let _ = Command::new("taskkill")
+                    .args(["/PID", &pid.to_string(), "/T", "/F"])
+                    .output();
+            }
             let _ = c.kill();
         }
         *child_lock = None;
@@ -181,13 +188,66 @@ impl ConPtyManager {
             if let Some(stdout) = child.stdout.take() {
                 let sb_clone = session.scrollback.clone();
                 std::thread::spawn(move || {
-                    let reader = BufReader::new(stdout);
-                    for line in reader.lines().map_while(Result::ok) {
-                        let clean = strip_ansi(&line);
-                        if !clean.trim().is_empty() {
-                            let mut buf = sb_clone.write().unwrap();
-                            buf.push(clean);
+                    let mut reader = stdout;
+                    let mut buf = [0u8; 1024];
+                    let mut line_acc = String::new();
+                    while let Ok(n) = reader.read(&mut buf) {
+                        if n == 0 {
+                            break;
                         }
+                        let chunk = String::from_utf8_lossy(&buf[..n]);
+                        line_acc.push_str(&chunk);
+                        while let Some(pos) = line_acc.find('\n') {
+                            let line = line_acc[..pos].trim_end_matches('\r').to_string();
+                            line_acc = line_acc[pos + 1..].to_string();
+                            let clean = strip_ansi(&line);
+                            if !clean.trim().is_empty() {
+                                let mut b = sb_clone.write().unwrap();
+                                b.push(clean);
+                            }
+                        }
+                        let prompt_candidate = line_acc.trim();
+                        if !prompt_candidate.is_empty() && (prompt_candidate.ends_with(':') || prompt_candidate.ends_with('?') || prompt_candidate.ends_with('>')) {
+                            let clean = strip_ansi(prompt_candidate);
+                            let mut b = sb_clone.write().unwrap();
+                            b.push(clean);
+                            line_acc.clear();
+                        }
+                    }
+                    if !line_acc.trim().is_empty() {
+                        let clean = strip_ansi(&line_acc);
+                        let mut b = sb_clone.write().unwrap();
+                        b.push(clean);
+                    }
+                });
+            }
+
+            if let Some(stderr) = child.stderr.take() {
+                let sb_clone = session.scrollback.clone();
+                std::thread::spawn(move || {
+                    let mut reader = stderr;
+                    let mut buf = [0u8; 1024];
+                    let mut line_acc = String::new();
+                    while let Ok(n) = reader.read(&mut buf) {
+                        if n == 0 {
+                            break;
+                        }
+                        let chunk = String::from_utf8_lossy(&buf[..n]);
+                        line_acc.push_str(&chunk);
+                        while let Some(pos) = line_acc.find('\n') {
+                            let line = line_acc[..pos].trim_end_matches('\r').to_string();
+                            line_acc = line_acc[pos + 1..].to_string();
+                            let clean = strip_ansi(&line);
+                            if !clean.trim().is_empty() {
+                                let mut b = sb_clone.write().unwrap();
+                                b.push(format!("[stderr] {}", clean));
+                            }
+                        }
+                    }
+                    if !line_acc.trim().is_empty() {
+                        let clean = strip_ansi(&line_acc);
+                        let mut b = sb_clone.write().unwrap();
+                        b.push(format!("[stderr] {}", clean));
                     }
                 });
             }

@@ -75,13 +75,53 @@ impl LocalBridgeServer {
                         let runtime = self.runtime.clone();
                         let token = self.auth_token.clone();
                         tokio::spawn(async move {
-                            let mut buffer = [0u8; 8192];
-                            let n = match socket.read(&mut buffer).await {
-                                Ok(n) if n > 0 => n,
-                                _ => return,
-                            };
+                            let mut req_bytes = Vec::new();
+                            let mut temp_buf = [0u8; 4096];
+                            let mut content_length: Option<usize> = None;
+                            let mut header_len = 0;
 
-                            let req_str = String::from_utf8_lossy(&buffer[..n]);
+                            loop {
+                                let n = match socket.read(&mut temp_buf).await {
+                                    Ok(n) if n > 0 => n,
+                                    _ => break,
+                                };
+                                req_bytes.extend_from_slice(&temp_buf[..n]);
+
+                                if content_length.is_none() {
+                                    if let Some(pos) = req_bytes.windows(4).position(|w| w == b"\r\n\r\n") {
+                                        header_len = pos + 4;
+                                        let headers_str = String::from_utf8_lossy(&req_bytes[..pos]);
+                                        for line in headers_str.lines() {
+                                            if let Some((k, v)) = line.split_once(':') {
+                                                if k.trim().eq_ignore_ascii_case("content-length") {
+                                                    if let Ok(cl) = v.trim().parse::<usize>() {
+                                                        content_length = Some(cl);
+                                                    }
+                                                }
+                                            }
+                                        }
+                                        if content_length.is_none() {
+                                            content_length = Some(0);
+                                        }
+                                    }
+                                }
+
+                                if let Some(cl) = content_length {
+                                    if req_bytes.len() >= header_len + cl {
+                                        break;
+                                    }
+                                }
+
+                                if req_bytes.len() >= 524288 { // 512KB max payload limit
+                                    break;
+                                }
+                            }
+
+                            if req_bytes.is_empty() {
+                                return;
+                            }
+
+                            let req_str = String::from_utf8_lossy(&req_bytes);
                             let (status, allowed_origin, body) = handle_request(&req_str, &runtime, &token).await;
 
                             let cors_headers = if let Some(ref o) = allowed_origin {
@@ -94,7 +134,7 @@ impl LocalBridgeServer {
                             };
 
                             let response = format!(
-                                "HTTP/1.1 {}\r\nContent-Type: application/json\r\n{}Content-Length: {}\r\n\r\n{}",
+                                "HTTP/1.1 {}\r\nContent-Type: application/json\r\nConnection: close\r\n{}Content-Length: {}\r\n\r\n{}",
                                 status,
                                 cors_headers,
                                 body.len(),
@@ -102,6 +142,7 @@ impl LocalBridgeServer {
                             );
 
                             let _ = socket.write_all(response.as_bytes()).await;
+                            let _ = socket.shutdown().await;
                         });
                     }
                 });

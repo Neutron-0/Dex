@@ -45,6 +45,7 @@ pub struct VoicePipeline {
     vad_threshold_db: f32,
     hangover_ms: u32,
     last_injected_len: usize,
+    laya_engine: Arc<crate::engine::LayaEngine>,
 }
 
 impl VoicePipeline {
@@ -55,6 +56,13 @@ impl VoicePipeline {
     ) -> (Self, broadcast::Receiver<VoiceEvent>) {
         let (event_tx, rx) = broadcast::channel(128);
         let recorder = AudioCaptureHandle::new(None).ok();
+
+        let settings = crate::state::settings::load_settings();
+        let laya_engine = Arc::new(crate::engine::LayaEngine::new(
+            &settings.laya_endpoint,
+            settings.laya_enabled,
+            settings.laya_confidence_threshold,
+        ));
 
         let pipeline = Self {
             recorder,
@@ -74,6 +82,7 @@ impl VoicePipeline {
             vad_threshold_db,
             hangover_ms,
             last_injected_len: 0,
+            laya_engine,
         };
 
         (pipeline, rx)
@@ -82,6 +91,10 @@ impl VoicePipeline {
     pub fn set_runtime(&mut self, runtime: Arc<ExecutionRuntime>) {
         self.tools = runtime.get_tool_registry();
         self.runtime = Some(runtime);
+    }
+
+    pub fn set_laya_engine(&mut self, laya: Arc<crate::engine::LayaEngine>) {
+        self.laya_engine = laya;
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<VoiceEvent> {
@@ -148,6 +161,10 @@ impl VoicePipeline {
         if let (Some(ref mut recorder), Some(ref mut detector)) =
             (&mut self.recorder, &mut self.silence_detector)
         {
+            if recorder.is_stream_dead() {
+                eprintln!("[VoicePipeline] Audio capture stream disconnected or died; finalizing session.");
+                return true;
+            }
             let chunk = recorder.drain_new();
             if !chunk.is_empty() {
                 let (db, level) = recorder.get_live_level();
@@ -263,7 +280,7 @@ impl VoicePipeline {
         if session_type == VoiceSessionType::Assistant {
             *self.current_state.lock().unwrap() = VoiceState::Routing;
             let route_start = Instant::now();
-            let routing = VoiceRouter::route(&transcript.text);
+            let routing = VoiceRouter::route_with_laya(&transcript.text, &self.laya_engine).await;
 
             match routing {
                 RoutingDecision::Deterministic {

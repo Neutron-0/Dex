@@ -34,6 +34,16 @@ export interface AppSettings {
   voice_language: string;
   hotkey: string;
   voice_hotkey: string;
+  laya_enabled?: boolean;
+  laya_endpoint?: string;
+  laya_confidence_threshold?: number;
+}
+
+export interface LayaDecisionResult {
+  intent: string;
+  confidence: number;
+  is_confident: boolean;
+  source: string;
 }
 
 export interface WindowInfo {

@@ -120,12 +120,13 @@ pub struct AudioCaptureHandle {
     cmd_tx: Sender<AudioCommand>,
     shared: Arc<Mutex<SharedAudioBuffer>>,
     recording: Arc<AtomicBool>,
+    stream_dead: Arc<AtomicBool>,
 }
 
 impl AudioCaptureHandle {
     pub fn new(device_needle: Option<String>) -> Result<Self, String> {
         let (cmd_tx, cmd_rx) = channel::<AudioCommand>();
-        let (init_tx, init_rx) = channel::<Result<Arc<Mutex<SharedAudioBuffer>>, String>>();
+        let (init_tx, init_rx) = channel::<Result<(Arc<Mutex<SharedAudioBuffer>>, Arc<AtomicBool>), String>>();
 
         let recording = Arc::new(AtomicBool::new(false));
         let recording_thread = Arc::clone(&recording);
@@ -137,7 +138,7 @@ impl AudioCaptureHandle {
             })
             .map_err(|e| format!("Failed to spawn audio worker thread: {e}"))?;
 
-        let shared = init_rx
+        let (shared, stream_dead) = init_rx
             .recv()
             .map_err(|e| format!("Failed to initialize audio capture worker: {e}"))??;
 
@@ -145,7 +146,12 @@ impl AudioCaptureHandle {
             cmd_tx,
             shared,
             recording,
+            stream_dead,
         })
+    }
+
+    pub fn is_stream_dead(&self) -> bool {
+        self.stream_dead.load(Ordering::Relaxed)
     }
 
     pub fn start(&self) -> Result<(), String> {
@@ -200,7 +206,7 @@ impl Drop for AudioCaptureHandle {
 fn run_audio_worker(
     device_needle: Option<String>,
     recording: Arc<AtomicBool>,
-    init_tx: Sender<Result<Arc<Mutex<SharedAudioBuffer>>, String>>,
+    init_tx: Sender<Result<(Arc<Mutex<SharedAudioBuffer>>, Arc<AtomicBool>), String>>,
     cmd_rx: Receiver<AudioCommand>,
 ) {
     let host = cpal::default_host();
@@ -280,7 +286,7 @@ fn run_audio_worker(
     };
 
     let _ = stream.pause();
-    let _ = init_tx.send(Ok(Arc::clone(&shared)));
+    let _ = init_tx.send(Ok((Arc::clone(&shared), Arc::clone(&stream_dead))));
 
     while let Ok(cmd) = cmd_rx.recv() {
         match cmd {
