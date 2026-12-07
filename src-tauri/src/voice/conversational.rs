@@ -25,6 +25,8 @@ pub struct ConversationalSessionManager {
     is_speaking: Arc<AtomicBool>,
     last_turn_time: std::sync::Mutex<Instant>,
     follow_up_timeout: Duration,
+    active_task_id: std::sync::Mutex<Option<String>>,
+    last_goal: std::sync::Mutex<Option<String>>,
 }
 
 impl ConversationalSessionManager {
@@ -34,7 +36,28 @@ impl ConversationalSessionManager {
             is_speaking: Arc::new(AtomicBool::new(false)),
             last_turn_time: std::sync::Mutex::new(Instant::now()),
             follow_up_timeout: Duration::from_secs(follow_up_timeout_secs),
+            active_task_id: std::sync::Mutex::new(None),
+            last_goal: std::sync::Mutex::new(None),
         }
+    }
+
+    pub fn bind_task_context(&self, task_id: Option<String>, goal: Option<String>) {
+        *self.active_task_id.lock().unwrap() = task_id;
+        *self.last_goal.lock().unwrap() = goal;
+    }
+
+    /// Barge-in interruption that stops speaking state and preserves active task context.
+    pub fn interrupt_and_preserve_context(
+        &self,
+        new_instruction: Option<&str>,
+    ) -> (bool, Option<String>, Option<String>) {
+        let was_speaking = self.handle_user_speech_start();
+        let task_id = self.active_task_id.lock().unwrap().clone();
+        let prev_goal = self.last_goal.lock().unwrap().clone();
+        if let Some(instr) = new_instruction {
+            *self.last_goal.lock().unwrap() = Some(instr.to_string());
+        }
+        (was_speaking, task_id, prev_goal)
     }
 
     pub fn get_state(&self) -> ConversationalState {

@@ -701,6 +701,48 @@ impl VoicePipeline {
                     Err(e) => Ok(format!("Failed to self-engineer skill: {e}")),
                 }
             }
+            DeterministicAction::TaskContinuity { directive, instruction } => {
+                use crate::voice::router::ContinuityDirective;
+                match directive {
+                    ContinuityDirective::StopOrPause => {
+                        if let Some(ref runtime) = self.runtime {
+                            let active = runtime.get_history(1).await;
+                            if let Some(latest) = active.first() {
+                                let _ = runtime.cancel_execution(&latest.id).await;
+                            }
+                        }
+                        Ok("Stopped active operation.".to_string())
+                    }
+                    ContinuityDirective::SwitchWindow => {
+                        let _ = crate::native::win32::send_hotkey("Alt+Tab");
+                        Ok("Switched to the other window.".to_string())
+                    }
+                    ContinuityDirective::ExplainCurrentAction => {
+                        if let Some(ref runtime) = self.runtime {
+                            let active = runtime.get_history(1).await;
+                            if let Some(latest) = active.first() {
+                                return Ok(format!(
+                                    "Current task '{}' is {:?} ({} steps).",
+                                    latest.goal, latest.status, latest.step_count
+                                ));
+                            }
+                        }
+                        Ok("No active task is currently running.".to_string())
+                    }
+                    ContinuityDirective::UndoLastAction => {
+                        let _ = crate::native::win32::send_hotkey("Ctrl+Z");
+                        Ok("Sent undo shortcut (Ctrl+Z).".to_string())
+                    }
+                    ContinuityDirective::ModifyLastAction | ContinuityDirective::ResumeOrContinue => {
+                        if let Some(ref runtime) = self.runtime {
+                            let exec_id = runtime.start_execution(instruction).await?;
+                            Ok(format!("Updated task dispatched (execution {})", exec_id))
+                        } else {
+                            Ok("Execution runtime unavailable for task continuation.".to_string())
+                        }
+                    }
+                }
+            }
             DeterministicAction::Cancel => {
                 if let Some(ref runtime) = self.runtime {
                     let active = runtime.get_history(1).await;

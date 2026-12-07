@@ -8,6 +8,17 @@
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ContinuityDirective {
+    StopOrPause,
+    SwitchWindow,
+    ModifyLastAction,
+    ExplainCurrentAction,
+    ResumeOrContinue,
+    UndoLastAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "payload")]
 pub enum DeterministicAction {
     /// Open/launch or focus an application
@@ -42,6 +53,8 @@ pub enum DeterministicAction {
     ExecuteSkill { skill_id: String, skill_name: String },
     /// Self-engineering new skill from user instruction
     SelfEngineerSkill { intent: String, instruction: String },
+    /// Mid-task conversational continuity / modification directive
+    TaskContinuity { directive: ContinuityDirective, instruction: String },
     /// Cancel active voice/agent operation
     Cancel,
 }
@@ -72,6 +85,11 @@ impl VoiceRouter {
         // Clean leading and trailing politeness phrases
         let cleaned = Self::clean_utterance(raw);
         let lower = cleaned.to_lowercase();
+
+        // 0. MID-TASK CONTINUITY / INTERRUPTION DIRECTIVES
+        if let Some(decision) = Self::match_continuity_directive(raw, &lower) {
+            return decision;
+        }
 
         // 1. COMPOUND / CONDITIONAL INTENT CHECK
         // If utterance contains conjunctions or multi-part clauses, DO NOT match deterministically
@@ -480,6 +498,52 @@ impl VoiceRouter {
             }
         }
         None
+    }
+
+    /// Match mid-task conversational continuity and interruption directives
+    fn match_continuity_directive(raw: &str, lower: &str) -> Option<RoutingDecision> {
+        let stripped = lower.trim_end_matches(['.', '!', '?']).trim();
+
+        let directive = if matches!(
+            stripped,
+            "wait, don't do that"
+                | "wait don't do that"
+                | "don't do that"
+                | "stop doing that"
+                | "hold on"
+                | "wait"
+        ) {
+            Some((ContinuityDirective::StopOrPause, "Paused and cancelled active operation."))
+        } else if stripped == "use the other window" || stripped == "switch to the other window" {
+            Some((ContinuityDirective::SwitchWindow, "Switching to the previous window."))
+        } else if stripped.starts_with("actually, change that")
+            || stripped.starts_with("actually change that")
+            || stripped.starts_with("instead ")
+        {
+            Some((ContinuityDirective::ModifyLastAction, "Incorporating your updated instruction."))
+        } else if stripped == "explain what you're doing"
+            || stripped == "what are you doing"
+            || stripped == "explain what you are doing"
+        {
+            Some((ContinuityDirective::ExplainCurrentAction, "Explaining current execution state."))
+        } else if stripped == "continue" || stripped == "keep going" || stripped == "proceed" {
+            Some((ContinuityDirective::ResumeOrContinue, "Continuing task."))
+        } else if stripped == "undo that"
+            || stripped == "undo that if possible"
+            || stripped == "revert that"
+        {
+            Some((ContinuityDirective::UndoLastAction, "Attempting to undo last action."))
+        } else {
+            None
+        };
+
+        directive.map(|(dir, msg)| RoutingDecision::Deterministic {
+            action: DeterministicAction::TaskContinuity {
+                directive: dir,
+                instruction: raw.to_string(),
+            },
+            confirmation_message: msg.to_string(),
+        })
     }
 
     /// Clean leading and trailing courtesy phrases and punctuation from spoken input
