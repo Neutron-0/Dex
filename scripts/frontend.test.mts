@@ -56,3 +56,26 @@ test('useExecutionStore tracks execution lifecycle and approval resolution', asy
   await store.cancelExecution();
   assert.equal(useExecutionStore.getState().status, 'cancelled');
 });
+
+test('usePetStore synchronizes mood with ExecutionEvent lifecycle', async () => {
+  const { usePetStore } = await import('../src/stores/petStore.ts');
+  const store = usePetStore.getState();
+
+  store.processEvent({
+    type: 'ExecutionStarted',
+    payload: { execution_id: 'e1', goal: 'Test', timestamp_ms: 1 },
+  });
+  assert.equal(usePetStore.getState().mood, 'thinking');
+
+  store.processEvent({
+    type: 'ExecutionCompleted',
+    payload: { execution_id: 'e1', final_answer: 'Done', total_duration_ms: 10, timestamp_ms: 2 },
+  });
+  assert.equal(usePetStore.getState().mood, 'happy');
+
+  store.processEvent({
+    type: 'ExecutionFailed',
+    payload: { execution_id: 'e1', error: 'Boom', timestamp_ms: 3 },
+  });
+  assert.equal(usePetStore.getState().mood, 'error');
+});
