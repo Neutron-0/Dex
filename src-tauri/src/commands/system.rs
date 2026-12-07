@@ -40,11 +40,18 @@ pub fn list_desktop_windows() -> Vec<WindowInfo> {
     win32::list_windows()
 }
 
+fn restore_and_focus(win: &tauri::WebviewWindow) {
+    if win.is_minimized().unwrap_or(false) {
+        let _ = win.unminimize();
+    }
+    let _ = win.show();
+    let _ = win.set_focus();
+}
+
 #[tauri::command]
 pub fn show_main_window(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("main") {
-        let _ = win.show();
-        let _ = win.set_focus();
+        restore_and_focus(&win);
         Ok(())
     } else {
         Err("Main window not found".to_string())
@@ -64,12 +71,13 @@ pub fn hide_main_window(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn toggle_main_window(app: AppHandle) -> Result<bool, String> {
     if let Some(win) = app.get_webview_window("main") {
-        if win.is_visible().unwrap_or(false) {
+        let visible = win.is_visible().unwrap_or(false);
+        let minimized = win.is_minimized().unwrap_or(false);
+        if visible && !minimized {
             let _ = win.hide();
             Ok(false)
         } else {
-            let _ = win.show();
-            let _ = win.set_focus();
+            restore_and_focus(&win);
             Ok(true)
         }
     } else {
