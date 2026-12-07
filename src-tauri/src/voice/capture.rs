@@ -203,10 +203,12 @@ impl Drop for AudioCaptureHandle {
     }
 }
 
+type AudioInitResult = Result<(Arc<Mutex<SharedAudioBuffer>>, Arc<AtomicBool>), String>;
+
 fn run_audio_worker(
     device_needle: Option<String>,
     recording: Arc<AtomicBool>,
-    init_tx: Sender<Result<(Arc<Mutex<SharedAudioBuffer>>, Arc<AtomicBool>), String>>,
+    init_tx: Sender<AudioInitResult>,
     cmd_rx: Receiver<AudioCommand>,
 ) {
     let host = cpal::default_host();

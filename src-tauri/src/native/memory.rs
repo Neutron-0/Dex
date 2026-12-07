@@ -19,7 +19,7 @@ pub fn load_memories() -> HashMap<String, String> {
     let _guard = MEMORY_LOCK.lock().unwrap();
     
     // First try SQLite database
-    if let Ok(db) = Database::open_default() {
+    if let Some(db) = Database::shared() {
         let db_mems = db.list_memories();
         if !db_mems.is_empty() {
             return db_mems.into_iter().collect();
@@ -41,7 +41,7 @@ pub fn save_memories(map: &HashMap<String, String>) -> Result<(), String> {
     let _guard = MEMORY_LOCK.lock().unwrap();
     
     // Write to SQLite
-    if let Ok(db) = Database::open_default() {
+    if let Some(db) = Database::shared() {
         for (k, v) in map {
             let _ = db.set_memory(k, v);
         }
@@ -57,7 +57,7 @@ pub fn save_memories(map: &HashMap<String, String>) -> Result<(), String> {
 }
 
 pub fn remember(key: &str, value: &str) -> Result<String, String> {
-    if let Ok(db) = Database::open_default() {
+    if let Some(db) = Database::shared() {
         let _ = db.set_memory(key, value);
     }
     let mut map = load_memories();
@@ -67,7 +67,7 @@ pub fn remember(key: &str, value: &str) -> Result<String, String> {
 }
 
 pub fn recall(key: &str) -> Option<String> {
-    if let Ok(db) = Database::open_default() {
+    if let Some(db) = Database::shared() {
         if let Some(val) = db.get_memory(key) {
             return Some(val);
         }
@@ -77,7 +77,7 @@ pub fn recall(key: &str) -> Option<String> {
 }
 
 pub fn forget(key: &str) -> Result<String, String> {
-    if let Ok(db) = Database::open_default() {
+    if let Some(db) = Database::shared() {
         let _ = db.delete_memory(key);
     }
     let mut map = load_memories();
@@ -90,7 +90,7 @@ pub fn forget(key: &str) -> Result<String, String> {
 }
 
 pub fn list_memories() -> Vec<(String, String)> {
-    if let Ok(db) = Database::open_default() {
+    if let Some(db) = Database::shared() {
         let list = db.list_memories();
         if !list.is_empty() {
             return list;

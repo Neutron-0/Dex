@@ -10,7 +10,7 @@ use std::sync::RwLock;
 
 pub struct PersonalizationManager {
     profile: RwLock<PersonalizationProfile>,
-    storage_path: PathBuf,
+    storage_path: Option<PathBuf>,
 }
 
 impl PersonalizationManager {
@@ -41,14 +41,15 @@ impl PersonalizationManager {
 
         Self {
             profile: RwLock::new(initial_profile),
-            storage_path,
+            storage_path: Some(storage_path),
         }
     }
 
+    /// Create an isolated in-memory `PersonalizationManager` (for tests).
     pub fn with_profile(profile: PersonalizationProfile) -> Self {
         Self {
             profile: RwLock::new(profile),
-            storage_path: PathBuf::from("personalization_test.json"),
+            storage_path: None,
         }
     }
 
@@ -64,19 +65,21 @@ impl PersonalizationManager {
             *guard = new_profile.clone();
         }
 
-        // SQLite persistence
-        if let Ok(db) = crate::storage::Database::open_default() {
-            if let Ok(json) = serde_json::to_string(&new_profile) {
-                let _ = db.set_kv("personalization_profile", &json);
+        if let Some(ref storage_path) = self.storage_path {
+            // SQLite persistence
+            if let Some(db) = crate::storage::Database::shared() {
+                if let Ok(json) = serde_json::to_string(&new_profile) {
+                    let _ = db.set_kv("personalization_profile", &json);
+                }
             }
-        }
 
-        // JSON file mirror
-        if let Some(parent) = self.storage_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&new_profile) {
-            let _ = fs::write(&self.storage_path, json);
+            // JSON file mirror
+            if let Some(parent) = storage_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&new_profile) {
+                let _ = fs::write(storage_path, json);
+            }
         }
 
         Ok(())

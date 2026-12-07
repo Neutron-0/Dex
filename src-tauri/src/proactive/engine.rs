@@ -133,6 +133,7 @@ impl ProactiveEngine {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn trigger_suggestion(
         &self,
         rule_key: &str,

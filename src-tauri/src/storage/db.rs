@@ -8,7 +8,9 @@
 use crate::engine::{ExecutionStatus, ExecutionSummary};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, OnceLock};
+
+static SHARED_DATABASE: OnceLock<Option<Arc<Database>>> = OnceLock::new();
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -42,6 +44,13 @@ impl Database {
     /// Open database at default system path
     pub fn open_default() -> Result<Self, String> {
         Self::new(Self::default_path())
+    }
+
+    /// Returns a process-wide shared SQLite `Database` handle at the default path.
+    pub fn shared() -> Option<Arc<Self>> {
+        SHARED_DATABASE
+            .get_or_init(|| Self::open_default().ok().map(Arc::new))
+            .clone()
     }
 
     /// In-memory database instance for isolated unit tests

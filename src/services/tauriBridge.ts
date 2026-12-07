@@ -2,7 +2,7 @@
 // Ensures zero crashes whether running inside native Tauri desktop window or standard web browser.
 
 import { invoke as tauriInvoke } from '@tauri-apps/api/core';
-import { listen as tauriListen, UnlistenFn } from '@tauri-apps/api/event';
+import { listen as tauriListen, type UnlistenFn } from '@tauri-apps/api/event';
 
 export const isTauri = (): boolean => {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);

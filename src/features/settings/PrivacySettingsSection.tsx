@@ -1,0 +1,122 @@
+import React from 'react';
+import { Lock, Mic, Eye, Terminal, RotateCcw, ShieldCheck } from 'lucide-react';
+import { PrivacyPolicy } from '../../types/privacy';
+
+interface PrivacySettingsSectionProps {
+  policy: PrivacyPolicy;
+  onUpdatePolicy: (patch: Partial<PrivacyPolicy>) => Promise<void>;
+  onResetOnboarding: () => Promise<void>;
+}
+
+export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
+  policy,
+  onUpdatePolicy,
+  onResetOnboarding,
+}) => (
+  <div className="p-5 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4">
+    <div className="flex items-center justify-between">
+      <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
+        <Lock className="w-4 h-4 text-violet-400" />
+        <span>Privacy Gate & Signal Permissions</span>
+      </div>
+      <button
+        onClick={() => void onResetOnboarding()}
+        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1c1d2e] hover:bg-[#272940] text-gray-300 text-[11px] font-medium border border-[#2c2f48] transition-colors"
+      >
+        <RotateCcw className="w-3 h-3 text-violet-400" />
+        <span>Rerun Setup Wizard</span>
+      </button>
+    </div>
+
+    <div className="space-y-2.5">
+      <label className="flex items-start gap-3 p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] cursor-pointer">
+        <input
+          type="checkbox"
+          checked={policy.allow_audio_capture}
+          onChange={(e) => void onUpdatePolicy({ allow_audio_capture: e.target.checked })}
+          className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
+        />
+        <div className="flex-1 text-xs">
+          <div className="font-semibold text-gray-200 flex items-center gap-1.5">
+            <Mic className="w-3.5 h-3.5 text-violet-400" />
+            <span>Audio Capture (Microphone)</span>
+          </div>
+          <p className="text-gray-400 text-[11px] mt-0.5">
+            Permits local Vosk speech-to-text processing on F8/F9 voice hotkeys.
+          </p>
+        </div>
+      </label>
+
+      <label className="flex items-start gap-3 p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] cursor-pointer">
+        <input
+          type="checkbox"
+          checked={policy.allow_window_inspection}
+          onChange={(e) => void onUpdatePolicy({ allow_window_inspection: e.target.checked })}
+          className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
+        />
+        <div className="flex-1 text-xs">
+          <div className="font-semibold text-gray-200 flex items-center gap-1.5">
+            <Eye className="w-3.5 h-3.5 text-cyan-400" />
+            <span>Active Window Title Query</span>
+          </div>
+          <p className="text-gray-400 text-[11px] mt-0.5">
+            Permits Dex to query active window title for context-aware developer casing.
+          </p>
+        </div>
+      </label>
+
+      <label className="flex items-start gap-3 p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] cursor-pointer">
+        <input
+          type="checkbox"
+          checked={policy.allow_agent_observation}
+          onChange={(e) => void onUpdatePolicy({ allow_agent_observation: e.target.checked })}
+          className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
+        />
+        <div className="flex-1 text-xs">
+          <div className="font-semibold text-gray-200 flex items-center gap-1.5">
+            <Terminal className="w-3.5 h-3.5 text-amber-400" />
+            <span>External Coding Agent Awareness</span>
+          </div>
+          <p className="text-gray-400 text-[11px] mt-0.5">
+            Permits non-invasive observation of Cursor IDE and Claude Code CLI processes.
+          </p>
+        </div>
+      </label>
+
+      <label className="flex items-start gap-3 p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] cursor-pointer">
+        <input
+          type="checkbox"
+          checked={policy.allow_screen_capture}
+          onChange={(e) => void onUpdatePolicy({ allow_screen_capture: e.target.checked })}
+          className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
+        />
+        <div className="flex-1 text-xs">
+          <div className="font-semibold text-gray-200">
+            <span>Screen Capture Tool</span>
+          </div>
+          <p className="text-gray-400 text-[11px] mt-0.5">
+            Permits execution of the desktop screenshot tool on user command.
+          </p>
+        </div>
+      </label>
+
+      <label className="flex items-start gap-3 p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] cursor-pointer">
+        <input
+          type="checkbox"
+          checked={policy.local_only_mode}
+          onChange={(e) => void onUpdatePolicy({ local_only_mode: e.target.checked })}
+          className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
+        />
+        <div className="flex-1 text-xs">
+          <div className="font-semibold text-emerald-400 flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            <span>Strict Local-Only Mode</span>
+          </div>
+          <p className="text-gray-400 text-[11px] mt-0.5">
+            Guarantees zero network cloud egress. All tools and voice models execute locally.
+          </p>
+        </div>
+      </label>
+    </div>
+  </div>
+);

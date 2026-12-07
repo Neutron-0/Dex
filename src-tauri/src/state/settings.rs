@@ -150,7 +150,7 @@ impl Default for AppSettings {
 }
 
 pub fn load_settings() -> AppSettings {
-    let mut settings = if let Ok(db) = crate::storage::Database::open_default() {
+    let mut settings = if let Some(db) = crate::storage::Database::shared() {
         if let Some(json) = db.get_kv("app_settings") {
             if let Ok(s) = serde_json::from_str::<AppSettings>(&json) {
                 s
@@ -205,7 +205,7 @@ pub fn load_settings() -> AppSettings {
 }
 
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
-    if let Ok(db) = crate::storage::Database::open_default() {
+    if let Some(db) = crate::storage::Database::shared() {
         if let Ok(json) = serde_json::to_string(settings) {
             let _ = db.set_kv("app_settings", &json);
         }
