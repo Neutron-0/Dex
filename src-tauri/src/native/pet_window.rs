@@ -129,6 +129,52 @@ fn collect_monitor_work_areas(win: &tauri::WebviewWindow) -> Vec<WorkArea> {
     areas
 }
 
+#[cfg(target_os = "windows")]
+fn ensure_hwnd_visible_topmost(win: &tauri::WebviewWindow) {
+    use windows::Win32::Foundation::{HWND, RECT};
+    use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, GetWindowRect, IsIconic, IsWindowVisible, SetWindowPos, ShowWindow,
+        GWL_EXSTYLE, GWL_STYLE, HWND_TOPMOST, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE,
+        SWP_SHOWWINDOW, SW_SHOWNOACTIVATE,
+    };
+    if let Ok(raw_hwnd) = win.hwnd() {
+        let hwnd = HWND(raw_hwnd.0);
+        unsafe {
+            let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
+            let _ = SetWindowPos(
+                hwnd,
+                HWND_TOPMOST,
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+            let vis = IsWindowVisible(hwnd).as_bool();
+            let iconic = IsIconic(hwnd).as_bool();
+            let mut rect = RECT::default();
+            let _ = GetWindowRect(hwnd, &mut rect);
+            let style = GetWindowLongW(hwnd, GWL_STYLE);
+            let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE);
+            let mut cloaked: u32 = 0;
+            let _ = DwmGetWindowAttribute(
+                hwnd,
+                DWMWA_CLOAKED,
+                &mut cloaked as *mut u32 as *mut core::ffi::c_void,
+                std::mem::size_of::<u32>() as u32,
+            );
+            eprintln!(
+                "[Dex][pet_hwnd] hwnd={:?} visible={} iconic={} cloaked={} rect=({},{})..({},{}) style=0x{:08x} ex_style=0x{:08x}",
+                raw_hwnd.0, vis, iconic, cloaked, rect.left, rect.top, rect.right, rect.bottom, style, ex_style
+            );
+        }
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn ensure_hwnd_visible_topmost(_win: &tauri::WebviewWindow) {}
+
 /// Initialize and reveal the native desktop pet window (`widget`) on startup.
 /// Places it cleanly on a valid monitor work area without stealing keyboard focus.
 pub fn init_pet_window(app: &AppHandle) -> Result<PetWindowInfo, String> {
@@ -150,10 +196,14 @@ pub fn init_pet_window(app: &AppHandle) -> Result<PetWindowInfo, String> {
         (100, 100)
     };
 
+    if win.is_minimized().unwrap_or(false) {
+        let _ = win.unminimize();
+    }
     let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
     let _ = win.set_always_on_top(true);
     let _ = win.set_skip_taskbar(true);
     let _ = win.show();
+    ensure_hwnd_visible_topmost(&win);
 
     get_pet_window_info(app)
 }
@@ -162,8 +212,13 @@ pub fn show_pet_window(app: &AppHandle) -> Result<(), String> {
     let win = app
         .get_webview_window("widget")
         .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
+    if win.is_minimized().unwrap_or(false) {
+        let _ = win.unminimize();
+    }
     let _ = win.set_always_on_top(true);
+    let _ = win.set_skip_taskbar(true);
     let _ = win.show();
+    ensure_hwnd_visible_topmost(&win);
     Ok(())
 }
 

@@ -125,6 +125,15 @@ pub fn run() {
                     info.visible, info.x, info.y, info.width, info.height
                 );
             }
+            // Re-assert pet visibility/topmost once the Win32 message loop & WebView2 controller are live
+            let delayed_pet_handle = app_handle.clone();
+            tauri::async_runtime::spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(450)).await;
+                let h = delayed_pet_handle.clone();
+                let _ = delayed_pet_handle.run_on_main_thread(move || {
+                    let _ = crate::native::pet_window::show_pet_window(&h);
+                });
+            });
             crate::native::overlay_events::init_app_handle(app_handle.clone());
             let runtime_state = app.state::<ExecutionRuntime>();
             let mut exec_rx = runtime_state.subscribe();
