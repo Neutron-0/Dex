@@ -129,8 +129,10 @@ fn test_e2e_privacy_gate_lockdown() {
     let gate = PrivacyGate::with_policy(PrivacyPolicy::default());
 
     // 1. When local_only_mode is enabled, all cloud network egress is blocked at last boundary
-    let mut local_policy = PrivacyPolicy::default();
-    local_policy.local_only_mode = true;
+    let local_policy = PrivacyPolicy {
+        local_only_mode: true,
+        ..PrivacyPolicy::default()
+    };
 
     let egress_res = DataEgressPolicy::validate_outbound("test payload", "https://api.openai.com/v1/chat", &local_policy);
     assert!(egress_res.is_err());

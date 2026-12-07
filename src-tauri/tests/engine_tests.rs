@@ -2,7 +2,7 @@ use dex_lib::engine::{ExecutionEvent, ExecutionRuntime, ExecutionStatus};
 
 #[tokio::test]
 async fn test_runtime_starts_and_completes_system_stats_execution() {
-    let runtime = ExecutionRuntime::new();
+    let runtime = ExecutionRuntime::new_offline_in_memory();
     let mut rx = runtime.subscribe();
 
     let goal = "What is my current system memory usage?".to_string();
@@ -61,7 +61,7 @@ async fn test_runtime_starts_and_completes_system_stats_execution() {
 
 #[tokio::test]
 async fn test_tool_registry_file_operations() {
-    let runtime = ExecutionRuntime::new();
+    let runtime = ExecutionRuntime::new_offline_in_memory();
     let mut rx = runtime.subscribe();
     let goal = "List files in current directory".to_string();
     let exec_id = runtime.start_execution(goal).await.expect("Failed to start execution");
