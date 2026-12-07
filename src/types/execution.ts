@@ -11,6 +11,8 @@ export type ExecutionStatus =
   | 'waiting_approval'
   | 'observing'
   | 'deciding'
+  | 'verifying'
+  | 'recovering'
   | 'replanning'
   | 'paused'
   | 'completed'

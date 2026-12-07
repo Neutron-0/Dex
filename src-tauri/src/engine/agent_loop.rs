@@ -133,6 +133,11 @@ impl AgentTurnLoop {
 
         let mut turn_count = 0;
         let mut final_answer_str = String::new();
+        let mut executed_tools_count = 0usize;
+        let mut failed_tools_count = 0usize;
+        let mut last_tool_failed = false;
+        let mut completed_step_ids: Vec<String> = Vec::new();
+        let autonomy = crate::computer_use::AutonomyPolicy::default();
 
         while turn_count < self.max_turns {
             turn_count += 1;
@@ -179,6 +184,24 @@ impl AgentTurnLoop {
 
             match decision {
                 AgentDecision::FinalAnswer { thought, text } => {
+                    if last_tool_failed && turn_count + 1 < self.max_turns {
+                        messages.push(json!({
+                            "role": "user",
+                            "content": "SYSTEM VERIFICATION GATE: Your previous tool call failed and has not been recovered. Either run a recovery/verification step or explicitly explain the verified failure in your Final Answer."
+                        }));
+                        last_tool_failed = false;
+                        continue;
+                    }
+
+                    let final_text = if failed_tools_count > 0 && executed_tools_count == failed_tools_count {
+                        format!(
+                            "{}\n\n[Execution Evidence: 0/{} tool actions succeeded; {} failed]",
+                            text, executed_tools_count, failed_tools_count
+                        )
+                    } else {
+                        text
+                    };
+
                     let now_ms = chrono::Utc::now().timestamp_millis() as u64;
                     let _ = self.event_tx.send(ExecutionEvent::DecisionMade {
                         execution_id: self.execution_id.clone(),
@@ -199,18 +222,18 @@ impl AgentTurnLoop {
                         false,
                     );
                     step.status = StepStatus::Success;
-                    step.observation_summary = Some(text.clone());
+                    step.observation_summary = Some(final_text.clone());
                     step.completed_at_ms = Some(now_ms);
                     execution.steps.push(step);
                     if let Some(ref active_map) = self.active_executions {
                         let mut active = active_map.write().await;
                         if let Some(e) = active.get_mut(&self.execution_id) {
                             e.steps = execution.steps.clone();
-                            e.final_answer = Some(text.clone());
+                            e.final_answer = Some(final_text.clone());
                         }
                     }
 
-                    final_answer_str = text;
+                    final_answer_str = final_text;
                     break;
                 }
                 AgentDecision::ToolCall {
@@ -242,11 +265,28 @@ impl AgentTurnLoop {
                         timestamp_ms: now_ms,
                     });
 
+                    // Enforce Tier 4 AutonomyPolicy block before approval or execution
+                    let (_tier, autonomy_decision) = autonomy.evaluate_tool(&tool_name, &tool_args);
+                    if let crate::computer_use::AutonomyDecision::Block { reason } = autonomy_decision {
+                        executed_tools_count += 1;
+                        failed_tools_count += 1;
+                        last_tool_failed = true;
+                        messages.push(json!({
+                            "role": "user",
+                            "content": format!("AUTONOMY POLICY BLOCKED '{}': {}. Choose a safe, permitted alternative.", tool_name, reason)
+                        }));
+                        continue;
+                    }
+
                     let requires_approval = self
                         .tools
                         .get(&tool_name)
                         .map(|t| t.requires_approval(&tool_args))
-                        .unwrap_or(false);
+                        .unwrap_or(false)
+                        || matches!(
+                            autonomy_decision,
+                            crate::computer_use::AutonomyDecision::RequireApproval { .. }
+                        );
 
                     // Create execution step
                     let mut step = ExecutionStep::new(
@@ -362,8 +402,20 @@ impl AgentTurnLoop {
                     let end_time = chrono::Utc::now().timestamp_millis() as u64;
                     let duration_ms = end_time.saturating_sub(now_ms);
 
+                    executed_tools_count += 1;
                     let observation_text = match tool_result {
                         Ok(output) => {
+                            last_tool_failed = false;
+                            completed_step_ids.push(step_id.clone());
+                            let _ = crate::computer_use::ComputerUseEngine::save_checkpoint(
+                                &crate::computer_use::TaskCheckpoint {
+                                    task_id: self.execution_id.clone(),
+                                    goal: self.goal.clone(),
+                                    completed_step_ids: completed_step_ids.clone(),
+                                    last_observation_id: None,
+                                    updated_at_ms: end_time,
+                                },
+                            );
                             let summary = output.summary.clone();
                             step.observation_summary = Some(summary.clone());
                             step.completed_at_ms = Some(end_time);
@@ -404,6 +456,8 @@ impl AgentTurnLoop {
                             summary
                         }
                         Err(e) => {
+                            failed_tools_count += 1;
+                            last_tool_failed = true;
                             let err_msg = e.to_string();
                             step.completed_at_ms = Some(end_time);
                             step.status = StepStatus::Failed;

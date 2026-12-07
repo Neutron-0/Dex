@@ -18,6 +18,8 @@ pub enum ExecutionStatus {
     WaitingApproval,
     Observing,
     Deciding,
+    Verifying,
+    Recovering,
     Replanning,
     Paused,
     Completed,
