@@ -97,13 +97,13 @@ impl Tool for ExecuteTerminalTool {
                 // Truncate large outputs to prevent IPC buffer bloat
                 let max_chars = 32_000;
                 let stdout_display = if stdout.len() > max_chars {
-                    format!("{}... [truncated from {} bytes]", &stdout[..max_chars], stdout.len())
+                    format!("{}... [truncated from {} bytes]", crate::utils::truncate_str(&stdout, max_chars), stdout.len())
                 } else {
                     stdout.clone()
                 };
 
                 let stderr_display = if stderr.len() > max_chars {
-                    format!("{}... [truncated from {} bytes]", &stderr[..max_chars], stderr.len())
+                    format!("{}... [truncated from {} bytes]", crate::utils::truncate_str(&stderr, max_chars), stderr.len())
                 } else {
                     stderr.clone()
                 };

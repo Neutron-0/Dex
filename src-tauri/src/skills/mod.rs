@@ -557,9 +557,7 @@ impl SkillManager {
             if !trimmed.is_empty() {
                 // Ensure no command chaining injection tokens when passing extra arguments
                 let sanitized = trimmed
-                    .replace(';', " ")
-                    .replace('&', " ")
-                    .replace('|', " ")
+                    .replace([';', '&', '|'], " ")
                     .replace('`', "");
                 cmd.arg(sanitized);
             }
@@ -673,17 +671,7 @@ impl SkillManager {
         ];
 
         // Safety guard: Reject potentially destructive commands before host test execution
-        let lower_code = script_code.to_lowercase();
-        let destructive_patterns = [
-            "format-volume", "format-partition", "remove-item -recurse c:\\",
-            "rm -rf /", "del /s /q c:\\", "stop-computer", "restart-computer",
-            "bcdedit", "diskpart",
-        ];
-        for pat in destructive_patterns {
-            if lower_code.contains(pat) {
-                return Err(format!("Self-engineering rejected script: potentially destructive pattern '{pat}' detected"));
-            }
-        }
+        Self::validate_script_safety(&script_code)?;
 
         let mut learned = self.learn_new_skill(
             &test_name,
@@ -705,6 +693,7 @@ impl SkillManager {
 
             // Call repair_skill_script
             if let Ok(repaired_code) = llm.repair_skill_script(&script_code, error_details).await {
+                Self::validate_script_safety(&repaired_code)?;
                 script_code = repaired_code;
                 learned = self.learn_new_skill(
                     &test_name,
@@ -719,6 +708,29 @@ impl SkillManager {
         }
 
         Ok(learned)
+    }
+
+    fn validate_script_safety(script_code: &str) -> Result<(), String> {
+        let lower_code = script_code.to_lowercase();
+        let destructive_patterns = [
+            "format-volume",
+            "format-partition",
+            "remove-item -recurse c:\\",
+            "rm -rf /",
+            "del /s /q c:\\",
+            "stop-computer",
+            "restart-computer",
+            "bcdedit",
+            "diskpart",
+        ];
+        for pat in destructive_patterns {
+            if lower_code.contains(pat) {
+                return Err(format!(
+                    "Self-engineering rejected script: potentially destructive pattern '{pat}' detected"
+                ));
+            }
+        }
+        Ok(())
     }
 }
 

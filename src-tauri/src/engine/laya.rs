@@ -137,6 +137,44 @@ impl LayaEngine {
         self.fallback_calibrate(&state, &questions)
     }
 
+    /// Directly probe the remote Laya HTTP endpoint without falling back to local heuristics.
+    pub async fn ping(&self) -> Result<Option<f64>, String> {
+        let mut state = HashMap::new();
+        state.insert("text".to_string(), "ping test".to_string());
+
+        let mut questions = HashMap::new();
+        questions.insert(
+            "is_alive".to_string(),
+            LayaQuestion::Noul {
+                instructions: "Is this engine online?".to_string(),
+            },
+        );
+
+        let request_body = LayaDecisionRequest { state, questions };
+        let resp = self
+            .client
+            .post(&self.endpoint)
+            .json(&request_body)
+            .send()
+            .await
+            .map_err(|e| format!("Laya endpoint '{}' unreachable: {e}", self.endpoint))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("Laya endpoint '{}' returned HTTP {}", self.endpoint, resp.status()));
+        }
+
+        let data = resp
+            .json::<LayaDecisionResponse>()
+            .await
+            .map_err(|e| format!("Invalid Laya response JSON from '{}': {e}", self.endpoint))?;
+
+        if data.predictions.contains_key("is_alive") {
+            Ok(data.latency_ms)
+        } else {
+            Err(format!("Laya endpoint '{}' returned empty predictions", self.endpoint))
+        }
+    }
+
     /// High-speed intent classification for the 3-Tier Voice Router
     pub async fn classify_voice_intent(&self, transcript: &str) -> Option<(String, f32)> {
         let mut state = HashMap::new();

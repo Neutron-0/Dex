@@ -24,23 +24,11 @@ pub async fn test_llm_connection(settings: Option<AppSettings>) -> Result<String
 pub async fn test_laya_connection(endpoint: Option<String>) -> Result<String, String> {
     let ep = endpoint.unwrap_or_else(|| load_settings().laya_endpoint);
     let engine = crate::engine::LayaEngine::new(&ep, true, 0.80);
-    
-    let mut state = std::collections::HashMap::new();
-    state.insert("text".to_string(), "ping test".to_string());
-    
-    let mut questions = std::collections::HashMap::new();
-    questions.insert(
-        "is_alive".to_string(),
-        crate::engine::LayaQuestion::Noul {
-            instructions: "Is this engine online?".to_string(),
-        },
-    );
-    
-    let res = engine.decide(state, questions).await;
-    if res.contains_key("is_alive") {
-        Ok(format!("Laya Decision Engine operational at {}", ep))
-    } else {
-        Err(format!("Could not establish decision pipeline at {}", ep))
+
+    match engine.ping().await {
+        Ok(Some(ms)) => Ok(format!("Laya Decision Engine operational at {} ({:.1}ms)", ep, ms)),
+        Ok(None) => Ok(format!("Laya Decision Engine operational at {}", ep)),
+        Err(err) => Err(err),
     }
 }
 

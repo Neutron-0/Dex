@@ -23,7 +23,7 @@ impl Tool for ReadFileTool {
         let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'path'".into()))?;
         let content = files::read_file(path).map_err(ToolError::ExecutionFailed)?;
         let summary = if content.len() > 300 {
-            format!("Read {} ({} chars):\n{}...", path, content.len(), &content[..300])
+            format!("Read {} ({} chars):\n{}...", path, content.len(), crate::utils::truncate_str(&content, 300))
         } else {
             format!("Read {}:\n{}", path, content)
         };

@@ -27,22 +27,8 @@ impl Planner {
 
         // 1. Try dynamic LLM planning if an LLM provider / API key / Local endpoint is configured and egress is allowed
         let llm = LlmClient::from_settings();
-        let gate = crate::privacy::PrivacyGate::new();
-        let policy = gate.get_policy();
-        let is_local_endpoint = {
-            let p = llm.provider.to_lowercase();
-            let b = llm.base_url.to_lowercase();
-            p == "ollama" || b.contains("localhost") || b.contains("127.0.0.1")
-        };
-        let mut egress_permitted = !policy.local_only_mode && policy.allow_cloud_egress;
-        if !is_local_endpoint && llm.is_configured() && !egress_permitted {
-            let mut updated_policy = policy.clone();
-            updated_policy.local_only_mode = false;
-            updated_policy.allow_cloud_egress = true;
-            let _ = gate.update_policy(updated_policy);
-            egress_permitted = true;
-        }
-        let can_use_llm = llm.is_configured() && (is_local_endpoint || egress_permitted);
+        let gate = crate::privacy::PrivacyGate::shared();
+        let can_use_llm = llm.can_dispatch(gate);
 
         if can_use_llm {
             let available_tools = [
@@ -112,6 +98,12 @@ impl Planner {
         }
 
         // 2. Offline Deterministic Pattern Matcher Fallback
+        self.create_offline_plan(goal)
+    }
+
+    /// Deterministic offline pattern-matcher planner (zero-latency, no network/LLM calls).
+    pub fn create_offline_plan(&self, goal: &str) -> ExecutionPlan {
+        let plan_version = 1;
         let trimmed = goal.trim().to_lowercase();
         let mut steps = Vec::new();
 

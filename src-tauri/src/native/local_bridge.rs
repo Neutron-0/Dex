@@ -79,10 +79,13 @@ impl LocalBridgeServer {
                             let mut temp_buf = [0u8; 4096];
                             let mut content_length: Option<usize> = None;
                             let mut header_len = 0;
+                            let mut payload_too_large = false;
+                            let read_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
 
                             loop {
-                                let n = match socket.read(&mut temp_buf).await {
-                                    Ok(n) if n > 0 => n,
+                                let read_fut = socket.read(&mut temp_buf);
+                                let n = match tokio::time::timeout_at(read_deadline, read_fut).await {
+                                    Ok(Ok(n)) if n > 0 => n,
                                     _ => break,
                                 };
                                 req_bytes.extend_from_slice(&temp_buf[..n]);
@@ -95,6 +98,9 @@ impl LocalBridgeServer {
                                             if let Some((k, v)) = line.split_once(':') {
                                                 if k.trim().eq_ignore_ascii_case("content-length") {
                                                     if let Ok(cl) = v.trim().parse::<usize>() {
+                                                        if cl > 524288 {
+                                                            payload_too_large = true;
+                                                        }
                                                         content_length = Some(cl);
                                                     }
                                                 }
@@ -106,18 +112,31 @@ impl LocalBridgeServer {
                                     }
                                 }
 
+                                if payload_too_large || req_bytes.len() > 524288 {
+                                    payload_too_large = true;
+                                    break;
+                                }
+
                                 if let Some(cl) = content_length {
                                     if req_bytes.len() >= header_len + cl {
                                         break;
                                     }
                                 }
-
-                                if req_bytes.len() >= 524288 { // 512KB max payload limit
-                                    break;
-                                }
                             }
 
                             if req_bytes.is_empty() {
+                                return;
+                            }
+
+                            if payload_too_large {
+                                let body = json!({"error": "Payload exceeds 512KB limit"}).to_string();
+                                let response = format!(
+                                    "HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
+                                    body.len(),
+                                    body
+                                );
+                                let _ = socket.write_all(response.as_bytes()).await;
+                                let _ = socket.shutdown().await;
                                 return;
                             }
 

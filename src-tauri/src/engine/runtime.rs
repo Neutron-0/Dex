@@ -24,12 +24,13 @@ pub struct ExecutionRuntime {
     executor: Arc<Executor>,
     event_tx: broadcast::Sender<ExecutionEvent>,
     db: Option<Arc<Database>>,
+    offline_only: bool,
 }
 
 impl ExecutionRuntime {
     pub fn new() -> Self {
         let (event_tx, _) = broadcast::channel(512);
-        let db = Database::open_default().ok().map(Arc::new);
+        let db = Database::shared();
         let mut initial_history = Vec::new();
         if let Some(d) = &db {
             if let Ok(loaded) = d.get_execution_history(50) {
@@ -45,6 +46,7 @@ impl ExecutionRuntime {
             executor: Arc::new(Executor::new()),
             event_tx,
             db,
+            offline_only: false,
         }
     }
 
@@ -60,7 +62,15 @@ impl ExecutionRuntime {
             executor: Arc::new(Executor::new()),
             event_tx,
             db,
+            offline_only: false,
         }
+    }
+
+    /// Isolated offline-only in-memory runtime for deterministic tests (never reads host LLM keys).
+    pub fn new_offline_in_memory() -> Self {
+        let mut rt = Self::new_in_memory();
+        rt.offline_only = true;
+        rt
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<ExecutionEvent> {
@@ -109,23 +119,8 @@ impl ExecutionRuntime {
     /// or falls back to offline deterministic pattern matcher.
     async fn run_execution(&self, execution_id: String, goal: String) {
         let llm = LlmClient::from_settings();
-        let gate = crate::privacy::PrivacyGate::new();
-        let policy = gate.get_policy();
-        let is_local_endpoint = {
-            let p = llm.provider.to_lowercase();
-            let b = llm.base_url.to_lowercase();
-            p == "ollama" || b.contains("localhost") || b.contains("127.0.0.1")
-        };
-        let mut egress_permitted = !policy.local_only_mode && policy.allow_cloud_egress;
-        if !is_local_endpoint && llm.is_configured() && !egress_permitted {
-            // Auto-reconcile user's explicit intent to use configured cloud provider
-            let mut updated_policy = policy.clone();
-            updated_policy.local_only_mode = false;
-            updated_policy.allow_cloud_egress = true;
-            let _ = gate.update_policy(updated_policy);
-            egress_permitted = true;
-        }
-        let can_use_llm = llm.is_configured() && (is_local_endpoint || egress_permitted);
+        let gate = crate::privacy::PrivacyGate::shared();
+        let can_use_llm = !self.offline_only && llm.can_dispatch(gate);
 
         if can_use_llm {
             let agent_loop = AgentTurnLoop::new(
@@ -202,7 +197,11 @@ impl ExecutionRuntime {
             }
         } else {
             // Offline fallback planner
-            let plan = self.planner.create_plan(&goal, &self.tools).await;
+            let plan = if self.offline_only {
+                self.planner.create_offline_plan(&goal)
+            } else {
+                self.planner.create_plan(&goal, &self.tools).await
+            };
             {
                 let mut active = self.active_executions.write().await;
                 if let Some(exec) = active.get_mut(&execution_id) {
@@ -421,6 +420,7 @@ impl Clone for ExecutionRuntime {
             executor: self.executor.clone(),
             event_tx: self.event_tx.clone(),
             db: self.db.clone(),
+            offline_only: self.offline_only,
         }
     }
 }

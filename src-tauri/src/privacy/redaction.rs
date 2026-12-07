@@ -7,6 +7,24 @@ use super::types::DataSensitivity;
 
 pub struct SecretRedactor;
 
+fn is_secret_token(clean: &str) -> bool {
+    (clean.starts_with("sk-") && clean.len() >= 20)
+        || (clean.starts_with("sk-ant-") && clean.len() >= 20)
+        || (clean.starts_with("gsk_") && clean.len() >= 20)
+        || (clean.starts_with("ghp_") && clean.len() >= 20)
+        || (clean.starts_with("gho_") && clean.len() >= 20)
+        || (clean.starts_with("github_pat_") && clean.len() >= 30)
+        || (clean.starts_with("AIza") && clean.len() >= 24)
+        || (clean.starts_with("AKIA") && clean.len() >= 20)
+        || (clean.starts_with("nvapi-") && clean.len() >= 20)
+        || ((clean.starts_with("xoxb-")
+            || clean.starts_with("xoxp-")
+            || clean.starts_with("xoxa-")
+            || clean.starts_with("xoxr-")
+            || clean.starts_with("xoxs-"))
+            && clean.len() >= 15)
+}
+
 impl SecretRedactor {
     /// Detect if any secret or private credential pattern exists in the input string
     pub fn contains_secrets(input: &str) -> bool {
@@ -15,31 +33,20 @@ impl SecretRedactor {
             return true;
         }
 
-        // 2. Token prefixes
-        let words: Vec<&str> = input.split_whitespace().collect();
-        for word in &words {
+        // 2. Token prefixes & Bearer tokens (UTF-8 safe, no mismatched byte-index slicing)
+        let mut prev_was_bearer = false;
+        for word in input.split_whitespace() {
             let clean = word.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
-            // OpenAI & Anthropic API keys (sk-...)
-            if (clean.starts_with("sk-") || clean.starts_with("sk-ant-")) && clean.len() >= 20 {
+            if is_secret_token(clean) {
                 return true;
             }
-            // GitHub personal access tokens (ghp_...)
-            if clean.starts_with("ghp_") && clean.len() >= 20 {
-                return true;
+            if prev_was_bearer {
+                let token = word.trim_matches(|c: char| c == '"' || c == '\'' || c == ',');
+                if token.len() >= 20 {
+                    return true;
+                }
             }
-            if clean.starts_with("github_pat_") && clean.len() >= 30 {
-                return true;
-            }
-        }
-
-        // 3. Bearer tokens
-        let lower = input.to_lowercase();
-        if let Some(pos) = lower.find("bearer ") {
-            let rest = &input[pos + 7..].trim_start();
-            let token = rest.split(|c: char| c.is_whitespace() || c == '"' || c == '\'').next().unwrap_or("");
-            if token.len() >= 20 {
-                return true;
-            }
+            prev_was_bearer = word.eq_ignore_ascii_case("bearer");
         }
 
         false
@@ -47,23 +54,28 @@ impl SecretRedactor {
 
     /// Redact all detected secrets, replacing them with `[REDACTED_SECRET]`
     pub fn redact(input: &str) -> String {
-        let mut words: Vec<String> = Vec::new();
-
         // Check for private key blocks
-        if input.contains("PRIVATE KEY") {
+        if input.contains("PRIVATE KEY") || input.contains("BEGIN RSA") || input.contains("BEGIN OPENSSH") {
             return "[REDACTED_PRIVATE_KEY_BLOCK]".to_string();
         }
 
+        let mut words: Vec<String> = Vec::new();
+        let mut prev_was_bearer = false;
+
         for raw_word in input.split_whitespace() {
             let clean = raw_word.trim_matches(|c: char| !c.is_alphanumeric() && c != '-' && c != '_');
+            let bearer_token = prev_was_bearer
+                && raw_word
+                    .trim_matches(|c: char| c == '"' || c == '\'' || c == ',')
+                    .len()
+                    >= 20;
 
-            if ((clean.starts_with("sk-") || clean.starts_with("sk-ant-") || clean.starts_with("ghp_")) && clean.len() >= 20)
-                || (clean.starts_with("github_pat_") && clean.len() >= 30)
-            {
+            if is_secret_token(clean) || bearer_token {
                 words.push("[REDACTED_SECRET]".to_string());
             } else {
                 words.push(raw_word.to_string());
             }
+            prev_was_bearer = raw_word.eq_ignore_ascii_case("bearer");
         }
 
         words.join(" ")

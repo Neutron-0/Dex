@@ -147,20 +147,26 @@ impl AsrEngine for MultiAsrEngine {
             cloud_opts.initial_prompt = Some("Dex ambient AI desktop assistant. Dictation, code, programming, commands, Windows.".to_string());
         }
 
-        // Priority 1: High-accuracy Cloud Whisper if key exists
-        if let Some(key) = groq_key {
-            let engine = CloudWhisperEngine::for_groq(key);
-            match engine.transcribe(audio, &cloud_opts) {
-                Ok(t) if !t.text.trim().is_empty() => return Ok(t),
-                _ => {} // Fall through to local Vosk if network error or empty
-            }
-        }
+        // Enforce PrivacyGate before dispatching audio to cloud ASR
+        let policy = crate::privacy::PrivacyGate::shared().get_policy();
+        let cloud_asr_permitted = !policy.local_only_mode && policy.allow_cloud_egress;
 
-        if let Some(key) = openai_key {
-            let engine = CloudWhisperEngine::for_openai(key);
-            match engine.transcribe(audio, &cloud_opts) {
-                Ok(t) if !t.text.trim().is_empty() => return Ok(t),
-                _ => {} // Fall through to local Vosk if network error or empty
+        // Priority 1: High-accuracy Cloud Whisper if permitted by privacy policy & key exists
+        if cloud_asr_permitted {
+            if let Some(key) = groq_key {
+                let engine = CloudWhisperEngine::for_groq(key);
+                match engine.transcribe(audio, &cloud_opts) {
+                    Ok(t) if !t.text.trim().is_empty() => return Ok(t),
+                    _ => {} // Fall through to local Vosk if network error or empty
+                }
+            }
+
+            if let Some(key) = openai_key {
+                let engine = CloudWhisperEngine::for_openai(key);
+                match engine.transcribe(audio, &cloud_opts) {
+                    Ok(t) if !t.text.trim().is_empty() => return Ok(t),
+                    _ => {} // Fall through to local Vosk if network error or empty
+                }
             }
         }
 

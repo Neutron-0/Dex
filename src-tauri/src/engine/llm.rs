@@ -12,7 +12,6 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::Duration;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanStepDto {
@@ -103,6 +102,26 @@ impl LlmClient {
         } else {
             !self.api_key.trim().is_empty()
         }
+    }
+
+    /// Returns true if this client targets a local loopback endpoint (e.g. Ollama, LM Studio).
+    pub fn is_local_endpoint(&self) -> bool {
+        let p = self.provider.to_lowercase();
+        let resolved = self.resolve_base_url();
+        p == "ollama" || crate::utils::is_local_url(&resolved)
+    }
+
+    /// Authoritative check for whether this LLM client is both configured and permitted by `PrivacyGate`.
+    /// Never mutates the user's privacy policy.
+    pub fn can_dispatch(&self, gate: &crate::privacy::PrivacyGate) -> bool {
+        if !self.is_configured() {
+            return false;
+        }
+        if self.is_local_endpoint() {
+            return true;
+        }
+        let policy = gate.get_policy();
+        !policy.local_only_mode && policy.allow_cloud_egress
     }
 
     /// Clean and normalize any base URL (strip trailing slashes, /chat/completions, /models, etc.)
@@ -357,17 +376,14 @@ impl LlmClient {
         messages: &[Value],
         intensity: TaskIntensity,
     ) -> Result<String, String> {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(45))
-            .build()
-            .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+        let client = crate::utils::shared_http_client();
 
         let provider_lower = self.provider.to_lowercase();
         let model_name = self.resolve_model_for_intensity(intensity);
         let base_url = self.resolve_base_url();
 
         // Enforce Authoritative Privacy Gate & Outbound Data Egress Policy
-        let gate = crate::privacy::PrivacyGate::new();
+        let gate = crate::privacy::PrivacyGate::shared();
         let payload_sample = messages
             .iter()
             .filter_map(|m| m["content"].as_str())
@@ -531,16 +547,13 @@ impl LlmClient {
 
     /// Analyze an image using the active Vision model
     pub async fn complete_vision(&self, prompt: &str, base64_jpeg: &str) -> Result<String, String> {
-        let client = reqwest::Client::builder()
-            .timeout(Duration::from_secs(30))
-            .build()
-            .map_err(|e| format!("Failed to build HTTP client: {e}"))?;
+        let client = crate::utils::shared_http_client();
 
         let model_name = self.resolve_model_for_role(TaskRole::Vision);
         let base_url = self.resolve_base_url();
 
         // Enforce Privacy Gate for Vision
-        let gate = crate::privacy::PrivacyGate::new();
+        let gate = crate::privacy::PrivacyGate::shared();
         gate.validate_egress(prompt, &base_url)
             .map_err(|e| format!("Privacy policy blocked outbound Vision request: {e}"))?;
 

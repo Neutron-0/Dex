@@ -42,10 +42,7 @@ impl DataEgressPolicy {
         destination: &str,
         policy: &PrivacyPolicy,
     ) -> Result<String, EgressError> {
-        let is_local_dest = destination.contains("localhost")
-            || destination.contains("127.0.0.1")
-            || destination.contains("::1")
-            || destination.starts_with("ipc://");
+        let is_local_dest = crate::utils::is_local_url(destination);
 
         // 1. Enforce Local-Only Mode
         if !is_local_dest && policy.local_only_mode {

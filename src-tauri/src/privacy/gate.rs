@@ -6,7 +6,9 @@ use super::types::{ContextRequest, PrivacyPolicy, SignalType};
 use std::fmt;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Arc, OnceLock, RwLock};
+
+static SHARED_PRIVACY_GATE: OnceLock<Arc<PrivacyGate>> = OnceLock::new();
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum PrivacyError {
@@ -37,10 +39,15 @@ impl From<EgressError> for PrivacyError {
 
 pub struct PrivacyGate {
     policy: RwLock<PrivacyPolicy>,
-    storage_path: PathBuf,
+    storage_path: Option<PathBuf>,
 }
 
 impl PrivacyGate {
+    /// Returns the process-wide shared `PrivacyGate` instance.
+    pub fn shared() -> &'static Arc<Self> {
+        SHARED_PRIVACY_GATE.get_or_init(|| Arc::new(Self::new()))
+    }
+
     pub fn new() -> Self {
         let storage_path = dirs::data_dir()
             .map(|p| p.join("Dex").join("privacy.json"))
@@ -68,14 +75,15 @@ impl PrivacyGate {
 
         Self {
             policy: RwLock::new(initial_policy),
-            storage_path,
+            storage_path: Some(storage_path),
         }
     }
 
+    /// Create an isolated in-memory `PrivacyGate` with a fixed policy (for tests).
     pub fn with_policy(policy: PrivacyPolicy) -> Self {
         Self {
             policy: RwLock::new(policy),
-            storage_path: PathBuf::from("privacy_test.json"),
+            storage_path: None,
         }
     }
 
@@ -130,19 +138,21 @@ impl PrivacyGate {
             *guard = new_policy.clone();
         }
 
-        // SQLite persistence
-        if let Ok(db) = crate::storage::Database::open_default() {
-            if let Ok(json) = serde_json::to_string(&new_policy) {
-                let _ = db.set_kv("privacy_policy", &json);
+        if let Some(ref storage_path) = self.storage_path {
+            // SQLite persistence
+            if let Ok(db) = crate::storage::Database::open_default() {
+                if let Ok(json) = serde_json::to_string(&new_policy) {
+                    let _ = db.set_kv("privacy_policy", &json);
+                }
             }
-        }
 
-        // JSON file mirror
-        if let Some(parent) = self.storage_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
-        if let Ok(json) = serde_json::to_string_pretty(&new_policy) {
-            let _ = fs::write(&self.storage_path, json);
+            // JSON file mirror
+            if let Some(parent) = storage_path.parent() {
+                let _ = fs::create_dir_all(parent);
+            }
+            if let Ok(json) = serde_json::to_string_pretty(&new_policy) {
+                let _ = fs::write(storage_path, json);
+            }
         }
 
         Ok(())

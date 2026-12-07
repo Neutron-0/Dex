@@ -349,10 +349,11 @@ impl AgentTurnLoop {
 
                     // Truncate observation to prevent context window exhaustion
                     let truncated_observation = if observation_text.len() > 3000 {
+                        let prefix = crate::utils::truncate_str(&observation_text, 3000);
                         format!(
-                            "{}... [Truncated {} characters to preserve context limit]",
-                            &observation_text[..3000],
-                            observation_text.len() - 3000
+                            "{}... [Truncated {} bytes to preserve context limit]",
+                            prefix,
+                            observation_text.len() - prefix.len()
                         )
                     } else {
                         observation_text.clone()

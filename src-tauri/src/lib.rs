@@ -17,6 +17,7 @@ pub mod skills;
 pub mod storage;
 pub mod terminal;
 pub mod tools;
+pub mod utils;
 pub mod voice;
 
 use activity::{ActivityBus, ActivityDeduplicator, ActivityNormalizer, TimelineStore};

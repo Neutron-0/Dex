@@ -30,7 +30,7 @@ pub async fn web_search(query: &str) -> Result<String, String> {
         return Err("Search query cannot be empty".into());
     }
 
-    let gate = crate::privacy::PrivacyGate::new();
+    let gate = crate::privacy::PrivacyGate::shared();
     gate.validate_egress(clean_query, "https://html.duckduckgo.com")
         .map_err(|e| format!("Privacy policy blocked web search: {e}"))?;
 
@@ -179,10 +179,7 @@ async fn search_duckduckgo_lite(query: &str) -> Result<Vec<SearchResultItem>, St
 }
 
 async fn search_duckduckgo_api(query: &str) -> Result<Vec<SearchResultItem>, String> {
-    let client = reqwest::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|e| format!("Client error: {e}"))?;
+    let client = crate::utils::shared_http_client();
 
     let url = format!("https://api.duckduckgo.com/?q={}&format=json&no_html=1&skip_disambig=1", urlencoding(query));
     let resp: serde_json::Value = client
@@ -307,7 +304,7 @@ pub async fn fetch_url(url: &str) -> Result<String, String> {
 
     let clean = clean_html_article(&text);
     let truncated = if clean.len() > 4000 {
-        format!("{}...\n[Truncated]", &clean[..4000])
+        format!("{}...\n[Truncated]", crate::utils::truncate_str(&clean, 4000))
     } else {
         clean
     };
