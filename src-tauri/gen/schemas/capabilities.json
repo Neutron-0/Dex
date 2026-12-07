@@ -1,1 +1,1 @@
-{"default":{"identifier":"default","description":"Default capability for Dex main window","local":true,"windows":["main","widget","overlay"],"permissions":["core:default","shell:allow-open","global-shortcut:default"]}}
+{"default":{"identifier":"default","description":"Default capability for Dex main window","local":true,"windows":["main","widget","overlay"],"permissions":["core:default","core:window:allow-start-dragging","core:window:allow-show","core:window:allow-hide","core:window:allow-minimize","shell:allow-open","global-shortcut:default"]}}
