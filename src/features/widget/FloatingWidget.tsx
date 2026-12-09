@@ -187,18 +187,16 @@ export const FloatingWidget: React.FC = () => {
     }
   };
 
-  // Dragging must clear even when pointer-up happens outside the pet
-  // element (window drags leave the element) — otherwise the cat is stuck
-  // in its dragging animation forever.
+  // Backup clear for releases the element handler misses (non-native drags,
+  // synthetic events). The primary drag-end signal is pointerup; blur and
+  // buttons===0 moves also occur *during* a native drag and must not clear.
   useEffect(() => {
     const clear = () => setIsDraggingPet(false);
     window.addEventListener('pointerup', clear);
     window.addEventListener('pointercancel', clear);
-    window.addEventListener('blur', clear);
     return () => {
       window.removeEventListener('pointerup', clear);
       window.removeEventListener('pointercancel', clear);
-      window.removeEventListener('blur', clear);
     };
   }, []);
 
@@ -211,13 +209,6 @@ export const FloatingWidget: React.FC = () => {
   };
 
   const handlePetPointerMove = (e: React.PointerEvent) => {
-    // No buttons held => any earlier drag already ended (e.g. native OS
-    // window drag swallowed the pointer-up). Never stay stuck dragging.
-    if (e.buttons === 0) {
-      setIsDraggingPet(false);
-      if (dragStartRef.current?.dragged) dragStartRef.current = null;
-      return;
-    }
     const start = dragStartRef.current;
     if (!start || start.dragged) return;
     const dx = e.clientX - start.x;
@@ -226,9 +217,12 @@ export const FloatingWidget: React.FC = () => {
       start.dragged = true;
       setIsDraggingPet(true);
       if (isTauri()) {
-        void import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) =>
-          getCurrentWebviewWindow().startDragging()
-        );
+        // Fire-and-forget: the native move loop owns the mouse until release;
+        // the promise resolving is NOT a reliable drag-end signal (it can
+        // settle immediately). Window pointerup (above) ends the clip.
+        void import('@tauri-apps/api/webviewWindow')
+          .then(({ getCurrentWebviewWindow }) => getCurrentWebviewWindow().startDragging())
+          .catch(() => undefined);
       }
     }
   };
