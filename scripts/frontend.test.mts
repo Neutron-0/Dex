@@ -275,6 +275,9 @@ test('every supplied Cyber Cat GIF is imported and reachable from a state', () =
   for (const label of ['conducting', 'juggling', 'building', 'carrying', 'sweeping', 'mini-sleeping']) {
     assert.ok(assetsModule.includes(`name: '${label}'`), `gallery label ${label} missing`);
   }
+  // Every gallery clip carries an explicit state + variant for the picker.
+  assert.equal((assetsModule.match(/state: '/g) ?? []).length >= 19, true, 'gallery must map all 19 clips to states');
+  assert.equal((assetsModule.match(/mini: (true|false)/g) ?? []).length >= 19, true, 'gallery must mark mini variants');
 });
 
 test('Cyber Cat GIF frame delays stay at original speed (not sped up)', () => {

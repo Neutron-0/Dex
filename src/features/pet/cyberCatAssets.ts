@@ -115,26 +115,26 @@ let preloadStarted = false;
 
 /** Every GIF in the supplied pack with what it depicts and when Dex shows
  *  it. Used by the Settings gallery so all artwork is visible in-app. */
-export const CYBERCAT_GALLERY: readonly { src: string; name: string; trigger: string }[] = [
-  { src: idle, name: 'idle', trigger: 'Default resting state' },
-  { src: thinking, name: 'thinking', trigger: 'Routing / transcribing / received' },
-  { src: conducting, name: 'conducting', trigger: 'Planning a task' },
-  { src: working, name: 'working', trigger: 'Executing a 1-step task' },
-  { src: juggling, name: 'juggling', trigger: 'Executing a 2-step task' },
-  { src: building, name: 'building', trigger: 'Executing 3+ steps / replanning repair' },
-  { src: carrying, name: 'carrying', trigger: 'Between steps / just completed' },
-  { src: sweeping, name: 'sweeping', trigger: 'Just cancelled (cleanup)' },
-  { src: notification, name: 'notification', trigger: 'Listening / approval needed' },
-  { src: happy, name: 'happy', trigger: 'Speaking / celebrating completion' },
-  { src: error, name: 'error', trigger: 'Task failed / error' },
-  { src: annoying, name: 'annoying', trigger: 'Poked repeatedly' },
-  { src: dragging, name: 'dragging', trigger: 'Being dragged around the desktop' },
-  { src: sleeping, name: 'sleeping', trigger: 'Idle for 30s' },
-  { src: miniIdle, name: 'mini-idle', trigger: 'Mini variant — idle (sidebar)' },
-  { src: miniWorking, name: 'mini-working', trigger: 'Mini variant — thinking/working' },
-  { src: miniAlert, name: 'mini-alert', trigger: 'Mini variant — listening/approval/error' },
-  { src: miniHappy, name: 'mini-happy', trigger: 'Mini variant — speaking/completed' },
-  { src: miniSleeping, name: 'mini-sleeping', trigger: 'Mini variant — idle 30s' },
+export const CYBERCAT_GALLERY: readonly { src: string; name: string; trigger: string; state: CyberCatState; mini: boolean }[] = [
+  { src: idle, name: 'idle', state: 'idle', mini: false, trigger: 'Default resting state' },
+  { src: thinking, name: 'thinking', state: 'thinking', mini: false, trigger: 'Routing / transcribing / received' },
+  { src: conducting, name: 'conducting', state: 'conducting', mini: false, trigger: 'Planning a task' },
+  { src: working, name: 'working', state: 'working', mini: false, trigger: 'Executing a 1-step task' },
+  { src: juggling, name: 'juggling', state: 'juggling', mini: false, trigger: 'Executing a 2-step task' },
+  { src: building, name: 'building', state: 'building', mini: false, trigger: 'Executing 3+ steps / replanning repair' },
+  { src: carrying, name: 'carrying', state: 'carrying', mini: false, trigger: 'Between steps / just completed' },
+  { src: sweeping, name: 'sweeping', state: 'sweeping', mini: false, trigger: 'Just cancelled (cleanup)' },
+  { src: notification, name: 'notification', state: 'listening', mini: false, trigger: 'Listening / approval needed' },
+  { src: happy, name: 'happy', state: 'happy', mini: false, trigger: 'Speaking / celebrating completion' },
+  { src: error, name: 'error', state: 'error', mini: false, trigger: 'Task failed / error' },
+  { src: annoying, name: 'annoying', state: 'annoyed', mini: false, trigger: 'Poked repeatedly' },
+  { src: dragging, name: 'dragging', state: 'dragging', mini: false, trigger: 'Being dragged around the desktop' },
+  { src: sleeping, name: 'sleeping', state: 'sleeping', mini: false, trigger: 'Idle for 30s' },
+  { src: miniIdle, name: 'mini-idle', state: 'idle', mini: true, trigger: 'Mini variant — idle (sidebar)' },
+  { src: miniWorking, name: 'mini-working', state: 'working', mini: true, trigger: 'Mini variant — thinking/working' },
+  { src: miniAlert, name: 'mini-alert', state: 'approval', mini: true, trigger: 'Mini variant — listening/approval/error' },
+  { src: miniHappy, name: 'mini-happy', state: 'happy', mini: true, trigger: 'Mini variant — speaking/completed' },
+  { src: miniSleeping, name: 'mini-sleeping', state: 'sleeping', mini: true, trigger: 'Mini variant — idle 30s' },
 ];
 
 /** Decode every clip once so state swaps are instant (no reload flicker
