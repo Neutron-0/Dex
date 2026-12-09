@@ -9,8 +9,21 @@ pub fn get_app_settings() -> Result<AppSettings, String> {
 }
 
 #[tauri::command]
-pub fn save_app_settings(settings: AppSettings) -> Result<(), String> {
-    save_settings(&settings)
+pub async fn save_app_settings(
+    settings: AppSettings,
+    voice: tauri::State<'_, crate::commands::voice::VoicePipelineHandle>,
+) -> Result<(), String> {
+    save_settings(&settings)?;
+    // Refresh the voice pipeline's Laya engine so endpoint/enabled/threshold
+    // changes apply immediately (previously only picked up at restart).
+    let engine = std::sync::Arc::new(crate::engine::LayaEngine::new(
+        &settings.laya_endpoint,
+        settings.laya_enabled,
+        settings.laya_confidence_threshold,
+    ));
+    let mut pipeline = voice.0.lock().await;
+    pipeline.set_laya_engine(engine);
+    Ok(())
 }
 
 #[tauri::command]
@@ -45,7 +58,7 @@ pub async fn evaluate_laya_decision(
             "intent": intent,
             "confidence": conf,
             "is_confident": conf >= 0.80,
-            "source": "laya_system_1"
+            "source": crate::engine::laya::last_outcome_source()
         }))
     } else {
         Ok(serde_json::json!({

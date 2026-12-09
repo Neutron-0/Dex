@@ -88,6 +88,22 @@ fn laya_cooldown_cell() -> &'static std::sync::Mutex<std::time::Instant> {
     CELL.get_or_init(|| std::sync::Mutex::new(std::time::Instant::now()))
 }
 
+/// How the most recent decision was produced: 0=none yet, 1=live server,
+/// 2=in-process fallback heuristics. Lets callers label results honestly.
+static LAYA_LAST_OUTCOME: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+pub fn last_outcome_source() -> &'static str {
+    match LAYA_LAST_OUTCOME.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => "laya_server",
+        2 => "laya_fallback_heuristics",
+        _ => "laya_unknown",
+    }
+}
+
+fn mark_fallback_outcome() {
+    LAYA_LAST_OUTCOME.store(2, std::sync::atomic::Ordering::Relaxed);
+}
+
 impl Default for LayaEngine {
     fn default() -> Self {
         Self::new("http://127.0.0.1:8000/api/decide", true, 0.80)
@@ -117,6 +133,7 @@ impl LayaEngine {
         questions: HashMap<String, LayaQuestion>,
     ) -> HashMap<String, LayaPrediction> {
         if !self.enabled {
+            mark_fallback_outcome();
             return self.fallback_calibrate(&state, &questions);
         }
 
@@ -125,6 +142,7 @@ impl LayaEngine {
         {
             let until = *laya_cooldown_cell().lock().unwrap_or_else(|e| e.into_inner());
             if std::time::Instant::now() < until {
+                mark_fallback_outcome();
                 return self.fallback_calibrate(&state, &questions);
             }
         }
@@ -144,6 +162,7 @@ impl LayaEngine {
         {
             Ok(response) if response.status().is_success() => {
                 if let Ok(data) = response.json::<LayaDecisionResponse>().await {
+                    LAYA_LAST_OUTCOME.store(1, std::sync::atomic::Ordering::Relaxed);
                     return data.predictions;
                 }
             }
@@ -153,6 +172,7 @@ impl LayaEngine {
         if let Ok(mut until) = laya_cooldown_cell().lock() {
             *until = std::time::Instant::now() + Duration::from_secs(30);
         }
+        mark_fallback_outcome();
 
         // Calibrated zero-cost fallback
         self.fallback_calibrate(&state, &questions)
