@@ -14,7 +14,7 @@ import { useVoiceStore } from '../../stores/voiceStore';
 import { useExecutionStore } from '../../stores/executionStore';
 import { ttsService } from '../../services/ttsService';
 import { dismissPetBootSurface } from '../widget/petBootSurface';
-import { resolveCyberCatState } from './cyberCatState';
+import { resolveCyberCatState, type CyberCatState } from './cyberCatState';
 import { cyberCatAsset, preloadCyberCatAssets } from './cyberCatAssets';
 
 interface PetCanvasProps {
@@ -25,6 +25,10 @@ interface PetCanvasProps {
   mini?: boolean;
   /** True while the user is dragging the pet window. */
   dragging?: boolean;
+  /** Manual override from the animation picker: forces this clip. */
+  forcedState?: CyberCatState | null;
+  /** Variant for the forced clip. */
+  forcedMini?: boolean;
 }
 
 /** Idle this long with no interaction -> sleeping clip (theme: 20s relaxed, 60s sleep; 30s keeps it reachable in normal use). */
@@ -45,6 +49,8 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   interactive = true,
   mini = false,
   dragging = false,
+  forcedState = null,
+  forcedMini = false,
 }) => {
   const { mood, interact, lastInteraction } = usePetStore();
   const { state: voiceState } = useVoiceStore();
@@ -160,7 +166,8 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     return () => window.clearTimeout(timer);
   }, [state, displayState]);
 
-  const src = cyberCatAsset(displayState, mini);
+  const shownState = forcedState ?? displayState;
+  const src = cyberCatAsset(shownState, forcedState ? forcedMini : mini);
 
   const handleImgLoad = () => {
     // First real Cyber Cat frame is on screen: the boot stand-in can go.
@@ -174,7 +181,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     <div
       onClick={interactive ? interact : undefined}
       className={`relative inline-flex items-center justify-center cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95 select-none ${className}`}
-      title={`Dex — Cyber Cat (${displayState})`}
+      title={`Dex — Cyber Cat (${shownState})`}
     >
       <img
         src={src}
