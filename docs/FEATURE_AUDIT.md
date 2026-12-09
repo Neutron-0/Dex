@@ -44,7 +44,7 @@ Groq IDs remain "capability unknown" until Groq docs/metadata cover them.
 | Mini variant | Fixed+Verified | Sidebar cat always uses mini pack; desktop pet toolbar toggle. Live: mini-alert (approval), mini-happy (celebrating) seen in sidebar screenshots. |
 | Boot surface (no blank transparent window) | Fixed+Verified | index.html paints Cyber Cat idle GIF (`public/dex-boot-cat.gif`) before bundle; `PetCanvas` dismisses on first loaded frame; gated to ≤480px widget viewport (or ?window=widget); absent on main/overlay. |
 | Transparent compositing | Verified | GIFs have transparent bg (index 253); real-screen desktop captures show clean compositing. (CDP `captureScreenshot` shows a purple disc artifact from alpha handling — not user-visible on the real desktop.) |
-| Click/drag/annoyed reactions | Fixed+Verified | Drag drives dragging.gif (live-verified incl. release-outside-element clearing via window pointerup/blur/buttons===0 guards); 3 pokes in 2.5s → annoying 3.5s. |
+| Click/drag/annoyed reactions | Fixed+Verified | Drag uses pointer capture + awaited native drag (clip ends on release via drag settle / document pointerup backup; no blur/buttons guards, which cut the clip short); 3 pokes in 2.5s → annoying 3.5s. Real-mouse drag test: clip sustained through move+hold, cleared on release, window follows. |
 | Desktop visual check | Verified | Real-screen + CDP captures: idle cat, listening bell clip, settings provider page, gallery grid. |
 
 ## C. Voice
