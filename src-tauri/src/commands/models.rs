@@ -206,6 +206,14 @@ fn verified_groq_capabilities(id: &str) -> Vec<ModelCapability> {
         "playai-tts-arabic" => vec![TextToSpeech],
         "orpheus-v1-english" => vec![TextToSpeech],
         "orpheus-arabic-saudi" => vec![TextToSpeech],
+        // IDs confirmed in the live Groq catalogue for this account class
+        // (2026-12-09): chat/reasoning models that replaced llama-3.3-70b.
+        "qwen/qwen3.8-27b" => vec![Chat, Reasoning],
+        "openai/gpt-oss-120b" => vec![Chat, Reasoning],
+        "openai/gpt-oss-20b" => vec![Chat],
+        "allam-2-7b" => vec![Chat],
+        "canopylabs/orpheus-v1-english" => vec![TextToSpeech],
+        "canopylabs/orpheus-arabic-saudi" => vec![TextToSpeech],
         _ => vec![],
     }
 }

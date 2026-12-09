@@ -110,21 +110,26 @@ impl AsrEngine for MultiAsrEngine {
     fn transcribe(&self, audio: &[f32], options: &AsrOptions) -> Result<Transcript, String> {
         let settings = load_settings();
 
-        // 1. Check for Groq API Key (whisper-large-v3-turbo: ultra fast ~150ms latency, Wispr Flow-level accuracy)
-        let groq_key = settings
-            .providers
-            .get("groq")
-            .map(|p| p.api_key.trim().to_string())
-            .filter(|k| !k.is_empty())
-            .or_else(|| {
-                if settings.provider.to_lowercase() == "groq" || settings.api_key.trim().starts_with("gsk_") {
-                    let k = settings.api_key.trim().to_string();
-                    if !k.is_empty() { Some(k) } else { None }
-                } else {
-                    None
-                }
-            })
-            .or_else(|| std::env::var("GROQ_API_KEY").ok().filter(|k| !k.trim().is_empty()));
+        // 1. Check for Groq API Key. The top-level key is the active Settings
+        // field and wins when it is a Groq key; the per-provider snapshot can
+        // hold a stale duplicate (verified live 2026-12-09).
+        let groq_key = {
+            let top = settings.api_key.trim().to_string();
+            let from_top = if settings.provider.to_lowercase() == "groq" || top.starts_with("gsk_") {
+                if !top.is_empty() { Some(top) } else { None }
+            } else {
+                None
+            };
+            from_top
+                .or_else(|| {
+                    settings
+                        .providers
+                        .get("groq")
+                        .map(|p| p.api_key.trim().to_string())
+                        .filter(|k| !k.is_empty())
+                })
+                .or_else(|| std::env::var("GROQ_API_KEY").ok().filter(|k| !k.trim().is_empty()))
+        };
 
         // 2. Check for OpenAI API Key (whisper-1)
         let openai_key = settings

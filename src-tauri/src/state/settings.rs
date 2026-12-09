@@ -276,9 +276,11 @@ pub fn migrate_groq_key_stored_under_xai(settings: &mut AppSettings) {
     }
 
     let groq_cfg = settings.providers.entry("groq".to_string()).or_default();
-    if groq_cfg.api_key.trim().is_empty() {
-        groq_cfg.api_key = settings.api_key.clone();
-    }
+    // The top-level key is the active field the Settings UI binds and saves;
+    // the per-provider snapshot can hold a stale duplicate (verified live:
+    // top-level key authenticated, providers.groq duplicate returned 401).
+    // During this migration the top-level Groq key therefore wins.
+    groq_cfg.api_key = settings.api_key.clone();
     if groq_cfg.base_url.trim().is_empty() {
         groq_cfg.base_url = "https://api.groq.com/openai/v1".to_string();
     }
@@ -447,6 +449,9 @@ mod tests {
         };
         if let Some(groq) = settings.providers.get_mut("groq") {
             groq.default_model = "groq/compound-mini".to_string();
+            // Stale invalid duplicate in the per-provider snapshot: the
+            // top-level active key must win (verified live 2026-12-09).
+            groq.api_key = "gsk_staleinvalid".to_string();
         }
         migrate_groq_key_stored_under_xai(&mut settings);
         assert_eq!(settings.provider, "groq");

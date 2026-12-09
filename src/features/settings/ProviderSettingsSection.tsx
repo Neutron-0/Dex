@@ -244,16 +244,20 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
 
     const nextPreset = PROVIDER_PRESETS[newProvider];
     const savedForNext = currentProviders[newProvider];
+    // 'compound-mini' was a deprecated placeholder slug: treat a saved
+    // snapshot carrying it as "no selection" instead of resurrecting it.
+    const cleanSaved = (v?: string) =>
+      v && v !== 'compound-mini' && v !== 'groq/compound-mini' && v !== 'openrouter/auto' && v !== 'auto' ? v : '';
 
     setSettings((prev) => ({
       ...prev,
       provider: newProvider,
       api_key: savedForNext?.api_key !== undefined ? savedForNext.api_key : '',
       base_url: savedForNext?.base_url || nextPreset?.defaultBaseUrl || '',
-      model: savedForNext?.default_model || nextPreset?.defaultModel || '',
-      script_model: savedForNext?.script_model || '',
-      vision_model: savedForNext?.vision_model || '',
-      research_model: savedForNext?.research_model || '',
+      model: cleanSaved(savedForNext?.default_model) || nextPreset?.defaultModel || '',
+      script_model: cleanSaved(savedForNext?.script_model) || '',
+      vision_model: cleanSaved(savedForNext?.vision_model) || '',
+      research_model: cleanSaved(savedForNext?.research_model) || '',
       fast_model: savedForNext?.fast_model || '',
       transcription_model: savedForNext?.transcription_model || '',
       tts_model: savedForNext?.tts_model || '',
