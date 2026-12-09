@@ -169,6 +169,22 @@ export function prepareSpeechText(text: string): string {
   return out;
 }
 
+/**
+ * True for progress/status narration that must be shown but never spoken
+ * ("Processing: …", "Thinking...", "Listening...", …). Only actual assistant
+ * responses reach the user's ears.
+ */
+export function isStatusNarration(text: string): boolean {
+  const t = text.trim();
+  if (!t) return false;
+  if (/^(processing|thinking|listening|working|transcribing|routing|waiting|recovering|verifying|planning|executing|dictating|recording)\s*[:…]/i.test(t)) {
+    return true;
+  }
+  // Bare short status phrases ("Thinking...", "Working on it")
+  const words = t.replace(/[.]+$/, '').split(/\s+/).filter(Boolean);
+  return words.length <= 4 && /^(thinking|listening|working|processing|transcribing|routing|waiting|verifying|planning|executing|dictating|recording|recovering)\b/i.test(t);
+}
+
 const TRUSTED_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
 const EDGE_WS_BASE = 'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
 
@@ -310,6 +326,9 @@ class TTSService {
   public async speak(text: string, customVoice?: string, customEngine?: TtsEngine): Promise<void> {
     const cleanText = prepareSpeechText(text);
     if (!cleanText) return;
+    // Status narration ("Processing: …", "Thinking...") is visual only:
+    // never spoken, and never interrupts a response already playing.
+    if (isStatusNarration(cleanText)) return;
 
     // Immediately stop any active speech (Barge-In)
     this.stop();

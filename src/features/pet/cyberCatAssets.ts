@@ -105,3 +105,16 @@ export const MINI_CYBERCAT_BY_STATE: Record<CyberCatState, string> = {
 export function cyberCatAsset(state: CyberCatState, mini: boolean): string {
   return mini ? MINI_CYBERCAT_BY_STATE[state] : FULL_CYBERCAT_BY_STATE[state];
 }
+
+let preloadStarted = false;
+
+/** Decode every clip once so state swaps are instant (no reload flicker
+ *  when the assistant state changes mid-conversation). */
+export function preloadCyberCatAssets(): void {
+  if (preloadStarted || typeof Image === 'undefined') return;
+  preloadStarted = true;
+  for (const src of ALL_CYBERCAT_ASSETS) {
+    const img = new Image();
+    img.src = src;
+  }
+}

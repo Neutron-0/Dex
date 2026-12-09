@@ -15,7 +15,7 @@ import { useExecutionStore } from '../../stores/executionStore';
 import { ttsService } from '../../services/ttsService';
 import { dismissPetBootSurface } from '../widget/petBootSurface';
 import { resolveCyberCatState } from './cyberCatState';
-import { cyberCatAsset } from './cyberCatAssets';
+import { cyberCatAsset, preloadCyberCatAssets } from './cyberCatAssets';
 
 interface PetCanvasProps {
   size?: number;
@@ -43,7 +43,33 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   const stepCount = useExecutionStore((s) => s.currentExecution?.steps?.length ?? 0);
   const [isSpeakingTts, setIsSpeakingTts] = useState<boolean>(false);
   const [idleTooLong, setIdleTooLong] = useState<boolean>(false);
+  const [recentlyCompleted, setRecentlyCompleted] = useState<boolean>(false);
+  const [recentlyCancelled, setRecentlyCancelled] = useState<boolean>(false);
   const bootDismissedRef = useRef(false);
+  const prevExecStatusRef = useRef(execStatus);
+
+  // Brief post-execution beats so carrying/sweeping clips actually appear:
+  // completed -> carrying the result (~1.8s), cancelled -> sweeping up (~4s).
+  useEffect(() => {
+    const prev = prevExecStatusRef.current;
+    prevExecStatusRef.current = execStatus;
+    if (prev === execStatus) return;
+    if (execStatus === 'completed') {
+      setRecentlyCompleted(true);
+      const t = window.setTimeout(() => setRecentlyCompleted(false), 1800);
+      return () => window.clearTimeout(t);
+    }
+    if (execStatus === 'cancelled') {
+      setRecentlyCancelled(true);
+      const t = window.setTimeout(() => setRecentlyCancelled(false), 4000);
+      return () => window.clearTimeout(t);
+    }
+    return undefined;
+  }, [execStatus]);
+
+  useEffect(() => {
+    preloadCyberCatAssets();
+  }, []);
 
   useEffect(() => {
     const unsubSpeak = ttsService.onSpeakingChange((speaking) => {
@@ -72,6 +98,8 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     isDragging: dragging,
     isSleeping: idleTooLong,
     stepCount,
+    recentlyCompleted,
+    recentlyCancelled,
   });
 
   const src = cyberCatAsset(state, mini);
@@ -91,7 +119,6 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
       title={`Dex — Cyber Cat (${state})`}
     >
       <img
-        key={src}
         src={src}
         alt="Dex, the Cyber Cat assistant"
         draggable={false}

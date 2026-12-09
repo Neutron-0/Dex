@@ -21,6 +21,8 @@ interface VoiceStoreState {
   db: number;
   lastTranscript: string | null;
   assistantFeedback: string | null;
+  /** Visual-only progress narration (e.g. "Processing: …"). Never spoken. */
+  actionStatus: string | null;
   lastMetrics: VoiceLatencyMetrics | null;
   error: string | null;
   dictionary: string[];
@@ -60,6 +62,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   db: -100,
   lastTranscript: null,
   assistantFeedback: null,
+  actionStatus: null,
   lastMetrics: null,
   error: null,
   dictionary: [],
@@ -71,7 +74,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
 
   startDictation: async (mode = 'push_to_talk') => {
     try {
-      set({ error: null, mode, sessionType: 'dictation', assistantFeedback: null });
+      set({ error: null, mode, sessionType: 'dictation', assistantFeedback: null, actionStatus: null });
       const sessionId = await safeInvoke<string>('start_dictation', { mode });
       set({ state: 'listening', sessionId });
     } catch (err: unknown) {
@@ -81,7 +84,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
 
   startAssistant: async (mode = 'toggle') => {
     try {
-      set({ error: null, mode, sessionType: 'assistant', assistantFeedback: null });
+      set({ error: null, mode, sessionType: 'assistant', assistantFeedback: null, actionStatus: null });
       const sessionId = await safeInvoke<string>('start_assistant', { mode });
       set({ state: 'listening', sessionId });
     } catch (err: unknown) {
@@ -183,8 +186,10 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
         break;
 
       case 'AssistantActionStarted':
+        // Progress narration is visual only: it must never reach TTS.
+        // Only AssistantActionCompleted's result_summary is spoken.
         set({
-          assistantFeedback: `Processing: ${event.payload.action_text}`,
+          actionStatus: `Processing: ${event.payload.action_text}`,
           state: 'routing',
         });
         break;
@@ -192,16 +197,17 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
       case 'AssistantActionCompleted':
         set({
           assistantFeedback: event.payload.result_summary,
+          actionStatus: null,
           state: 'idle',
         });
         break;
 
       case 'Cancelled':
-        set({ state: 'cancelled', audioLevel: 0 });
+        set({ state: 'cancelled', audioLevel: 0, actionStatus: null });
         break;
 
       case 'Error':
-        set({ state: 'error', error: event.payload.error });
+        set({ state: 'error', error: event.payload.error, actionStatus: null });
         break;
 
       default:
@@ -218,6 +224,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
       audioLevel: 0,
       db: -100,
       assistantFeedback: null,
+      actionStatus: null,
       error: null,
     }),
 }));

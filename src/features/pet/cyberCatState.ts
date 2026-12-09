@@ -36,6 +36,10 @@ export interface CyberCatStateInput {
   isSleeping: boolean;
   /** Number of steps in the active execution plan (0 when none). */
   stepCount: number;
+  /** Execution reached `completed` within the last ~1.8s (carrying the result). */
+  recentlyCompleted?: boolean;
+  /** Execution was cancelled within the last ~4s (cleaning up). */
+  recentlyCancelled?: boolean;
 }
 
 /**
@@ -48,13 +52,22 @@ export interface CyberCatStateInput {
  */
 export function resolveCyberCatState(input: CyberCatStateInput): CyberCatState {
   const { voiceState, execStatus, mood, isSpeaking, isDragging, isSleeping, stepCount } = input;
+  const recentlyCompleted = input.recentlyCompleted ?? false;
+  const recentlyCancelled = input.recentlyCancelled ?? false;
 
   if (isDragging) return 'dragging';
   if (mood === 'error' || execStatus === 'failed') return 'error';
   if (mood === 'annoyed') return 'annoyed';
   if (execStatus === 'waiting_approval') return 'approval';
-  if (execStatus === 'recovering' || execStatus === 'replanning') return 'sweeping';
-  if (execStatus === 'verifying') return 'carrying';
+  // sweeping: recovery work, replanning after a failed step, or the cleanup
+  // moment right after a cancellation. (The frontend store never sets a
+  // bare 'recovering' status, so these are the reachable triggers.)
+  if (execStatus === 'recovering' || execStatus === 'replanning' || recentlyCancelled) return 'sweeping';
+  // carrying: verification phase, or the brief moment after completion while
+  // Dex carries the result back before celebrating.
+  if (execStatus === 'verifying' || execStatus === 'observing' || execStatus === 'deciding' || recentlyCompleted) {
+    return 'carrying';
+  }
 
   if (execStatus === 'planning' || execStatus === 'understanding' || execStatus === 'received') {
     return stepCount >= 2 ? 'conducting' : 'thinking';

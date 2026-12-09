@@ -30,6 +30,7 @@ export const FloatingWidget: React.FC = () => {
     sessionType,
     lastTranscript,
     assistantFeedback,
+    actionStatus,
     audioLevel,
     error: voiceError,
     startDictation,
@@ -60,6 +61,10 @@ export const FloatingWidget: React.FC = () => {
       void ttsService.speak(assistantFeedback);
       const timer = setTimeout(() => setShowBubble(false), 8000);
       return () => clearTimeout(timer);
+    } else if (actionStatus) {
+      // Progress narration while working: shown, never spoken.
+      setBubbleText(actionStatus);
+      setShowBubble(true);
     } else if (isListening) {
       ttsService.stop(); // Acoustic echo cancellation / barge-in
       setBubbleText(lastTranscript || (activeMode === 'assistant' ? 'Listening...' : 'Dictating...'));
@@ -72,7 +77,7 @@ export const FloatingWidget: React.FC = () => {
       const timer = setTimeout(() => setShowBubble(false), 2000);
       return () => clearTimeout(timer);
     }
-  }, [voiceError, assistantFeedback, isListening, isBusy, lastTranscript, activeMode]);
+  }, [voiceError, assistantFeedback, actionStatus, isListening, isBusy, lastTranscript, activeMode]);
 
   const { startExecution, status: execStatus, currentExecution } = useExecutionStore();
 

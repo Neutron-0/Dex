@@ -41,7 +41,8 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
             </div>
           )}
 
-          <PetCanvas size={110} />
+          {/* Mini Cyber Cat variant fits the compact sidebar card. */}
+          <PetCanvas size={110} mini />
           <div className="mt-1">
             <h2 className="text-sm font-bold text-gray-100 flex items-center justify-center gap-1.5">
               <span>Dex</span>

@@ -188,6 +188,12 @@ test('Cyber Cat state resolution maps real assistant states without flicker', as
   assert.equal(resolveCyberCatState({ ...base, isSpeaking: true }), 'speaking');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'completed' }), 'happy');
   assert.equal(resolveCyberCatState({ ...base, isSleeping: true }), 'sleeping');
+  // Reachable carrying/sweeping triggers in the real frontend store statuses:
+  // completion beat carries the result; cancel/replan sweep up.
+  assert.equal(resolveCyberCatState({ ...base, recentlyCompleted: true }), 'carrying');
+  assert.equal(resolveCyberCatState({ ...base, recentlyCancelled: true }), 'sweeping');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'replanning' }), 'sweeping');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'cancelled' }), 'idle');
 });
 
 test('prepareSpeechText makes assistant text speak naturally', async () => {
@@ -197,6 +203,36 @@ test('prepareSpeechText makes assistant text speak naturally', async () => {
   assert.ok(VOICE_AUDITION_TEXT.includes('Dex'));
   assert.ok(PIPER_VOICES.length >= 3);
   assert.ok(PIPER_VOICES.every((v) => v.id.endsWith('-medium')));
+});
+
+test('status narration is never spoken, responses are', async () => {
+  const { isStatusNarration } = await import('../src/services/ttsService.ts');
+  assert.equal(isStatusNarration('Processing: Opening Spotify'), true);
+  assert.equal(isStatusNarration('Thinking...'), true);
+  assert.equal(isStatusNarration('Listening...'), true);
+  assert.equal(isStatusNarration('Working on it'), true);
+  assert.equal(isStatusNarration('Transcribing audio'), true);
+  assert.equal(isStatusNarration('Done — Spotify is now playing your playlist.'), false);
+  assert.equal(isStatusNarration('The weather in Madurai is hot and humid today.'), false);
+  assert.equal(isStatusNarration('Working from home can be productive if you plan your day well.'), false);
+});
+
+test('voice store keeps progress narration visual-only', async () => {
+  const { useVoiceStore } = await import('../src/stores/voiceStore.ts');
+  const store = useVoiceStore.getState();
+  store.handleVoiceEvent({
+    type: 'AssistantActionStarted',
+    payload: { session_id: 's1', action_text: 'Opening Spotify', is_deterministic: true },
+  } as never);
+  assert.equal(useVoiceStore.getState().assistantFeedback, null, 'started narration must not become speakable feedback');
+  assert.match(useVoiceStore.getState().actionStatus ?? '', /Processing: Opening Spotify/);
+
+  store.handleVoiceEvent({
+    type: 'AssistantActionCompleted',
+    payload: { session_id: 's1', action_text: 'Opening Spotify', result_summary: 'Spotify is open.', duration_ms: 10 },
+  } as never);
+  assert.equal(useVoiceStore.getState().assistantFeedback, 'Spotify is open.');
+  assert.equal(useVoiceStore.getState().actionStatus, null);
 });
 
 test('every supplied Cyber Cat GIF is imported and reachable from a state', () => {
@@ -228,4 +264,28 @@ test('every supplied Cyber Cat GIF is imported and reachable from a state', () =
   }
   // The boot stand-in is the idle animation, shipped statically.
   assert.ok(readFileSync('public/dex-boot-cat.gif').length > 0);
+});
+
+test('Cyber Cat GIF frame delays stay at original speed (not sped up)', () => {
+  const firstDelayCs = (file: string): number => {
+    const buf = readFileSync(file);
+    for (let i = 0; i + 6 < buf.length; i++) {
+      if (buf[i] === 0x21 && buf[i + 1] === 0xf9) {
+        return buf[i + 4] | (buf[i + 5] << 8);
+      }
+    }
+    throw new Error(`no GCE delay found in ${file}`);
+  };
+  const files = [
+    'cybercat-annoying.gif', 'cybercat-building.gif', 'cybercat-carrying.gif', 'cybercat-conducting.gif',
+    'cybercat-dragging.gif', 'cybercat-error.gif', 'cybercat-happy.gif', 'cybercat-idle.gif',
+    'cybercat-juggling.gif', 'cybercat-notification.gif', 'cybercat-sleeping.gif', 'cybercat-sweeping.gif',
+    'cybercat-thinking.gif', 'cybercat-working.gif', 'cybercat-mini-alert.gif', 'cybercat-mini-happy.gif',
+    'cybercat-mini-idle.gif', 'cybercat-mini-sleeping.gif', 'cybercat-mini-working.gif',
+  ];
+  for (const f of files) {
+    const d = firstDelayCs(`src/assets/cybercat/${f}`);
+    assert.ok(d >= 9, `${f} first frame delay ${d}cs must stay near original 100ms (no speed-up)`);
+  }
+  assert.ok(firstDelayCs('public/dex-boot-cat.gif') >= 9);
 });
