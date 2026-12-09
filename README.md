@@ -8,6 +8,35 @@
 
 ---
 
+## Current status — Dec 2026 overhaul
+
+- **Cyber Cat is Dex's character.** All 19 supplied GIFs (blue accents
+  recoloured orange, original timings) drive the desktop pet and sidebar:
+  idle, thinking, conducting, working, juggling, building, carrying,
+  sweeping, notification, happy, error, annoying, dragging, sleeping +
+  5 mini variants. Every clip maps to a real assistant state — see
+  [docs/CYBER_CAT.md](docs/CYBER_CAT.md). Settings shows the full pack
+  in a labeled gallery.
+- **Providers validate for real.** Paste a key → Dex authenticates against
+  the provider's model endpoint, discovers the live catalogue with verified
+  capabilities (chat/reasoning/tools/ASR/TTS/vision/embeddings), and lets
+  you assign models per role (primary, reasoning, fast, research, vision,
+  speech recognition, provider TTS, embeddings). Keys are DPAPI-encrypted
+  at rest. See [docs/FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md) §A.
+- **Voice:** local Piper neural TTS (offline, free) or Edge Neural, selected
+  in Settings → Voice with audition preview. Only assistant *responses* are
+  spoken — progress narration stays visual. Groq Whisper handles cloud
+  transcription when assigned and privacy policy allows; Vosk is offline ASR.
+- **Quick test without installing:** `dex.exe` in the project root is a
+  self-contained build (debug bundle with embedded frontend). Keep
+  `libvosk.dll`, `libgcc_s_seh-1.dll`, `libstdc++-6.dll` and
+  `libwinpthread-1.dll` next to it in the root — without them Windows
+  reports `libvosk.dll was not found`. For a per-user install use
+  `src-tauri\target\debug\bundle\nsis\Dex_0.3.0_x64-setup.exe`
+  (rebuild with `npx tauri build --debug`).
+
+---
+
 ## Table of Contents
 
 - [1. Philosophy & Core Paradigm](#1-philosophy--core-paradigm)
