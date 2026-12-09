@@ -11,6 +11,7 @@ import { PrivacySettingsSection } from './PrivacySettingsSection';
 import { VoiceSettingsSection } from './VoiceSettingsSection';
 import { ProviderSettingsSection } from './ProviderSettingsSection';
 import { LayaSettingsSection } from './LayaSettingsSection';
+import { CyberCatGallery } from '../pet/CyberCatGallery';
 
 export const SettingsView: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>({
@@ -96,6 +97,8 @@ export const SettingsView: React.FC = () => {
           settings={settings}
           onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
         />
+
+        <CyberCatGallery />
 
         {/* Hotkeys */}
         <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">

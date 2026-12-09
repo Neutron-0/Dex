@@ -180,12 +180,15 @@ test('Cyber Cat state resolution maps real assistant states without flicker', as
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'verifying' }), 'carrying');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'planning', stepCount: 3 }), 'conducting');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'planning', stepCount: 1 }), 'conducting');
-  assert.equal(resolveCyberCatState({ ...base, execStatus: 'received' }), 'thinking');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'received' }), 'conducting');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 1 }), 'working');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 2 }), 'juggling');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 5 }), 'building');
   // Between steps: a finished step's result is carried into the next one.
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 2, completedStepCount: 1 }), 'carrying');
+  // Elapsed-time escalation: one long step still reaches juggling/building.
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 1, executingSecs: 7 }), 'juggling');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 1, executingSecs: 25 }), 'building');
   assert.equal(resolveCyberCatState({ ...base, voiceState: 'listening' }), 'listening');
   assert.equal(resolveCyberCatState({ ...base, voiceState: 'routing' }), 'thinking');
   assert.equal(resolveCyberCatState({ ...base, isSpeaking: true }), 'speaking');
@@ -267,6 +270,11 @@ test('every supplied Cyber Cat GIF is imported and reachable from a state', () =
   }
   // The boot stand-in is the idle animation, shipped statically.
   assert.ok(readFileSync('public/dex-boot-cat.gif').length > 0);
+  // Settings gallery displays the complete pack with labels.
+  assert.ok(assetsModule.includes('CYBERCAT_GALLERY'), 'all clips must be listed in the gallery');
+  for (const label of ['conducting', 'juggling', 'building', 'carrying', 'sweeping', 'mini-sleeping']) {
+    assert.ok(assetsModule.includes(`name: '${label}'`), `gallery label ${label} missing`);
+  }
 });
 
 test('Cyber Cat GIF frame delays stay at original speed (not sped up)', () => {

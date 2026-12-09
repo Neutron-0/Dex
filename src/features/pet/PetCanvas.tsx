@@ -30,6 +30,15 @@ interface PetCanvasProps {
 /** Idle this long with no interaction -> sleeping clip (theme: 20s relaxed, 60s sleep; 30s keeps it reachable in normal use). */
 const SLEEP_AFTER_MS = 30_000;
 
+/**
+ * Work-phase clips hold for at least this long so they are actually seen
+ * during fast executions (planning can flash by in <1s when the model is
+ * quick). Reactive states (dragging, listening, error, approval,
+ * annoyed, cancelled-cleanup) always switch immediately.
+ */
+const MIN_HOLD_MS = 1200;
+const HELD_STATES = new Set(['thinking', 'conducting', 'working', 'juggling', 'building', 'carrying']);
+
 export const PetCanvas: React.FC<PetCanvasProps> = ({
   size = 140,
   className = '',
@@ -48,6 +57,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   const [idleTooLong, setIdleTooLong] = useState<boolean>(false);
   const [recentlyCompleted, setRecentlyCompleted] = useState<boolean>(false);
   const [recentlyCancelled, setRecentlyCancelled] = useState<boolean>(false);
+  const [executingSecs, setExecutingSecs] = useState<number>(0);
   const bootDismissedRef = useRef(false);
   const prevExecStatusRef = useRef(execStatus);
 
@@ -68,6 +78,19 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
       return () => window.clearTimeout(t);
     }
     return undefined;
+  }, [execStatus]);
+
+  // Seconds spent continuously in `executing` (drives juggling/building tiers).
+  useEffect(() => {
+    if (execStatus !== 'executing') {
+      setExecutingSecs(0);
+      return undefined;
+    }
+    const startedAt = Date.now();
+    const timer = window.setInterval(() => {
+      setExecutingSecs(Math.floor((Date.now() - startedAt) / 1000));
+    }, 1000);
+    return () => window.clearInterval(timer);
   }, [execStatus]);
 
   useEffect(() => {
@@ -102,11 +125,39 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     isSleeping: idleTooLong,
     stepCount,
     completedStepCount,
+    executingSecs,
     recentlyCompleted,
     recentlyCancelled,
   });
 
-  const src = cyberCatAsset(state, mini);
+  // Minimum dwell for work-phase clips (see HELD_STATES above). Latest
+  // state wins when the hold expires, so a phase that races past still
+  // lands on the correct current clip instead of a stale queued one.
+  const [displayState, setDisplayState] = useState(state);
+  const displaySinceRef = useRef(Date.now());
+  const pendingStateRef = useRef(state);
+  useEffect(() => {
+    pendingStateRef.current = state;
+    if (state === displayState) return;
+    if (!HELD_STATES.has(displayState)) {
+      setDisplayState(state);
+      displaySinceRef.current = Date.now();
+      return;
+    }
+    const elapsed = Date.now() - displaySinceRef.current;
+    if (elapsed >= MIN_HOLD_MS) {
+      setDisplayState(state);
+      displaySinceRef.current = Date.now();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDisplayState(pendingStateRef.current);
+      displaySinceRef.current = Date.now();
+    }, MIN_HOLD_MS - elapsed);
+    return () => window.clearTimeout(timer);
+  }, [state, displayState]);
+
+  const src = cyberCatAsset(displayState, mini);
 
   const handleImgLoad = () => {
     // First real Cyber Cat frame is on screen: the boot stand-in can go.
@@ -120,7 +171,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     <div
       onClick={interactive ? interact : undefined}
       className={`relative inline-flex items-center justify-center cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95 select-none ${className}`}
-      title={`Dex — Cyber Cat (${state})`}
+      title={`Dex — Cyber Cat (${displayState})`}
     >
       <img
         src={src}

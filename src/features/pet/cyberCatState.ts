@@ -52,6 +52,8 @@ export interface CyberCatStateInput {
   stepCount: number;
   /** Steps already succeeded in the active plan (carrying result between steps). */
   completedStepCount?: number;
+  /** Seconds spent in the current executing phase (long work escalates tiers). */
+  executingSecs?: number;
   /** Execution reached `completed` within the last ~1.8s (carrying the result). */
   recentlyCompleted?: boolean;
   /** Execution was cancelled within the last ~4s (cleaning up). */
@@ -88,19 +90,22 @@ export function resolveCyberCatState(input: CyberCatStateInput): CyberCatState {
     return 'carrying';
   }
 
-  if (execStatus === 'planning') {
-    // Orchestrating the plan (baton) regardless of plan size.
+  if (execStatus === 'planning' || execStatus === 'received' || execStatus === 'understanding') {
+    // Orchestrating from the moment the task lands (baton) — the planner
+    // LLM call that follows is part of conducting, so the clip dwells for
+    // the whole planning window instead of flashing by.
     return 'conducting';
-  }
-  if (execStatus === 'received' || execStatus === 'understanding') {
-    return 'thinking';
   }
 
   if (execStatus === 'executing' || execStatus === 'observing' || execStatus === 'deciding') {
     // Carrying a finished step's result into the next one.
     if (completedSteps >= 1 && completedSteps < stepCount) return 'carrying';
-    if (stepCount >= 3) return 'building';
-    if (stepCount === 2) return 'juggling';
+    // Heavy tiers: plan size OR elapsed time (planner often compresses to a
+    // single long step; sustained work escalates working -> juggling ->
+    // building so every work clip is reachable in normal use).
+    const secs = input.executingSecs ?? 0;
+    if (stepCount >= 3 || secs >= 20) return 'building';
+    if (stepCount >= 2 || secs >= 6) return 'juggling';
     return 'working';
   }
 
