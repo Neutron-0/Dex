@@ -15,6 +15,8 @@ import {
   FileText,
 } from 'lucide-react';
 import { PetCanvas } from '../pet/PetCanvas';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { PhysicalPosition, currentMonitor } from '@tauri-apps/api/window';
 import { CYBERCAT_GALLERY } from '../pet/cyberCatAssets';
 import type { CyberCatState } from '../pet/cyberCatState';
 import { usePetStore } from '../../stores/petStore';
@@ -209,6 +211,90 @@ export const FloatingWidget: React.FC = () => {
     }
   };
 
+  // --- Edge physics: which screen edge is the pet docked against? ---
+  type EdgeSide = 'left' | 'right' | 'bottom' | 'top' | null;
+  const [edgeSide, setEdgeSide] = useState<EdgeSide>(null);
+  const [petShownState, setPetShownState] = useState<CyberCatState>('idle');
+
+  const refreshEdge = React.useCallback(async () => {
+    if (!isTauri()) return;
+    try {
+      const win = getCurrentWebviewWindow();
+      const [pos, size, monitor] = await Promise.all([win.outerPosition(), win.outerSize(), currentMonitor()]);
+      if (!monitor) return;
+      const wa = monitor.workArea;
+      const SNAP = 6;
+      if (pos.x <= wa.position.x + SNAP) setEdgeSide('left');
+      else if (pos.x + size.width >= wa.position.x + wa.size.width - SNAP) setEdgeSide('right');
+      else if (pos.y + size.height >= wa.position.y + wa.size.height - SNAP) setEdgeSide('bottom');
+      else if (pos.y <= wa.position.y + SNAP) setEdgeSide('top');
+      else setEdgeSide(null);
+    } catch {
+      // Window APIs unavailable (browser preview): no edge poses.
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshEdge();
+    const t = window.setInterval(() => void refreshEdge(), 2000);
+    return () => window.clearInterval(t);
+  }, [refreshEdge]);
+
+  /** Magnetic snap: if a drag ends near an edge, settle flush against it. */
+  const snapToEdgeIfNear = React.useCallback(async () => {
+    if (!isTauri()) return;
+    try {
+      const win = getCurrentWebviewWindow();
+      const [pos, size, monitor] = await Promise.all([win.outerPosition(), win.outerSize(), currentMonitor()]);
+      if (!monitor) return;
+      const wa = monitor.workArea;
+      const THRESHOLD = 24;
+      const candidates = [
+        { side: 'left' as const, d: pos.x - wa.position.x, x: wa.position.x, y: pos.y },
+        { side: 'right' as const, d: wa.position.x + wa.size.width - (pos.x + size.width), x: wa.position.x + wa.size.width - size.width, y: pos.y },
+        { side: 'bottom' as const, d: wa.position.y + wa.size.height - (pos.y + size.height), x: pos.x, y: wa.position.y + wa.size.height - size.height },
+        { side: 'top' as const, d: pos.y - wa.position.y, x: pos.x, y: wa.position.y },
+      ].sort((a, b) => a.d - b.d);
+      const nearest = candidates[0];
+      if (nearest && nearest.d >= 0 && nearest.d < THRESHOLD) {
+        await win.setPosition(new PhysicalPosition(nearest.x, nearest.y));
+        setEdgeSide(nearest.side);
+      } else {
+        await refreshEdge();
+      }
+    } catch {
+      // Non-fatal.
+    }
+  }, [refreshEdge]);
+
+  // Sleep physics: when the cat falls asleep it settles onto the taskbar
+  // (bottom of the work area) instead of floating mid-screen.
+  const sleepDockedRef = React.useRef(false);
+  useEffect(() => {
+    if (petShownState !== 'sleeping') {
+      sleepDockedRef.current = false;
+      return;
+    }
+    if (sleepDockedRef.current || !isTauri()) return;
+    sleepDockedRef.current = true;
+    void (async () => {
+      try {
+        const win = getCurrentWebviewWindow();
+        const [pos, size, monitor] = await Promise.all([win.outerPosition(), win.outerSize(), currentMonitor()]);
+        if (!monitor) return;
+        const wa = monitor.workArea;
+        const x = Math.min(Math.max(pos.x, wa.position.x), wa.position.x + wa.size.width - size.width);
+        const y = wa.position.y + wa.size.height - size.height;
+        if (pos.y !== y || pos.x !== x) {
+          await win.setPosition(new PhysicalPosition(x, y));
+        }
+        setEdgeSide('bottom');
+      } catch {
+        // Non-fatal: cat sleeps wherever it is.
+      }
+    })();
+  }, [petShownState]);
+
   // --- Drag handling (MiniCPM desk-pet pattern, adapted to Tauri) ---
   // Renderer owns input + clip state; a backend thread owns window
   // movement (polls the global cursor, SetWindowPos) — see
@@ -225,9 +311,11 @@ export const FloatingWidget: React.FC = () => {
   const stopDragState = React.useCallback(() => {
     const d = dragRef.current;
     if (d?.started) void safeInvoke('pet_drag_end');
+    const wasDrag = d?.didDrag ?? false;
     dragRef.current = null;
     setIsDraggingPet(false);
-  }, []);
+    if (wasDrag) void snapToEdgeIfNear();
+  }, [snapToEdgeIfNear]);
 
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
@@ -349,6 +437,8 @@ export const FloatingWidget: React.FC = () => {
             dragging={isDraggingPet}
             forcedState={overrideClip?.state ?? null}
             forcedMini={overrideClip?.mini ?? false}
+            edgeSide={edgeSide}
+            onShownStateChange={setPetShownState}
           />
         </div>
       </div>

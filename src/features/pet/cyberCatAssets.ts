@@ -111,6 +111,9 @@ export function cyberCatAsset(state: CyberCatState, mini: boolean): string {
   return mini ? MINI_CYBERCAT_BY_STATE[state] : FULL_CYBERCAT_BY_STATE[state];
 }
 
+/** Peek-from-the-edge clip (mini-alert): cat at the screen edge looking in. */
+export const CYBERCAT_MINI_PEEK = miniAlert;
+
 let preloadStarted = false;
 
 /** Every GIF in the supplied pack with what it depicts and when Dex shows

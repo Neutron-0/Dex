@@ -15,7 +15,7 @@ import { useExecutionStore } from '../../stores/executionStore';
 import { ttsService } from '../../services/ttsService';
 import { dismissPetBootSurface } from '../widget/petBootSurface';
 import { resolveCyberCatState, type CyberCatState } from './cyberCatState';
-import { cyberCatAsset, preloadCyberCatAssets } from './cyberCatAssets';
+import { cyberCatAsset, preloadCyberCatAssets, CYBERCAT_MINI_PEEK } from './cyberCatAssets';
 
 interface PetCanvasProps {
   size?: number;
@@ -29,6 +29,10 @@ interface PetCanvasProps {
   forcedState?: CyberCatState | null;
   /** Variant for the forced clip. */
   forcedMini?: boolean;
+  /** Which screen edge the window is docked against (physics poses). */
+  edgeSide?: 'left' | 'right' | 'bottom' | 'top' | null;
+  /** Notified whenever the displayed clip changes (sleep docking etc.). */
+  onShownStateChange?: (state: CyberCatState) => void;
 }
 
 /** Idle this long with no interaction -> sleeping clip (theme: 20s relaxed, 60s sleep; 30s keeps it reachable in normal use). */
@@ -51,6 +55,8 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   dragging = false,
   forcedState = null,
   forcedMini = false,
+  edgeSide = null,
+  onShownStateChange,
 }) => {
   const { mood, interact, lastInteraction } = usePetStore();
   const { state: voiceState } = useVoiceStore();
@@ -167,7 +173,27 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   }, [state, displayState]);
 
   const shownState = forcedState ?? displayState;
-  const src = cyberCatAsset(shownState, forcedState ? forcedMini : mini);
+
+  useEffect(() => {
+    onShownStateChange?.(shownState);
+  }, [shownState, onShownStateChange]);
+
+  // Edge physics: at a left/right screen edge the cat peeks in from the
+  // side (mini-alert pose, shifted toward the edge, mirrored on the right);
+  // at the bottom it settles onto the taskbar.
+  const sidePeek =
+    !forcedState &&
+    (edgeSide === 'left' || edgeSide === 'right') &&
+    (shownState === 'idle' || shownState === 'thinking' || shownState === 'listening');
+  const src = sidePeek ? CYBERCAT_MINI_PEEK : cyberCatAsset(shownState, forcedState ? forcedMini : mini);
+  const edgeTransform =
+    edgeSide === 'left'
+      ? 'translateX(-16%)'
+      : edgeSide === 'right'
+        ? 'scaleX(-1) translateX(-16%)'
+        : edgeSide === 'bottom' && shownState === 'sleeping'
+          ? 'translateY(8%)'
+          : undefined;
 
   const handleImgLoad = () => {
     // First real Cyber Cat frame is on screen: the boot stand-in can go.
@@ -191,7 +217,14 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
         height={size}
         onLoad={handleImgLoad}
         className={`drop-shadow-lg pointer-events-none ${dragging ? '!drop-shadow-none' : ''}`}
-        style={{ width: size, height: size, objectFit: 'contain', imageRendering: 'pixelated' }}
+        style={{
+          width: size,
+          height: size,
+          objectFit: 'contain',
+          imageRendering: 'pixelated',
+          transform: edgeTransform,
+          transition: 'transform 0.35s ease',
+        }}
       />
     </div>
   );
