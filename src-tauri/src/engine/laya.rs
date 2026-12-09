@@ -80,6 +80,14 @@ pub struct LayaEngine {
     client: reqwest::Client,
 }
 
+/// Shared unreachable-server cooldown across all LayaEngine instances
+/// (commands construct a fresh engine per call, so per-instance state
+/// would never survive between calls).
+fn laya_cooldown_cell() -> &'static std::sync::Mutex<std::time::Instant> {
+    static CELL: std::sync::OnceLock<std::sync::Mutex<std::time::Instant>> = std::sync::OnceLock::new();
+    CELL.get_or_init(|| std::sync::Mutex::new(std::time::Instant::now()))
+}
+
 impl Default for LayaEngine {
     fn default() -> Self {
         Self::new("http://127.0.0.1:8000/api/decide", true, 0.80)
@@ -112,6 +120,15 @@ impl LayaEngine {
             return self.fallback_calibrate(&state, &questions);
         }
 
+        // Server unreachable recently: go straight to calibrated fallback
+        // instead of paying the request timeout on every call.
+        {
+            let until = *laya_cooldown_cell().lock().unwrap_or_else(|e| e.into_inner());
+            if std::time::Instant::now() < until {
+                return self.fallback_calibrate(&state, &questions);
+            }
+        }
+
         let request_body = LayaDecisionRequest {
             state: state.clone(),
             questions: questions.clone(),
@@ -131,6 +148,10 @@ impl LayaEngine {
                 }
             }
             _ => {}
+        }
+
+        if let Ok(mut until) = laya_cooldown_cell().lock() {
+            *until = std::time::Instant::now() + Duration::from_secs(30);
         }
 
         // Calibrated zero-cost fallback
@@ -372,5 +393,61 @@ impl LayaEngine {
         }
 
         results
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn spawn_mock_laya() -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let mut buf = [0u8; 8192];
+                let _ = stream.read(&mut buf);
+                let body = "{\"predictions\":{\"intent\":{\"selected_choice\":\"snap_window\",\"confidence\":0.99,\"probabilities\":{\"snap_window\":0.99},\"expected_score\":null,\"is_yes\":null}},\"latency_ms\":12.0}";
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes());
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn server_predictions_are_used_when_endpoint_answers() {
+        let port = spawn_mock_laya();
+        let engine = LayaEngine::new(&format!("http://127.0.0.1:{port}/api/decide"), true, 0.80);
+        // Fallback heuristics would say system_stats for this text; the mock
+        // server says snap_window — proving the live endpoint path is used.
+        let got = engine.classify_voice_intent("what is my cpu usage").await;
+        assert_eq!(got, Some(("snap_window".to_string(), 0.99)));
+    }
+
+    #[tokio::test]
+    async fn unreachable_server_falls_back_fast_after_first_probe() {
+        // Bind then drop to obtain a closed (refused) port.
+        let port = {
+            let l = TcpListener::bind("127.0.0.1:0").unwrap();
+            l.local_addr().unwrap().port()
+        };
+        let engine = LayaEngine::new(&format!("http://127.0.0.1:{port}/api/decide"), true, 0.80);
+        let first = engine.classify_voice_intent("what is my cpu usage").await;
+        assert_eq!(first, Some(("system_stats".to_string(), 0.91)));
+        let start = std::time::Instant::now();
+        let second = engine.classify_voice_intent("what is my cpu usage").await;
+        assert_eq!(second, first);
+        assert!(
+            start.elapsed() < Duration::from_millis(200),
+            "cooldown fallback must be instant, took {:?}",
+            start.elapsed()
+        );
     }
 }
