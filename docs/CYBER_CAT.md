@@ -82,6 +82,24 @@ Note: the pack has no dedicated talking clip — speaking reuses `happy`
 (the supplied theme maps its "attention" state to `happy.gif`), and
 listening uses `notification`. Every other state is a 1:1 clip.
 
+## Edge & taskbar physics
+
+The pet reacts to where it sits on screen (`FloatingWidget` polls the
+window rect against the monitor work area every 2s):
+
+- **Side peek (left/right edges):** docked against a vertical edge, the
+  idle/thinking/listening poses switch to the `mini-alert` peel-from-edge
+  clip, shifted toward the edge (mirrored on the right) so the cat appears
+  to peek in from the screen side.
+- **Magnetic snap:** ending a drag within 24px of any work-area edge snaps
+  the window flush against that edge.
+- **Taskbar sleep:** when the sleeping clip starts, the window glides to
+  rest on the bottom of the work area (taskbar) — the cat sleeps on the
+  taskbar rather than floating mid-screen. It stays docked there until
+  moved again.
+- **Bottom settle:** at the bottom edge the sleeping pose shifts down
+  slightly onto the taskbar.
+
 ## Interaction summary
 
 - **Click/tap pet** — start/stop voice assistant (or open dashboard when
