@@ -237,6 +237,14 @@ impl LlmClient {
 
         let raw = if !selected.is_empty() {
             selected
+        } else if self.provider.to_lowercase() == "groq"
+            || self.base_url.contains("groq.com")
+            || ((self.provider.to_lowercase() == "grok" || self.provider.to_lowercase() == "xai")
+                && self.api_key.trim().starts_with("gsk_"))
+        {
+            // Endpoint resolves to Groq (incl. the grok+gsk_ mismatch state):
+            // its default must be a Groq model, not an xAI slug.
+            "llama-3.3-70b-versatile".to_string()
         } else {
             match self.provider.to_lowercase().as_str() {
                 "openrouter" => if intensity == TaskIntensity::Heavy { "anthropic/claude-3.5-sonnet".to_string() } else { "meta-llama/llama-3.3-70b-instruct".to_string() },
