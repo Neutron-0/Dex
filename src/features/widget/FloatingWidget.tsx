@@ -182,14 +182,37 @@ export const FloatingWidget: React.FC = () => {
     }
   };
 
+  // Dragging must clear even when pointer-up happens outside the pet
+  // element (window drags leave the element) — otherwise the cat is stuck
+  // in its dragging animation forever.
+  useEffect(() => {
+    const clear = () => setIsDraggingPet(false);
+    window.addEventListener('pointerup', clear);
+    window.addEventListener('pointercancel', clear);
+    window.addEventListener('blur', clear);
+    return () => {
+      window.removeEventListener('pointerup', clear);
+      window.removeEventListener('pointercancel', clear);
+      window.removeEventListener('blur', clear);
+    };
+  }, []);
+
   const dragStartRef = React.useRef<{ x: number; y: number; dragged: boolean } | null>(null);
 
   const handlePetPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
+    setIsDraggingPet(false);
     dragStartRef.current = { x: e.clientX, y: e.clientY, dragged: false };
   };
 
   const handlePetPointerMove = (e: React.PointerEvent) => {
+    // No buttons held => any earlier drag already ended (e.g. native OS
+    // window drag swallowed the pointer-up). Never stay stuck dragging.
+    if (e.buttons === 0) {
+      setIsDraggingPet(false);
+      if (dragStartRef.current?.dragged) dragStartRef.current = null;
+      return;
+    }
     const start = dragStartRef.current;
     if (!start || start.dragged) return;
     const dx = e.clientX - start.x;
