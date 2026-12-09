@@ -15,6 +15,8 @@ import {
   FileText,
 } from 'lucide-react';
 import { PetCanvas } from '../pet/PetCanvas';
+import { CYBERCAT_GALLERY } from '../pet/cyberCatAssets';
+import type { CyberCatState } from '../pet/cyberCatState';
 import { usePetStore } from '../../stores/petStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useExecutionStore } from '../../stores/executionStore';
@@ -43,6 +45,9 @@ export const FloatingWidget: React.FC = () => {
   const [showBubble, setShowBubble] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
   const [miniCat, setMiniCat] = useState(false);
+  const [showAnimPicker, setShowAnimPicker] = useState(false);
+  const [overrideClip, setOverrideClip] = useState<{ state: CyberCatState; mini: boolean; name: string } | null>(null);
+  const overrideTimerRef = React.useRef<number | null>(null);
   const [isDraggingPet, setIsDraggingPet] = useState(false);
   const clickStreakRef = React.useRef<number[]>([]);
 
@@ -179,6 +184,23 @@ export const FloatingWidget: React.FC = () => {
     }
   };
 
+  const clearOverride = React.useCallback(() => {
+    setOverrideClip(null);
+    if (overrideTimerRef.current !== null) {
+      window.clearTimeout(overrideTimerRef.current);
+      overrideTimerRef.current = null;
+    }
+  }, []);
+
+  /** Play a chosen clip on the pet (animation picker). Auto-resumes live
+   *  state after 12s; dragging the pet or pressing Live cancels sooner. */
+  const playClip = (clip: (typeof CYBERCAT_GALLERY)[number]) => {
+    setOverrideClip({ state: clip.state, mini: clip.mini, name: clip.name });
+    setShowAnimPicker(false);
+    if (overrideTimerRef.current !== null) window.clearTimeout(overrideTimerRef.current);
+    overrideTimerRef.current = window.setTimeout(() => setOverrideClip(null), 12000);
+  };
+
   const handleMinimize = async () => {
     try {
       await safeInvoke('hide_pet_window');
@@ -205,31 +227,86 @@ export const FloatingWidget: React.FC = () => {
   const handlePetPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
     setIsDraggingPet(false);
+    setShowAnimPicker(false);
+    clearOverride();
     dragStartRef.current = { x: e.clientX, y: e.clientY, dragged: false };
+    // Capture so move/up keep targeting this element for the whole drag —
+    // the dragging clip then ends exactly on release, never stuck or cut short.
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic events may not support capture; window listeners still apply.
+    }
   };
+
+  const dragFollowRef = React.useRef<{
+    startClientX: number;
+    startClientY: number;
+    winX: number;
+    winY: number;
+    scale: number;
+    rafPending: boolean;
+    pendingX: number;
+    pendingY: number;
+    setPos: ((x: number, y: number) => void) | null;
+  } | null>(null);
 
   const handlePetPointerMove = (e: React.PointerEvent) => {
     const start = dragStartRef.current;
-    if (!start || start.dragged) return;
+    if (!start) return;
     const dx = e.clientX - start.x;
     const dy = e.clientY - start.y;
-    if (dx * dx + dy * dy > 25) {
+    if (!start.dragged) {
+      if (dx * dx + dy * dy <= 25) return;
       start.dragged = true;
       setIsDraggingPet(true);
       if (isTauri()) {
-        // Fire-and-forget: the native move loop owns the mouse until release;
-        // the promise resolving is NOT a reliable drag-end signal (it can
-        // settle immediately). Window pointerup (above) ends the clip.
-        void import('@tauri-apps/api/webviewWindow')
-          .then(({ getCurrentWebviewWindow }) => getCurrentWebviewWindow().startDragging())
-          .catch(() => undefined);
+        // JS-driven drag: remember where the window started, then follow
+        // the pointer with setPosition on subsequent moves.
+        void (async () => {
+          try {
+            const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+            const win = getCurrentWebviewWindow();
+            const [pos, scale] = await Promise.all([win.outerPosition(), win.scaleFactor()]);
+            dragFollowRef.current = {
+              startClientX: start.x,
+              startClientY: start.y,
+              winX: pos.x,
+              winY: pos.y,
+              scale,
+              rafPending: false,
+              pendingX: pos.x,
+              pendingY: pos.y,
+              setPos: null,
+            };
+            const { PhysicalPosition } = await import('@tauri-apps/api/window');
+            if (dragFollowRef.current) {
+              dragFollowRef.current.setPos = (x, y) => void win.setPosition(new PhysicalPosition(x, y)).catch(() => undefined);
+            }
+          } catch {
+            // Window pointerup listener still ends the clip state.
+          }
+        })();
       }
+      return;
+    }
+    const follow = dragFollowRef.current;
+    if (!follow) return;
+    follow.pendingX = follow.winX + (e.clientX - follow.startClientX) * follow.scale;
+    follow.pendingY = follow.winY + (e.clientY - follow.startClientY) * follow.scale;
+    if (!follow.rafPending) {
+      follow.rafPending = true;
+      requestAnimationFrame(() => {
+        follow.rafPending = false;
+        follow.setPos?.(follow.pendingX, follow.pendingY);
+      });
     }
   };
 
   const handlePetPointerUp = () => {
     const start = dragStartRef.current;
     dragStartRef.current = null;
+    dragFollowRef.current = null;
     setIsDraggingPet(false);
     if (start && !start.dragged) {
       // Poking the cat repeatedly annoys it (supplied "annoying" reaction,
@@ -298,9 +375,77 @@ export const FloatingWidget: React.FC = () => {
 
         {/* Mascot Canvas */}
         <div className="relative transform transition-transform group-hover:scale-110 active:scale-95 drop-shadow-[0_10px_20px_rgba(147,51,234,0.35)]">
-          <PetCanvas size={135} interactive={false} mini={miniCat} dragging={isDraggingPet} />
+          <PetCanvas
+            size={135}
+            interactive={false}
+            mini={miniCat}
+            dragging={isDraggingPet}
+            forcedState={overrideClip?.state ?? null}
+            forcedMini={overrideClip?.mini ?? false}
+          />
         </div>
       </div>
+
+      {/* Animation picker: play any of the 19 Cyber Cat clips on demand */}
+      {showAnimPicker && (
+        <div
+          data-tauri-drag-region="false"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          className="absolute inset-x-1.5 bottom-12 z-30 rounded-2xl bg-[#111220]/95 border border-orange-500/40 shadow-2xl backdrop-blur-md p-2"
+          onPointerDown={(e) => e.stopPropagation()}
+        >
+          <div className="flex items-center justify-between px-1 pb-1.5">
+            <span className="text-[9px] font-semibold text-orange-200">Play animation</span>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  setMiniCat((prev) => !prev);
+                }}
+                title="Toggle mini variant for live state"
+                className={`px-1.5 py-0.5 rounded-md text-[9px] font-medium ${
+                  miniCat ? 'bg-violet-600/50 text-violet-100' : 'bg-[#24263a] text-gray-400'
+                }`}
+              >
+                Mini
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  clearOverride();
+                  setShowAnimPicker(false);
+                }}
+                className="px-1.5 py-0.5 rounded-md text-[9px] font-medium bg-[#24263a] text-gray-300 hover:text-white"
+              >
+                Live
+              </button>
+            </div>
+          </div>
+          <div className="grid grid-cols-5 gap-1">
+            {CYBERCAT_GALLERY.map((clip) => (
+              <button
+                key={clip.name}
+                type="button"
+                title={`${clip.name} — ${clip.trigger}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  playClip(clip);
+                }}
+                className={`flex flex-col items-center justify-center p-1 rounded-lg transition-colors ${
+                  overrideClip?.name === clip.name
+                    ? 'bg-orange-600/30 border border-orange-400/60'
+                    : 'hover:bg-orange-600/15 border border-transparent'
+                }`}
+              >
+                <img src={clip.src} alt={`Cyber Cat ${clip.name}`} className="w-8 h-8 object-contain" draggable={false} />
+                <span className="text-[7px] leading-tight text-gray-300 truncate max-w-full">{clip.name}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 3. Subtle Floating Tool Pill (Smoothly appears on hover or when listening) */}
       <div
@@ -332,11 +477,19 @@ export const FloatingWidget: React.FC = () => {
         <button
           onClick={(e) => {
             e.stopPropagation();
-            setMiniCat((prev) => !prev);
+            if (overrideClip && !showAnimPicker) {
+              clearOverride();
+            } else {
+              setShowAnimPicker((prev) => !prev);
+            }
           }}
-          title={miniCat ? 'Full-size Cyber Cat' : 'Mini Cyber Cat'}
+          title={overrideClip ? `Playing: ${overrideClip.name} — click for live` : 'Play Cyber Cat animations'}
           className={`p-1 rounded-lg text-xs transition-colors ${
-            miniCat ? 'bg-violet-600/40 text-violet-200' : 'text-gray-400 hover:text-violet-300 hover:bg-violet-600/20'
+            overrideClip || showAnimPicker
+              ? 'bg-orange-600/40 text-orange-200'
+              : miniCat
+                ? 'bg-violet-600/40 text-violet-200'
+                : 'text-gray-400 hover:text-orange-300 hover:bg-orange-600/20'
           }`}
         >
           <Cat className="w-3.5 h-3.5" />
