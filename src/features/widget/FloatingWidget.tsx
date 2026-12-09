@@ -15,6 +15,8 @@ import {
   FileText,
 } from 'lucide-react';
 import { PetCanvas } from '../pet/PetCanvas';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { PhysicalPosition } from '@tauri-apps/api/window';
 import { CYBERCAT_GALLERY } from '../pet/cyberCatAssets';
 import type { CyberCatState } from '../pet/cyberCatState';
 import { usePetStore } from '../../stores/petStore';
@@ -209,28 +211,70 @@ export const FloatingWidget: React.FC = () => {
     }
   };
 
-  // --- Drag handling ---
-  // Pointer capture on the pet; crossing a small movement threshold starts
-  // the native window drag (startDragging) and the dragging clip. The clip
-  // ends exactly on release: the awaited native drag settles when the
-  // mouse is released (generation-guarded), with document pointerup/
-  // pointercancel as backup. No blur/buttons guards — those fire *during*
-  // a native drag and cut the clip short.
-  const dragRef = React.useRef<{ downX: number; downY: number; didDrag: boolean } | null>(null);
-  const dragGenRef = React.useRef(0);
+  // --- Drag handling (MiniCPM desk-pet pattern, adapted to Tauri) ---
+  // Pointer capture on the pet + DOCUMENT-level move/up listeners.
+  // Window position follows the pointer's SCREEN coordinates (clientX is
+  // window-relative and stops changing once the window follows — using it
+  // was why the JS drag never accumulated movement). rAF-throttled
+  // setPosition. The dragging clip starts after a 3px threshold and ends
+  // exactly on release (up/cancel/lostcapture/blur).
+  const dragRef = React.useRef<{
+    downScreenX: number;
+    downScreenY: number;
+    didDrag: boolean;
+    follow: {
+      winX: number;
+      winY: number;
+      scale: number;
+      setPos: ((x: number, y: number) => void) | null;
+      inFlight: boolean;
+      queuedX: number;
+      queuedY: number;
+    } | null;
+    pendingX: number;
+    pendingY: number;
+    raf: number | null;
+  } | null>(null);
 
   const stopDragState = React.useCallback(() => {
+    const d = dragRef.current;
+    if (d && d.raf !== null) cancelAnimationFrame(d.raf);
     dragRef.current = null;
     setIsDraggingPet(false);
   }, []);
 
   useEffect(() => {
+    const onMove = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (!d) return;
+      const dx = e.screenX - d.downScreenX;
+      const dy = e.screenY - d.downScreenY;
+      if (!d.didDrag) {
+        if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
+        d.didDrag = true;
+        setIsDraggingPet(true);
+      }
+      const f = d.follow;
+      if (!f) return;
+      d.pendingX = f.winX + dx * f.scale;
+      d.pendingY = f.winY + dy * f.scale;
+      if (d.raf === null) {
+        d.raf = requestAnimationFrame(() => {
+          d.raf = null;
+          f.setPos?.(d.pendingX, d.pendingY);
+        });
+      }
+    };
     const onUp = () => stopDragState();
+    document.addEventListener('pointermove', onMove);
     document.addEventListener('pointerup', onUp);
     document.addEventListener('pointercancel', onUp);
+    window.addEventListener('blur', onUp);
     return () => {
+      document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onUp);
       document.removeEventListener('pointercancel', onUp);
+      window.removeEventListener('blur', onUp);
     };
   }, [stopDragState]);
 
@@ -238,36 +282,61 @@ export const FloatingWidget: React.FC = () => {
     if (e.button !== 0) return;
     setShowAnimPicker(false);
     clearOverride();
-    dragGenRef.current++;
-    dragRef.current = { downX: e.clientX, downY: e.clientY, didDrag: false };
+    dragRef.current = {
+      downScreenX: e.screenX,
+      downScreenY: e.screenY,
+      didDrag: false,
+      follow: null,
+      pendingX: 0,
+      pendingY: 0,
+      raf: null,
+    };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Synthetic events may not support capture; document listeners still apply.
     }
-  };
-
-  const handlePetPointerMove = (e: React.PointerEvent) => {
-    const d = dragRef.current;
-    if (!d || d.didDrag) return;
-    const dx = e.clientX - d.downX;
-    const dy = e.clientY - d.downY;
-    if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
-    d.didDrag = true;
-    setIsDraggingPet(true);
     if (isTauri()) {
-      const gen = dragGenRef.current;
+      // Static imports above: no lazy chunk fetch hitch on first drag.
+      // setPosition calls are coalesced to at most one in flight (latest
+      // wins) so IPC backlog can never make the window lag or freeze.
+      const win = getCurrentWebviewWindow();
       void (async () => {
         try {
-          const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-          await getCurrentWebviewWindow().startDragging();
+          const [pos, scale] = await Promise.all([win.outerPosition(), win.scaleFactor()]);
+          const d = dragRef.current;
+          if (!d) return;
+          d.follow = {
+            winX: pos.x,
+            winY: pos.y,
+            scale,
+            inFlight: false,
+            queuedX: pos.x,
+            queuedY: pos.y,
+            setPos: (x, y) => {
+              const f = d.follow;
+              if (!f) return;
+              if (f.inFlight) {
+                f.queuedX = x;
+                f.queuedY = y;
+                return;
+              }
+              f.inFlight = true;
+              f.queuedX = x;
+              f.queuedY = y;
+              win
+                .setPosition(new PhysicalPosition(x, y))
+                .catch(() => undefined)
+                .finally(() => {
+                  f.inFlight = false;
+                  if (dragRef.current === d && (f.queuedX !== x || f.queuedY !== y)) {
+                    f.setPos?.(f.queuedX, f.queuedY);
+                  }
+                });
+            },
+          };
         } catch {
-          // Document pointerup still ends the clip state.
-        } finally {
-          if (dragGenRef.current === gen) {
-            dragRef.current = null;
-            setIsDraggingPet(false);
-          }
+          // Clip state still tracks release via document pointerup.
         }
       })();
     }
@@ -307,7 +376,7 @@ export const FloatingWidget: React.FC = () => {
         data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         className={`min-h-[56px] max-h-[96px] flex items-end justify-center w-full px-2 mb-1 transition-all duration-300 ${
-          showBubble && bubbleText ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'
+          showBubble && bubbleText && !isDraggingPet ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'
         }`}
       >
         {bubbleText && (
@@ -322,7 +391,6 @@ export const FloatingWidget: React.FC = () => {
       {/* 2. Living Animated Character / Mascot (Draggable & Tap-to-Talk) */}
       <div
         onPointerDown={handlePetPointerDown}
-        onPointerMove={handlePetPointerMove}
         onLostPointerCapture={() => { if (dragRef.current?.didDrag) stopDragState(); }}
         onPointerUp={handlePetPointerUp}
         className={`relative flex items-center justify-center my-1 group ${isDraggingPet ? 'cursor-grabbing' : 'cursor-move'}`}
@@ -420,7 +488,7 @@ export const FloatingWidget: React.FC = () => {
         data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         className={`mt-1 flex items-center gap-1.5 px-2.5 py-1 rounded-2xl bg-[#111220]/90 border border-violet-500/30 shadow-lg backdrop-blur-md transition-all duration-200 ${
-          isHovered || isListening || isBusy
+          (isHovered || isListening || isBusy) && !isDraggingPet
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 translate-y-2 pointer-events-none'
         }`}

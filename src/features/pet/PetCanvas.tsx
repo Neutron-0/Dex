@@ -190,7 +190,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
         width={size}
         height={size}
         onLoad={handleImgLoad}
-        className="drop-shadow-lg pointer-events-none"
+        className={`drop-shadow-lg pointer-events-none ${dragging ? '!drop-shadow-none' : ''}`}
         style={{ width: size, height: size, objectFit: 'contain', imageRendering: 'pixelated' }}
       />
     </div>
