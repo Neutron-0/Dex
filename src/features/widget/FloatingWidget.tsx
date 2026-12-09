@@ -11,6 +11,7 @@ import {
   Sparkles,
   Minus,
   Bot,
+  Cat,
   FileText,
 } from 'lucide-react';
 import { PetCanvas } from '../pet/PetCanvas';
@@ -23,7 +24,7 @@ import { webSpeechService } from '../../services/webSpeechService';
 import { safeInvoke, isTauri } from '../../services/tauriBridge';
 
 export const FloatingWidget: React.FC = () => {
-  const { mood, interact } = usePetStore();
+  const { mood, interact, setMood } = usePetStore();
   const {
     state: voiceState,
     sessionType,
@@ -40,6 +41,9 @@ export const FloatingWidget: React.FC = () => {
   const [bubbleText, setBubbleText] = useState<string | null>(null);
   const [showBubble, setShowBubble] = useState(false);
   const [isHovered, setIsHovered] = useState(false);
+  const [miniCat, setMiniCat] = useState(false);
+  const [isDraggingPet, setIsDraggingPet] = useState(false);
+  const clickStreakRef = React.useRef<number[]>([]);
 
   const isListening = voiceState === 'listening';
   const isBusy = voiceState === 'transcribing' || voiceState === 'routing';
@@ -192,6 +196,7 @@ export const FloatingWidget: React.FC = () => {
     const dy = e.clientY - start.y;
     if (dx * dx + dy * dy > 25) {
       start.dragged = true;
+      setIsDraggingPet(true);
       if (isTauri()) {
         void import('@tauri-apps/api/webviewWindow').then(({ getCurrentWebviewWindow }) =>
           getCurrentWebviewWindow().startDragging()
@@ -203,7 +208,20 @@ export const FloatingWidget: React.FC = () => {
   const handlePetPointerUp = () => {
     const start = dragStartRef.current;
     dragStartRef.current = null;
+    setIsDraggingPet(false);
     if (start && !start.dragged) {
+      // Poking the cat repeatedly annoys it (supplied "annoying" reaction,
+      // theme duration 3.5s) instead of toggling voice three times.
+      const now = Date.now();
+      clickStreakRef.current = [...clickStreakRef.current.filter((t) => now - t < 1500), now];
+      if (clickStreakRef.current.length >= 3) {
+        clickStreakRef.current = [];
+        setMood('annoyed');
+        window.setTimeout(() => {
+          if (usePetStore.getState().mood === 'annoyed') setMood('idle');
+        }, 3500);
+        return;
+      }
       if (execStatus === 'waiting_approval') {
         void handleOpenDashboard('chat');
       } else {
@@ -258,7 +276,7 @@ export const FloatingWidget: React.FC = () => {
 
         {/* Mascot Canvas */}
         <div className="relative transform transition-transform group-hover:scale-110 active:scale-95 drop-shadow-[0_10px_20px_rgba(147,51,234,0.35)]">
-          <PetCanvas size={135} interactive={false} />
+          <PetCanvas size={135} interactive={false} mini={miniCat} dragging={isDraggingPet} />
         </div>
       </div>
 
@@ -286,6 +304,20 @@ export const FloatingWidget: React.FC = () => {
           }`}
         >
           {activeMode === 'assistant' ? <Bot className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
+        </button>
+
+        {/* Mini Cyber Cat toggle (compact variant of the sprite pack) */}
+        <button
+          onClick={(e) => {
+            e.stopPropagation();
+            setMiniCat((prev) => !prev);
+          }}
+          title={miniCat ? 'Full-size Cyber Cat' : 'Mini Cyber Cat'}
+          className={`p-1 rounded-lg text-xs transition-colors ${
+            miniCat ? 'bg-violet-600/40 text-violet-200' : 'text-gray-400 hover:text-violet-300 hover:bg-violet-600/20'
+          }`}
+        >
+          <Cat className="w-3.5 h-3.5" />
         </button>
 
         {/* Quick Mic Button */}

@@ -15,12 +15,13 @@
        * The `widget` window is a fully transparent, frameless WebView2
        * surface. It paints *nothing* until the React bundle boots, so any
        * slow (or failed) module load makes the pet invisible — which is
-       * indistinguishable from a broken app. This inline, dependency-free
-       * stand-in paints the character as soon as the HTML document arrives,
-       * and the live <PetCanvas> removes it on its first painted frame.
+       * indistinguishable from a broken app. This static Cyber Cat stand-in
+       * (idle animation shipped in public/) paints as soon as the HTML
+       * document arrives, and the live <PetCanvas> removes it once its first
+       * real frame has loaded.
        *
-       * Kept inline on purpose: it must not wait for (or depend on) the
-       * CSS/JS bundle, otherwise it cannot cover a failing bundle.
+       * Kept in the document itself on purpose: it must not wait for (or
+       * depend on) the JS bundle, otherwise it cannot cover a failing bundle.
        * ------------------------------------------------------------------ */
       html.dex-widget-boot,
       html.dex-widget-boot body {
@@ -55,26 +56,13 @@
         z-index: 2147483647;
       }
 
-      #dex-boot-pet svg {
+      #dex-boot-pet img {
         display: block;
         width: 100%;
         height: 100%;
-        overflow: visible;
-      }
-
-      #dex-boot-pet .dex-boot-float {
+        object-fit: contain;
+        image-rendering: pixelated;
         animation: dex-boot-bob 2.4s ease-in-out infinite;
-        transform-origin: 50px 50px;
-      }
-
-      #dex-boot-pet .dex-boot-halo {
-        animation: dex-boot-glow 3s ease-in-out infinite;
-        transform-origin: 50px 50px;
-      }
-
-      #dex-boot-pet .dex-boot-eyes {
-        animation: dex-boot-blink 5.5s steps(1, end) infinite;
-        transform-origin: 50px 52px;
       }
 
       @keyframes dex-boot-bob {
@@ -82,20 +70,8 @@
         50% { transform: translateY(2px); }
       }
 
-      @keyframes dex-boot-glow {
-        0%, 100% { opacity: 0.75; transform: scale(0.97); }
-        50% { opacity: 1; transform: scale(1.03); }
-      }
-
-      @keyframes dex-boot-blink {
-        0%, 46%, 100% { transform: scaleY(1); }
-        47%, 51% { transform: scaleY(0.12); }
-      }
-
       @media (prefers-reduced-motion: reduce) {
-        #dex-boot-pet .dex-boot-float,
-        #dex-boot-pet .dex-boot-halo,
-        #dex-boot-pet .dex-boot-eyes {
+        #dex-boot-pet img {
           animation: none;
         }
       }
@@ -123,35 +99,13 @@
   </head>
   <body class="bg-transparent text-[#c5c6c7] font-sans antialiased select-none overflow-hidden h-screen w-screen">
     <div id="root" class="h-full w-full"></div>
-    <!-- Sibling of #root on purpose: React owns #root and would clear it. -->
+    <!-- Sibling of #root on purpose: React owns #root and would clear it.
+         The stand-in is the Cyber Cat idle animation itself (copied from the
+         supplied pack to public/dex-boot-cat.gif), served statically with the
+         document so it paints before the JS bundle and hands off to the live
+         <PetCanvas> on its first loaded frame. -->
     <div id="dex-boot-pet" role="img" aria-label="Dex is starting">
-      <svg viewBox="0 0 100 100" aria-hidden="true" focusable="false">
-        <defs>
-          <radialGradient id="dex-boot-glow-grad" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stop-color="rgb(147, 51, 234)" stop-opacity="0.45" />
-            <stop offset="100%" stop-color="rgb(147, 51, 234)" stop-opacity="0" />
-          </radialGradient>
-          <linearGradient id="dex-boot-body-grad" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#c084fc" />
-            <stop offset="40%" stop-color="#9333ea" />
-            <stop offset="100%" stop-color="#1e1035" />
-          </linearGradient>
-        </defs>
-        <g class="dex-boot-halo">
-          <circle cx="50" cy="50" r="49" fill="url(#dex-boot-glow-grad)" />
-        </g>
-        <g class="dex-boot-float">
-          <path
-            d="M50 21 C74 39 77 74 50 81 C23 74 26 39 50 21 Z"
-            fill="url(#dex-boot-body-grad)"
-          />
-          <ellipse cx="50" cy="53" rx="14" ry="12" fill="rgb(15, 7, 30)" fill-opacity="0.88" />
-          <g class="dex-boot-eyes" fill="#faf5ff">
-            <ellipse cx="44" cy="51" rx="2.8" ry="3.8" />
-            <ellipse cx="56" cy="51" rx="2.8" ry="3.8" />
-          </g>
-        </g>
-      </svg>
+      <img src="/dex-boot-cat.gif" alt="" draggable="false" />
     </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>

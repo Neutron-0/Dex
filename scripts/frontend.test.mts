@@ -141,11 +141,12 @@ test('dismissPetBootSurface is idempotent and safe without a DOM', async () => {
 test('index.html paints the pet stand-in before the JS bundle can boot', () => {
   const html = readFileSync('index.html', 'utf8');
 
-  // The stand-in must be inline: no module/image request, so it survives a
-  // slow or failed Vite/React boot (the actual "pet never appears" failure).
+  // The stand-in is the Cyber Cat idle animation shipped in public/: it must
+  // not wait for the JS bundle, so a slow/failed Vite/React boot still
+  // shows the pet (the actual "pet never appears" failure).
   assert.match(html, /id="dex-boot-pet"/);
   assert.match(html, /html\.dex-widget-boot/);
-  assert.ok(!/<img[^>]*dex-boot/i.test(html), 'boot surface must not use an external image asset');
+  assert.match(html, /<img[^>]*src="\/dex-boot-cat\.gif"/);
 
   // The gate runs in <head>, before the body/module script is parsed.
   const gateIndex = html.indexOf("classList.add('dex-widget-boot')");
@@ -156,4 +157,66 @@ test('index.html paints the pet stand-in before the JS bundle can boot', () => {
 
   // It must be a sibling of #root, because React clears #root on mount.
   assert.match(html, /<div id="root"[^>]*><\/div>\s*(?:<!--[\s\S]*?-->\s*)?<div id="dex-boot-pet"/);
+});
+
+test('Cyber Cat state resolution maps real assistant states without flicker', async () => {
+  const { resolveCyberCatState } = await import('../src/features/pet/cyberCatState.ts');
+  const base = {
+    voiceState: 'idle',
+    execStatus: 'idle',
+    mood: 'idle',
+    isSpeaking: false,
+    isDragging: false,
+    isSleeping: false,
+    stepCount: 0,
+  };
+
+  assert.equal(resolveCyberCatState(base), 'idle');
+  assert.equal(resolveCyberCatState({ ...base, isDragging: true, execStatus: 'failed' }), 'dragging');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'failed' }), 'error');
+  assert.equal(resolveCyberCatState({ ...base, mood: 'annoyed' }), 'annoyed');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'waiting_approval', stepCount: 3 }), 'approval');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'recovering' }), 'sweeping');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'verifying' }), 'carrying');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'planning', stepCount: 3 }), 'conducting');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'planning', stepCount: 1 }), 'thinking');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 1 }), 'working');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 2 }), 'juggling');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 5 }), 'building');
+  assert.equal(resolveCyberCatState({ ...base, voiceState: 'listening' }), 'listening');
+  assert.equal(resolveCyberCatState({ ...base, voiceState: 'routing' }), 'thinking');
+  assert.equal(resolveCyberCatState({ ...base, isSpeaking: true }), 'speaking');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'completed' }), 'happy');
+  assert.equal(resolveCyberCatState({ ...base, isSleeping: true }), 'sleeping');
+});
+
+test('every supplied Cyber Cat GIF is imported and reachable from a state', () => {
+  const assetsModule = readFileSync('src/features/pet/cyberCatAssets.ts', 'utf8');
+  const expected = [
+    'cybercat-annoying.gif',
+    'cybercat-building.gif',
+    'cybercat-carrying.gif',
+    'cybercat-conducting.gif',
+    'cybercat-dragging.gif',
+    'cybercat-error.gif',
+    'cybercat-happy.gif',
+    'cybercat-idle.gif',
+    'cybercat-juggling.gif',
+    'cybercat-notification.gif',
+    'cybercat-sleeping.gif',
+    'cybercat-sweeping.gif',
+    'cybercat-thinking.gif',
+    'cybercat-working.gif',
+    'cybercat-mini-alert.gif',
+    'cybercat-mini-happy.gif',
+    'cybercat-mini-idle.gif',
+    'cybercat-mini-sleeping.gif',
+    'cybercat-mini-working.gif',
+  ];
+  for (const file of expected) {
+    assert.ok(assetsModule.includes(`assets/cybercat/${file}`), `${file} must be imported by cyberCatAssets.ts`);
+    assert.ok(readFileSync(`src/assets/cybercat/${file}`).length > 0, `${file} must exist in src/assets/cybercat`);
+  }
+  // The boot stand-in is the idle animation, shipped statically.
+  assert.ok(readFileSync('public/dex-boot-cat.gif').length > 0);
 });

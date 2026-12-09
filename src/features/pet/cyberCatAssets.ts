@@ -1,0 +1,107 @@
+// Cyber Cat sprite assets — the supplied pre-animated GIF pack
+// (refrences/art/cybercat/assets, copied unmodified into src/assets/cybercat).
+// Every one of the 19 GIFs is imported and reachable from an assistant state:
+//
+//   full size: idle, thinking, working, juggling, building, carrying,
+//     conducting, sweeping, notification (=listening + approval attention),
+//     happy (=speaking + celebration), error, annoying, dragging, sleeping
+//   mini size: mini-idle, mini-working, mini-alert, mini-happy, mini-sleeping
+//
+// GIFs already animate (50 frames @320x320, transparent background), so the
+// renderer simply swaps the <img> source per state — no hand-rolled frame
+// timing, and decoding is left to the browser's image pipeline.
+
+import type { CyberCatState } from './cyberCatState';
+
+import annoying from '../../assets/cybercat/cybercat-annoying.gif';
+import building from '../../assets/cybercat/cybercat-building.gif';
+import carrying from '../../assets/cybercat/cybercat-carrying.gif';
+import conducting from '../../assets/cybercat/cybercat-conducting.gif';
+import dragging from '../../assets/cybercat/cybercat-dragging.gif';
+import error from '../../assets/cybercat/cybercat-error.gif';
+import happy from '../../assets/cybercat/cybercat-happy.gif';
+import idle from '../../assets/cybercat/cybercat-idle.gif';
+import juggling from '../../assets/cybercat/cybercat-juggling.gif';
+import notification from '../../assets/cybercat/cybercat-notification.gif';
+import sleeping from '../../assets/cybercat/cybercat-sleeping.gif';
+import sweeping from '../../assets/cybercat/cybercat-sweeping.gif';
+import thinking from '../../assets/cybercat/cybercat-thinking.gif';
+import working from '../../assets/cybercat/cybercat-working.gif';
+
+import miniAlert from '../../assets/cybercat/cybercat-mini-alert.gif';
+import miniHappy from '../../assets/cybercat/cybercat-mini-happy.gif';
+import miniIdle from '../../assets/cybercat/cybercat-mini-idle.gif';
+import miniSleeping from '../../assets/cybercat/cybercat-mini-sleeping.gif';
+import miniWorking from '../../assets/cybercat/cybercat-mini-working.gif';
+
+/** The complete supplied pack, asserted by tests so an asset is never dropped. */
+export const ALL_CYBERCAT_ASSETS: readonly string[] = [
+  annoying,
+  building,
+  carrying,
+  conducting,
+  dragging,
+  error,
+  happy,
+  idle,
+  juggling,
+  notification,
+  sleeping,
+  sweeping,
+  thinking,
+  working,
+  miniAlert,
+  miniHappy,
+  miniIdle,
+  miniSleeping,
+  miniWorking,
+];
+
+/** Full-size character (the supplied theme's standard states). */
+export const FULL_CYBERCAT_BY_STATE: Record<CyberCatState, string> = {
+  idle,
+  thinking,
+  conducting,
+  working,
+  juggling,
+  building,
+  carrying,
+  sweeping,
+  // No dedicated listening clip exists in the pack: the alert "notification"
+  // stance is the closest supplied attention pose.
+  listening: notification,
+  // Speaking reuses "happy" — the theme maps its "attention" state to happy.gif.
+  speaking: happy,
+  happy,
+  approval: notification,
+  recovering: sweeping,
+  error,
+  annoyed: annoying,
+  dragging,
+  sleeping,
+};
+
+/** Mini character (compact variant of every base state). */
+export const MINI_CYBERCAT_BY_STATE: Record<CyberCatState, string> = {
+  idle: miniIdle,
+  thinking: miniWorking,
+  conducting: miniWorking,
+  working: miniWorking,
+  juggling: miniWorking,
+  building: miniWorking,
+  carrying: miniWorking,
+  sweeping: miniWorking,
+  listening: miniAlert,
+  speaking: miniHappy,
+  happy: miniHappy,
+  approval: miniAlert,
+  recovering: miniWorking,
+  error: miniAlert,
+  annoyed: miniAlert,
+  dragging: miniIdle,
+  sleeping: miniSleeping,
+};
+
+export function cyberCatAsset(state: CyberCatState, mini: boolean): string {
+  return mini ? MINI_CYBERCAT_BY_STATE[state] : FULL_CYBERCAT_BY_STATE[state];
+}
