@@ -17,6 +17,7 @@ import { useModelStore } from './stores/modelStore';
 import { ExecutionEvent } from './types/execution';
 
 import { SomOverlay } from './features/som/SomOverlay';
+import { dismissPetBootSurface } from './features/widget/petBootSurface';
 
 export const App: React.FC = () => {
   const [windowLabel, setWindowLabel] = useState<string>('widget');
@@ -61,6 +62,9 @@ export const App: React.FC = () => {
             document.body.classList.remove('widget-window');
             document.documentElement.classList.remove('overlay-window');
             document.body.classList.remove('overlay-window');
+            // Never leave the pet stand-in on a dashboard/overlay window
+            // (PetCanvas dismisses it itself inside the widget window).
+            dismissPetBootSurface();
           }
         } catch (e) {
           console.warn('Failed to get current window label:', e);
@@ -76,6 +80,7 @@ export const App: React.FC = () => {
           document.documentElement.classList.add('overlay-window');
           document.body.classList.add('overlay-window');
         }
+        if (requested !== 'widget') dismissPetBootSurface();
       }
       setIsReady(true);
     };

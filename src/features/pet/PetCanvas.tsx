@@ -6,6 +6,7 @@ import { usePetStore } from '../../stores/petStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { useExecutionStore } from '../../stores/executionStore';
 import { ttsService } from '../../services/ttsService';
+import { dismissPetBootSurface } from '../widget/petBootSurface';
 
 interface PetCanvasProps {
   size?: number;
@@ -46,6 +47,9 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
 
     let animFrameId: number;
     const startTime = performance.now();
+    // The static stand-in in index.html stays up until the real pet has
+    // actually painted one frame, so the window never goes blank in between.
+    let bootSurfaceDismissed = false;
 
     const render = (now: number) => {
       const elapsed = (now - startTime) / 1000;
@@ -213,6 +217,11 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
 
       ctx.restore();
       animFrameId = requestAnimationFrame(render);
+
+      if (!bootSurfaceDismissed) {
+        bootSurfaceDismissed = true;
+        dismissPetBootSurface();
+      }
     };
 
     animFrameId = requestAnimationFrame(render);

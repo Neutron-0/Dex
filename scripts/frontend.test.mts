@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { PROVIDER_PRESETS } from '../src/features/settings/providerPresets.ts';
 
 test('PROVIDER_PRESETS defines valid presets for all major providers', () => {
@@ -78,4 +79,81 @@ test('usePetStore synchronizes mood with ExecutionEvent lifecycle', async () => 
     payload: { execution_id: 'e1', error: 'Boom', timestamp_ms: 3 },
   });
   assert.equal(usePetStore.getState().mood, 'error');
+});
+
+test('pet boot surface is gated to the floating pet window only', async () => {
+  const { shouldShowPetBootSurface } = await import('../src/features/widget/petBootSurface.ts');
+
+  // Native widget window at 125% DPI is 260x320 logical px.
+  assert.equal(shouldShowPetBootSurface({ windowParam: null, innerWidth: 260, innerHeight: 320 }), true);
+  // Browser preview can force the label regardless of size.
+  assert.equal(shouldShowPetBootSurface({ windowParam: 'widget', innerWidth: 1280, innerHeight: 860 }), true);
+  // Dashboard and fullscreen overlay must never paint a pet stand-in,
+  // even if a browser preview happens to be narrow.
+  assert.equal(shouldShowPetBootSurface({ windowParam: 'main', innerWidth: 300, innerHeight: 300 }), false);
+  assert.equal(shouldShowPetBootSurface({ windowParam: null, innerWidth: 1280, innerHeight: 860 }), false);
+  assert.equal(shouldShowPetBootSurface({ windowParam: null, innerWidth: 960, innerHeight: 640 }), false);
+  assert.equal(shouldShowPetBootSurface({ windowParam: null, innerWidth: 1920, innerHeight: 1080 }), false);
+  // An explicit non-widget label (even empty) disables it, matching index.html.
+  assert.equal(shouldShowPetBootSurface({ windowParam: '', innerWidth: 260, innerHeight: 320 }), false);
+  // Degenerate measurements must not enable it.
+  assert.equal(shouldShowPetBootSurface({ windowParam: null, innerWidth: 0, innerHeight: 0 }), false);
+  assert.equal(shouldShowPetBootSurface({ windowParam: null, innerWidth: NaN, innerHeight: NaN }), false);
+});
+
+test('dismissPetBootSurface is idempotent and safe without a DOM', async () => {
+  const { dismissPetBootSurface, PET_BOOT_ROOT_CLASS } = await import('../src/features/widget/petBootSurface.ts');
+
+  assert.equal(dismissPetBootSurface(null), false);
+  assert.equal(dismissPetBootSurface(undefined), false);
+
+  const classes = new Set<string>([PET_BOOT_ROOT_CLASS]);
+  let nodePresent = true;
+  let removals = 0;
+  const fakeDoc = {
+    documentElement: {
+      classList: {
+        contains: (name: string) => classes.has(name),
+        remove: (name: string) => classes.delete(name),
+      },
+    },
+    getElementById: (id: string) => {
+      if (id !== 'dex-boot-pet' || !nodePresent) return null;
+      return {
+        remove: () => {
+          nodePresent = false;
+          removals += 1;
+        },
+      };
+    },
+  } as unknown as Document;
+
+  assert.equal(dismissPetBootSurface(fakeDoc), true);
+  assert.equal(classes.has(PET_BOOT_ROOT_CLASS), false);
+  assert.equal(nodePresent, false);
+  assert.equal(removals, 1);
+
+  // Second call is a no-op.
+  assert.equal(dismissPetBootSurface(fakeDoc), false);
+  assert.equal(removals, 1);
+});
+
+test('index.html paints the pet stand-in before the JS bundle can boot', () => {
+  const html = readFileSync('index.html', 'utf8');
+
+  // The stand-in must be inline: no module/image request, so it survives a
+  // slow or failed Vite/React boot (the actual "pet never appears" failure).
+  assert.match(html, /id="dex-boot-pet"/);
+  assert.match(html, /html\.dex-widget-boot/);
+  assert.ok(!/<img[^>]*dex-boot/i.test(html), 'boot surface must not use an external image asset');
+
+  // The gate runs in <head>, before the body/module script is parsed.
+  const gateIndex = html.indexOf("classList.add('dex-widget-boot')");
+  const markupIndex = html.indexOf('id="dex-boot-pet"');
+  const moduleIndex = html.indexOf('/src/main.tsx');
+  assert.ok(gateIndex > 0 && gateIndex < markupIndex, 'boot gate must run before the stand-in markup');
+  assert.ok(markupIndex < moduleIndex, 'stand-in must exist before the app module script tag');
+
+  // It must be a sibling of #root, because React clears #root on mount.
+  assert.match(html, /<div id="root"[^>]*><\/div>\s*(?:<!--[\s\S]*?-->\s*)?<div id="dex-boot-pet"/);
 });
