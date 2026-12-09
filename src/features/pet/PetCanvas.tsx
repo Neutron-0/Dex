@@ -36,7 +36,7 @@ const SLEEP_AFTER_MS = 30_000;
  * quick). Reactive states (dragging, listening, error, approval,
  * annoyed, cancelled-cleanup) always switch immediately.
  */
-const MIN_HOLD_MS = 1200;
+const MIN_HOLD_MS = 1800;
 const HELD_STATES = new Set(['thinking', 'conducting', 'working', 'juggling', 'building', 'carrying']);
 
 export const PetCanvas: React.FC<PetCanvasProps> = ({
@@ -139,7 +139,10 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   useEffect(() => {
     pendingStateRef.current = state;
     if (state === displayState) return;
-    if (!HELD_STATES.has(displayState)) {
+    // Only defer held->held transitions. Reactive states (dragging,
+    // listening, error, approval, annoyed, sweeping, sleeping, speaking,
+    // happy, idle) always switch immediately, in both directions.
+    if (!HELD_STATES.has(displayState) || !HELD_STATES.has(state)) {
       setDisplayState(state);
       displaySinceRef.current = Date.now();
       return;
