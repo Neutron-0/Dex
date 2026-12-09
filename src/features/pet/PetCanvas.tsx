@@ -190,10 +190,12 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     edgeSide === 'left'
       ? 'translateX(-16%)'
       : edgeSide === 'right'
-        ? 'scaleX(-1) translateX(-16%)'
-        : edgeSide === 'bottom' && shownState === 'sleeping'
-          ? 'translateY(8%)'
-          : undefined;
+        ? 'translateX(16%) scaleX(-1)'
+        : edgeSide === 'bottom' && (shownState === 'sleeping' || shownState === 'idle')
+          ? 'translateY(58%)'
+          : edgeSide === 'bottom'
+            ? 'translateY(8%)'
+            : undefined;
 
   const handleImgLoad = () => {
     // First real Cyber Cat frame is on screen: the boot stand-in can go.

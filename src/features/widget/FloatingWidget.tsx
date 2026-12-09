@@ -16,7 +16,7 @@ import {
 } from 'lucide-react';
 import { PetCanvas } from '../pet/PetCanvas';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { PhysicalPosition, currentMonitor } from '@tauri-apps/api/window';
+import { PhysicalPosition } from '@tauri-apps/api/window';
 import { CYBERCAT_GALLERY } from '../pet/cyberCatAssets';
 import type { CyberCatState } from '../pet/cyberCatState';
 import { usePetStore } from '../../stores/petStore';
@@ -211,28 +211,45 @@ export const FloatingWidget: React.FC = () => {
     }
   };
 
+  interface PetGeometry {
+    x: number; y: number; width: number; height: number;
+    work_x: number; work_y: number; work_w: number; work_h: number;
+  }
+  const fetchGeometry = React.useCallback(async (): Promise<PetGeometry | null> => {
+    if (!isTauri()) return null;
+    try {
+      return await safeInvoke<PetGeometry>('pet_window_geometry');
+    } catch {
+      return null;
+    }
+  }, []);
+
   // --- Edge physics: which screen edge is the pet docked against? ---
   type EdgeSide = 'left' | 'right' | 'bottom' | 'top' | null;
   const [edgeSide, setEdgeSide] = useState<EdgeSide>(null);
   const [petShownState, setPetShownState] = useState<CyberCatState>('idle');
 
   const refreshEdge = React.useCallback(async () => {
-    if (!isTauri()) return;
+    const g = await fetchGeometry();
+    if (!g) return;
     try {
-      const win = getCurrentWebviewWindow();
-      const [pos, size, monitor] = await Promise.all([win.outerPosition(), win.outerSize(), currentMonitor()]);
-      if (!monitor) return;
-      const wa = monitor.workArea;
       const SNAP = 6;
-      if (pos.x <= wa.position.x + SNAP) setEdgeSide('left');
-      else if (pos.x + size.width >= wa.position.x + wa.size.width - SNAP) setEdgeSide('right');
-      else if (pos.y + size.height >= wa.position.y + wa.size.height - SNAP) setEdgeSide('bottom');
-      else if (pos.y <= wa.position.y + SNAP) setEdgeSide('top');
+      const atLeft = g.x <= g.work_x + SNAP;
+      const atRight = g.x + g.width >= g.work_x + g.work_w - SNAP;
+      const atBottom = g.y + g.height >= g.work_y + g.work_h - SNAP;
+      const atTop = g.y <= g.work_y + SNAP;
+      // Corners: sleeping settles onto the taskbar (bottom wins); otherwise
+      // the nearest vertical edge pose wins.
+      if (petShownState === 'sleeping' && atBottom) setEdgeSide('bottom');
+      else if (atLeft) setEdgeSide('left');
+      else if (atRight) setEdgeSide('right');
+      else if (atBottom) setEdgeSide('bottom');
+      else if (atTop) setEdgeSide('top');
       else setEdgeSide(null);
     } catch {
       // Window APIs unavailable (browser preview): no edge poses.
     }
-  }, []);
+  }, [petShownState, fetchGeometry]);
 
   useEffect(() => {
     void refreshEdge();
@@ -243,17 +260,16 @@ export const FloatingWidget: React.FC = () => {
   /** Magnetic snap: if a drag ends near an edge, settle flush against it. */
   const snapToEdgeIfNear = React.useCallback(async () => {
     if (!isTauri()) return;
+    const g = await fetchGeometry();
+    if (!g) return;
     try {
       const win = getCurrentWebviewWindow();
-      const [pos, size, monitor] = await Promise.all([win.outerPosition(), win.outerSize(), currentMonitor()]);
-      if (!monitor) return;
-      const wa = monitor.workArea;
       const THRESHOLD = 24;
       const candidates = [
-        { side: 'left' as const, d: pos.x - wa.position.x, x: wa.position.x, y: pos.y },
-        { side: 'right' as const, d: wa.position.x + wa.size.width - (pos.x + size.width), x: wa.position.x + wa.size.width - size.width, y: pos.y },
-        { side: 'bottom' as const, d: wa.position.y + wa.size.height - (pos.y + size.height), x: pos.x, y: wa.position.y + wa.size.height - size.height },
-        { side: 'top' as const, d: pos.y - wa.position.y, x: pos.x, y: wa.position.y },
+        { side: 'left' as const, d: g.x - g.work_x, x: g.work_x, y: g.y },
+        { side: 'right' as const, d: g.work_x + g.work_w - (g.x + g.width), x: g.work_x + g.work_w - g.width, y: g.y },
+        { side: 'bottom' as const, d: g.work_y + g.work_h - (g.y + g.height), x: g.x, y: g.work_y + g.work_h - g.height },
+        { side: 'top' as const, d: g.y - g.work_y, x: g.x, y: g.work_y },
       ].sort((a, b) => a.d - b.d);
       const nearest = candidates[0];
       if (nearest && nearest.d >= 0 && nearest.d < THRESHOLD) {
@@ -265,7 +281,7 @@ export const FloatingWidget: React.FC = () => {
     } catch {
       // Non-fatal.
     }
-  }, [refreshEdge]);
+  }, [refreshEdge, fetchGeometry]);
 
   // Sleep physics: when the cat falls asleep it settles onto the taskbar
   // (bottom of the work area) instead of floating mid-screen.
@@ -278,14 +294,13 @@ export const FloatingWidget: React.FC = () => {
     if (sleepDockedRef.current || !isTauri()) return;
     sleepDockedRef.current = true;
     void (async () => {
+      const g = await fetchGeometry();
+      if (!g) return;
       try {
         const win = getCurrentWebviewWindow();
-        const [pos, size, monitor] = await Promise.all([win.outerPosition(), win.outerSize(), currentMonitor()]);
-        if (!monitor) return;
-        const wa = monitor.workArea;
-        const x = Math.min(Math.max(pos.x, wa.position.x), wa.position.x + wa.size.width - size.width);
-        const y = wa.position.y + wa.size.height - size.height;
-        if (pos.y !== y || pos.x !== x) {
+        const x = Math.min(Math.max(g.x, g.work_x), g.work_x + g.work_w - g.width);
+        const y = g.work_y + g.work_h - g.height;
+        if (g.y !== y || g.x !== x) {
           await win.setPosition(new PhysicalPosition(x, y));
         }
         setEdgeSide('bottom');
