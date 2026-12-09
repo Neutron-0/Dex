@@ -74,6 +74,14 @@ export const tauriService = {
     });
   },
 
+  async listNativeVoices(): Promise<{ id: string; name: string; gender: string; lang: string; description: string }[]> {
+    return safeInvoke('list_native_voices');
+  },
+
+  async getTtsStatus(): Promise<import('./ttsService').TtsStatus> {
+    return safeInvoke<import('./ttsService').TtsStatus>('tts_status');
+  },
+
   async testModelConnection(
     provider: string,
     model: string,

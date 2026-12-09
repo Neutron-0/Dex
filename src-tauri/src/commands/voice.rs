@@ -135,9 +135,16 @@ pub struct NativeTtsHandle(pub Arc<crate::voice::NativeTtsEngine>);
 pub async fn speak_native_tts(
     text: String,
     voice: Option<String>,
+    engine: Option<String>,
+    rate: Option<f32>,
     tts: State<'_, NativeTtsHandle>,
 ) -> Result<(), String> {
-    tts.0.speak(&text, voice.as_deref()).await
+    tts.0.speak(&text, voice.as_deref(), engine.as_deref(), rate).await
+}
+
+#[tauri::command]
+pub async fn tts_status() -> Result<crate::voice::TtsStatus, String> {
+    Ok(crate::voice::tts::tts_status())
 }
 
 #[tauri::command]

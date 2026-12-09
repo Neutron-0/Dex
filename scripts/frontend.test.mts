@@ -190,6 +190,15 @@ test('Cyber Cat state resolution maps real assistant states without flicker', as
   assert.equal(resolveCyberCatState({ ...base, isSleeping: true }), 'sleeping');
 });
 
+test('prepareSpeechText makes assistant text speak naturally', async () => {
+  const { prepareSpeechText, VOICE_AUDITION_TEXT, PIPER_VOICES } = await import('../src/services/ttsService.ts');
+  assert.equal(prepareSpeechText('**Hello**   world\nnext line'), 'Hello world next line.');
+  assert.equal(prepareSpeechText('Done.'), 'Done.');
+  assert.ok(VOICE_AUDITION_TEXT.includes('Dex'));
+  assert.ok(PIPER_VOICES.length >= 3);
+  assert.ok(PIPER_VOICES.every((v) => v.id.endsWith('-medium')));
+});
+
 test('every supplied Cyber Cat GIF is imported and reachable from a state', () => {
   const assetsModule = readFileSync('src/features/pet/cyberCatAssets.ts', 'utf8');
   const expected = [

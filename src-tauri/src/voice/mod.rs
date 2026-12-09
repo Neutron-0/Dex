@@ -31,7 +31,7 @@ pub use metrics::VoiceLatencyMetrics;
 pub use pipeline::VoicePipeline;
 pub use profile::{DevCaseMode, LanguageProfile};
 pub use router::{DeterministicAction, RoutingDecision, VoiceRouter};
-pub use tts::{NativeTtsEngine, NativeVoiceInfo};
+pub use tts::{NativeTtsEngine, NativeVoiceInfo, TtsStatus};
 pub use vad::SilenceDetector;
 pub use wakeword::{WakeWordConfig, WakeWordEngine, WakeWordResult};
 

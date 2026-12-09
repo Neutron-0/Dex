@@ -1,6 +1,15 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Mic, Volume2, Play, Loader2, BookOpen, Plus, Trash2 } from 'lucide-react';
-import { ttsService, NEURAL_VOICES } from '../../services/ttsService';
+import {
+  ttsService,
+  NEURAL_VOICES,
+  PIPER_VOICES,
+  VOICE_AUDITION_TEXT,
+  TTSVoiceOption,
+  TtsEngine,
+  TtsStatus,
+} from '../../services/ttsService';
+import { tauriService } from '../../services/tauri';
 import type { DevCaseMode, LanguageProfile } from '../../types/voice';
 
 interface VoiceSettingsSectionProps {
@@ -21,6 +30,53 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
   const [newTerm, setNewTerm] = useState('');
   const [selectedVoice, setSelectedVoice] = useState<string>(ttsService.getVoice());
   const [previewingVoice, setPreviewingVoice] = useState<string | null>(null);
+  const [engine, setEngine] = useState<TtsEngine>(ttsService.getEngine());
+  const [rate, setRate] = useState<number>(ttsService.getRate());
+  const [ttsStatus, setTtsStatus] = useState<TtsStatus | null>(null);
+  const [windowsVoices, setWindowsVoices] = useState<TTSVoiceOption[]>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void ttsService.getStatus().then((s) => {
+      if (!cancelled) setTtsStatus(s);
+    });
+    void tauriService
+      .listNativeVoices()
+      .then((list) => {
+        if (cancelled) return;
+        setWindowsVoices(
+          list.map((v) => ({
+            id: v.id,
+            name: v.name,
+            gender: v.gender === 'Female' ? 'female' : 'male',
+            accent: v.lang,
+            description: v.description,
+          }))
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const handleSelectEngine = (next: TtsEngine) => {
+    ttsService.setEngine(next);
+    setEngine(next);
+    const defaultVoice =
+      next === 'piper'
+        ? 'en_US-lessac-medium'
+        : next === 'edge'
+          ? 'en-US-ChristopherNeural'
+          : windowsVoices[0]?.id || 'Microsoft David Desktop';
+    ttsService.setVoice(defaultVoice);
+    setSelectedVoice(defaultVoice);
+  };
+
+  const handleRateChange = (value: number) => {
+    ttsService.setRate(value);
+    setRate(value);
+  };
 
   const handleSelectVoice = (voiceId: string) => {
     ttsService.setVoice(voiceId);
@@ -30,10 +86,9 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
   const handlePreviewVoice = async (voiceId: string) => {
     setPreviewingVoice(voiceId);
     try {
-      await ttsService.speak(
-        'Hello! I am Dex, your ambient AI desktop companion. Ready for your command.',
-        voiceId
-      );
+      // Preview goes through the exact selected engine + voice — the same
+      // path normal assistant speech uses. No fake preview.
+      await ttsService.speak(VOICE_AUDITION_TEXT, voiceId, engine);
     } catch (e) {
       console.warn('Voice preview failed:', e);
     } finally {
@@ -110,58 +165,127 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
         </div>
       </div>
 
-      {/* Neural Voice Studio */}
+      {/* Voice Studio: engine + voice audition */}
       <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
             <Volume2 className="w-4 h-4 text-cyan-400" />
-            <span>Studio Human Neural Voice (Zero-Subscription)</span>
+            <span>Voice Studio — spoken assistant voice</span>
           </div>
-          <span className="text-[11px] text-cyan-400 font-medium">Edge Neural Engine</span>
+          <span className="text-[11px] text-cyan-400 font-medium">
+            {engine === 'edge' ? 'Edge Neural (cloud, free)' : engine === 'piper' ? 'Piper (local neural)' : engine === 'windows' ? 'Windows SAPI (local)' : 'Auto (local first)'}
+          </span>
         </div>
         <p className="text-gray-400 text-[11px]">
-          High-fidelity natural human neural voice synthesis with real-time waveform modulation. Completely free with
-          zero paid API subscriptions.
+          Pick the engine that actually speaks. <span className="text-gray-200">Auto</span> uses local Piper when
+          installed, otherwise Windows voices. <span className="text-gray-200">Edge Neural</span> is free and natural
+          but sends text to Microsoft's speech service (disabled in local-only mode). Preview plays the exact
+          selected engine and voice.
         </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-          {NEURAL_VOICES.map((v) => (
-            <div
-              key={v.id}
-              onClick={() => handleSelectVoice(v.id)}
-              className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
-                selectedVoice === v.id
-                  ? 'bg-cyan-500/10 border-cyan-500 text-cyan-200 shadow-sm shadow-cyan-500/20'
-                  : 'bg-[#1a1b2b] border-[#2c2f48] text-gray-300 hover:border-gray-600'
+
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+          {(
+            [
+              ['auto', 'Auto (local)'],
+              ['piper', 'Piper local'],
+              ['edge', 'Edge Neural'],
+              ['windows', 'Windows'],
+            ] as [TtsEngine, string][]
+          ).map(([key, label]) => (
+            <button
+              key={key}
+              type="button"
+              onClick={() => handleSelectEngine(key)}
+              className={`px-2.5 py-2 rounded-xl border text-[11px] font-medium transition-all ${
+                engine === key
+                  ? 'bg-cyan-500/15 border-cyan-500 text-cyan-200'
+                  : 'bg-[#1c1d2e] border-[#2d2f47] text-gray-400 hover:text-gray-200 hover:border-[#3d4160]'
               }`}
             >
-              <div className="space-y-0.5">
-                <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-gray-100">{v.name}</span>
-                  <span className="text-[9px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-400 font-mono">
-                    {v.accent}
-                  </span>
-                </div>
-                <p className="text-[10px] text-gray-400">{v.description}</p>
-              </div>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void handlePreviewVoice(v.id);
-                }}
-                disabled={previewingVoice === v.id}
-                className="p-2 rounded-lg bg-[#24263a] hover:bg-cyan-600 text-gray-300 hover:text-white transition-colors"
-                title="Preview Voice"
-              >
-                {previewingVoice === v.id ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
-                ) : (
-                  <Play className="w-3.5 h-3.5" />
-                )}
-              </button>
-            </div>
+              {label}
+            </button>
           ))}
         </div>
+
+        <p className="text-[10px] text-gray-500">
+          {ttsStatus === null
+            ? 'Checking installed voice engines…'
+            : ttsStatus.piper_available
+              ? `Piper installed (${ttsStatus.piper_voices.length} voice(s) on disk). Fully offline.`
+              : 'Piper not installed — run scripts/setup-piper.ps1 for an offline natural voice. Windows voices are robotic by comparison.'}
+        </p>
+
+        <div className="flex items-center gap-3 pt-1">
+          <span className="text-[11px] text-gray-400 w-24 shrink-0">Speech rate {rate.toFixed(2)}×</span>
+          <input
+            type="range"
+            min={0.7}
+            max={1.3}
+            step={0.05}
+            value={rate}
+            onChange={(e) => handleRateChange(Number(e.target.value))}
+            className="flex-1 accent-cyan-500"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+          {(engine === 'edge'
+            ? NEURAL_VOICES
+            : engine === 'piper'
+              ? PIPER_VOICES
+              : windowsVoices.length > 0
+                ? windowsVoices
+                : NEURAL_VOICES
+          ).map((v) => {
+            const piperMissing =
+              engine === 'piper' && ttsStatus !== null && !ttsStatus.piper_voices.includes(`${v.id}.onnx`);
+            return (
+              <div
+                key={v.id}
+                onClick={() => handleSelectVoice(v.id)}
+                className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
+                  selectedVoice === v.id
+                    ? 'bg-cyan-500/10 border-cyan-500 text-cyan-200 shadow-sm shadow-cyan-500/20'
+                    : 'bg-[#1a1b2b] border-[#2c2f48] text-gray-300 hover:border-gray-600'
+                } ${piperMissing ? 'opacity-50' : ''}`}
+              >
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-gray-100">{v.name}</span>
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-gray-800 text-gray-400 font-mono">
+                      {v.accent}
+                    </span>
+                    {piperMissing && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30 font-mono">
+                        not downloaded
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[10px] text-gray-400">{v.description}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    void handlePreviewVoice(v.id);
+                  }}
+                  disabled={previewingVoice === v.id || piperMissing}
+                  className="p-2 rounded-lg bg-[#24263a] hover:bg-cyan-600 text-gray-300 hover:text-white transition-colors disabled:opacity-50"
+                  title="Preview this exact voice"
+                >
+                  {previewingVoice === v.id ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
+                  ) : (
+                    <Play className="w-3.5 h-3.5" />
+                  )}
+                </button>
+              </div>
+            );
+          })}
+        </div>
+        <p className="text-[10px] text-gray-500">
+          Audition sentence: “{VOICE_AUDITION_TEXT}”
+        </p>
       </div>
 
       {/* Personal Dictionary Management */}

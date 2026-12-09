@@ -23,6 +23,107 @@ pub struct NativeTtsEngine {
     current_pid: Arc<AtomicU32>,
 }
 
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct TtsStatus {
+    pub piper_available: bool,
+    pub piper_path: Option<String>,
+    pub piper_voices: Vec<String>,
+    pub sapi_available: bool,
+    pub edge_available: bool,
+}
+
+/// Piper voice model files Dex knows how to use, in preference order per persona below.
+pub const PIPER_VOICE_FILES: &[&str] = &[
+    "en_US-lessac-medium.onnx",
+    "en_US-amy-medium.onnx",
+    "en_GB-alan-medium.onnx",
+];
+
+/// Pick a Piper voice file for a persona request from the voices actually on
+/// disk. Female personas prefer Amy, British personas prefer Alan, everything
+/// else prefers Lessac; falls back to the first available voice.
+pub fn piper_voice_for(requested: Option<&str>, available: &[String]) -> Option<String> {
+    if available.is_empty() {
+        return None;
+    }
+    let v = requested.unwrap_or("").to_lowercase();
+    let preferred = if v.contains("jenny") || v.contains("zira") || v.contains("aria") || v.contains("amy") || v.contains("female") {
+        "en_US-amy-medium.onnx"
+    } else if v.contains("ryan") || v.contains("sonia") || v.contains("hazel") || v.contains("alan") || v.contains("gb") {
+        "en_GB-alan-medium.onnx"
+    } else {
+        "en_US-lessac-medium.onnx"
+    };
+    if available.iter().any(|a| a == preferred) {
+        return Some(preferred.to_string());
+    }
+    available.first().cloned()
+}
+
+fn tts_search_dirs() -> Vec<std::path::PathBuf> {
+    let mut dirs = vec![
+        std::path::PathBuf::from("models/tts"),
+        std::path::PathBuf::from("src-tauri/models/tts"),
+        std::path::PathBuf::from("../models/tts"),
+    ];
+    if let Some(data) = dirs::data_dir() {
+        dirs.push(data.join("Dex").join("models").join("tts"));
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(parent) = exe.parent() {
+            dirs.push(parent.join("models").join("tts"));
+            dirs.push(parent.join("tts"));
+        }
+    }
+    dirs
+}
+
+/// Locate a Piper binary installed by scripts/setup-piper.ps1 (or manually).
+pub fn find_piper() -> Option<std::path::PathBuf> {
+    if let Ok(custom) = std::env::var("DEX_PIPER_PATH") {
+        let p = std::path::PathBuf::from(custom);
+        if p.exists() {
+            return Some(p);
+        }
+    }
+    for dir in tts_search_dirs() {
+        for candidate in [
+            dir.join("piper/piper/piper.exe"),
+            dir.join("piper/piper.exe"),
+            dir.join("piper.exe"),
+        ] {
+            if candidate.exists() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// Voice model files present on disk (bare filenames).
+pub fn available_piper_voices() -> Vec<String> {
+    let mut found = Vec::new();
+    for dir in tts_search_dirs() {
+        for file in PIPER_VOICE_FILES {
+            if dir.join("voices").join(file).exists() && !found.iter().any(|f| f == file) {
+                found.push(file.to_string());
+            }
+        }
+    }
+    found
+}
+
+pub fn tts_status() -> TtsStatus {
+    let piper_path = find_piper();
+    TtsStatus {
+        piper_available: piper_path.is_some(),
+        piper_path: piper_path.map(|p| p.display().to_string()),
+        piper_voices: available_piper_voices(),
+        sapi_available: true,
+        edge_available: true,
+    }
+}
+
 impl Default for NativeTtsEngine {
     fn default() -> Self {
         Self::new()
@@ -105,13 +206,112 @@ impl NativeTtsEngine {
         self.is_speaking.load(Ordering::SeqCst)
     }
 
-    /// Speak text using the most appropriate voice persona
-    pub async fn speak(&self, text: &str, requested_voice: Option<&str>) -> Result<(), String> {
+    /// Speak text with the requested engine:
+    /// - `piper`   local neural TTS (requires scripts/setup-piper.ps1 install)
+    /// - `windows` local Windows SAPI voices (robotic but always available)
+    /// - `auto`    Piper when installed, otherwise Windows SAPI
+    ///
+    /// Edge Neural TTS is synthesized in the frontend (WebSocket) and never
+    /// reaches this backend path.
+    pub async fn speak(&self, text: &str, requested_voice: Option<&str>, engine: Option<&str>, rate: Option<f32>) -> Result<(), String> {
         let clean_text = text.trim();
         if clean_text.is_empty() {
             return Ok(());
         }
+        let engine = engine.unwrap_or("auto").to_lowercase();
+        match engine.as_str() {
+            "piper" => self.piper_speak(clean_text, requested_voice, rate).await,
+            "windows" | "sapi" => self.sapi_speak(clean_text, requested_voice, rate).await,
+            "edge" => Err("Edge Neural TTS is handled by the frontend synthesizer".to_string()),
+            _ => {
+                if find_piper().is_some() && !available_piper_voices().is_empty() {
+                    self.piper_speak(clean_text, requested_voice, rate).await
+                } else {
+                    self.sapi_speak(clean_text, requested_voice, rate).await
+                }
+            }
+        }
+    }
 
+    /// Local neural synthesis via the Piper CLI, then WAV playback.
+    /// Stop() terminates the playback process (barge-in).
+    async fn piper_speak(&self, clean_text: &str, requested_voice: Option<&str>, rate: Option<f32>) -> Result<(), String> {
+        let piper_exe = find_piper().ok_or_else(|| {
+            "Piper TTS is not installed. Run scripts/setup-piper.ps1 or choose another voice engine.".to_string()
+        })?;
+        let available = available_piper_voices();
+        let voice_file = piper_voice_for(requested_voice, &available)
+            .ok_or_else(|| "No Piper voice model found in models/tts/voices. Run scripts/setup-piper.ps1.".to_string())?;
+        let voice_path = tts_search_dirs()
+            .iter()
+            .map(|d| d.join("voices").join(&voice_file))
+            .find(|p| p.exists())
+            .ok_or_else(|| format!("Piper voice model {voice_file} not found"))?;
+
+        self.stop().await;
+        self.is_speaking.store(true, Ordering::SeqCst);
+
+        let unique = format!(
+            "dex_tts_{}_{}.wav",
+            std::process::id(),
+            chrono::Utc::now().timestamp_millis()
+        );
+        let wav_path = std::env::temp_dir().join(unique);
+
+        let mut cmd = tokio::process::Command::new(&piper_exe);
+        cmd.arg("--model").arg(&voice_path);
+        cmd.arg("--output_file").arg(&wav_path);
+        if let Some(r) = rate {
+            if r > 0.1 {
+                cmd.arg("--length-scale").arg(format!("{:.3}", 1.0 / r));
+            }
+        }
+        cmd.stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+
+        let mut child = cmd
+            .spawn()
+            .map_err(|e| format!("Failed to spawn Piper TTS: {e}"))?;
+        if let Some(mut stdin) = child.stdin.take() {
+            use tokio::io::AsyncWriteExt;
+            let _ = stdin.write_all(clean_text.as_bytes()).await;
+        }
+        let status = child.wait().await.map_err(|e| format!("Piper TTS failed: {e}"))?;
+        if !status.success() || !wav_path.exists() {
+            self.is_speaking.store(false, Ordering::SeqCst);
+            return Err("Piper TTS synthesis failed (empty output)".to_string());
+        }
+
+        // Play the WAV through Windows Media Foundation via PowerShell; the
+        // child PID is tracked so stop() can barge-in immediately.
+        let wav_b64_path = wav_path.display().to_string();
+        let ps_command = format!(
+            "$player = New-Object Media.SoundPlayer; $player.SoundLocation = '{}'; $player.PlaySync();",
+            wav_b64_path.replace('\'', "''")
+        );
+        let mut player = tokio::process::Command::new("powershell");
+        player.args(["-NoProfile", "-NonInteractive", "-Command", &ps_command]);
+        let mut player_child = player
+            .spawn()
+            .map_err(|e| format!("Failed to start audio playback: {e}"))?;
+        if let Some(pid) = player_child.id() {
+            self.current_pid.store(pid, Ordering::SeqCst);
+        }
+        let is_speaking_flag = self.is_speaking.clone();
+        let current_pid_slot = self.current_pid.clone();
+        let wav_for_cleanup = wav_path.clone();
+        tokio::spawn(async move {
+            let _ = player_child.wait().await;
+            is_speaking_flag.store(false, Ordering::SeqCst);
+            current_pid_slot.store(0, Ordering::SeqCst);
+            let _ = tokio::fs::remove_file(wav_for_cleanup).await;
+        });
+        Ok(())
+    }
+
+    /// Speak text using the most appropriate Windows SAPI voice persona (fallback engine).
+    async fn sapi_speak(&self, clean_text: &str, requested_voice: Option<&str>, rate_override: Option<f32>) -> Result<(), String> {
         self.stop().await;
         self.is_speaking.store(true, Ordering::SeqCst);
 
@@ -131,6 +331,10 @@ impl NativeTtsEngine {
             _ => {
                 ("Microsoft David Desktop", -1) // Deep Butler / Jarvis tone
             }
+        };
+        let rate = match rate_override {
+            Some(r) => (((r - 1.0) * 4.0).round() as i32).clamp(-3, 3),
+            None => rate,
         };
 
         // Encode clean_text to Base64 to eliminate command injection
@@ -170,5 +374,30 @@ impl NativeTtsEngine {
         });
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn piper_voice_persona_mapping() {
+        let all = vec![
+            "en_US-lessac-medium.onnx".to_string(),
+            "en_US-amy-medium.onnx".to_string(),
+            "en_GB-alan-medium.onnx".to_string(),
+        ];
+        assert_eq!(piper_voice_for(Some("en-US-JennyNeural"), &all).unwrap(), "en_US-amy-medium.onnx");
+        assert_eq!(piper_voice_for(Some("en-GB-SoniaNeural"), &all).unwrap(), "en_GB-alan-medium.onnx");
+        assert_eq!(piper_voice_for(Some("en-US-ChristopherNeural"), &all).unwrap(), "en_US-lessac-medium.onnx");
+        assert_eq!(piper_voice_for(None, &all).unwrap(), "en_US-lessac-medium.onnx");
+    }
+
+    #[test]
+    fn piper_voice_fallback_and_empty() {
+        let only_lessac = vec!["en_US-lessac-medium.onnx".to_string()];
+        assert_eq!(piper_voice_for(Some("en-US-JennyNeural"), &only_lessac).unwrap(), "en_US-lessac-medium.onnx");
+        assert!(piper_voice_for(Some("en-US-JennyNeural"), &[]).is_none());
     }
 }

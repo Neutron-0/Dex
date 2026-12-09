@@ -403,6 +403,7 @@ pub fn run() {
             commands::voice::get_language_profile,
             commands::voice::update_language_profile,
             commands::voice::speak_native_tts,
+            commands::voice::tts_status,
             commands::voice::stop_native_tts,
             commands::voice::list_native_voices,
             commands::activity::get_timeline_snapshot,

@@ -110,11 +110,72 @@ export const NEURAL_VOICES: TTSVoiceOption[] = [
   },
 ];
 
+export type TtsEngine = 'auto' | 'piper' | 'edge' | 'windows';
+
+export interface TtsStatus {
+  piper_available: boolean;
+  piper_path: string | null;
+  piper_voices: string[];
+  sapi_available: boolean;
+  edge_available: boolean;
+}
+
+/** Local Piper voices (files under models/tts/voices, see scripts/setup-piper.ps1). */
+export const PIPER_VOICES: TTSVoiceOption[] = [
+  {
+    id: 'en_US-lessac-medium',
+    name: 'Lessac (US Male)',
+    gender: 'male',
+    accent: 'US English',
+    description: 'Local neural voice. Default Piper voice.',
+  },
+  {
+    id: 'en_US-amy-medium',
+    name: 'Amy (US Female)',
+    gender: 'female',
+    accent: 'US English',
+    description: 'Local neural voice, warm US female.',
+  },
+  {
+    id: 'en_GB-alan-medium',
+    name: 'Alan (British Male)',
+    gender: 'male',
+    accent: 'British English',
+    description: 'Local neural voice, British male.',
+  },
+];
+
+/** One consistent sentence for fair voice comparison in the audition UI. */
+export const VOICE_AUDITION_TEXT =
+  "Hello! I am Dex, your ambient AI desktop companion. Ready for your command — just say the word, and I'll take care of it.";
+
+/**
+ * Normalize assistant text for natural speech: strip markdown, flatten
+ * whitespace/newlines (which cause robotic pauses), and guarantee terminal
+ * punctuation so prosody doesn't trail off flatly.
+ */
+export function prepareSpeechText(text: string): string {
+  let out = text
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/https?:\/\/\S+/g, '')
+    .replace(/[*_`#>]/g, '')
+    .replace(/[“”]/g, '"')
+    .replace(/[‘’]/g, "'")
+    .replace(/[—–]/g, ', ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  out = out.replace(/,+(\s*,)+/g, ',').replace(/\s+([,.!?;:])/g, '$1');
+  if (out && !/[.!?…]$/.test(out)) out += '.';
+  return out;
+}
+
 const TRUSTED_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
 const EDGE_WS_BASE = 'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
 
 class TTSService {
   private currentVoice: string = 'en-US-ChristopherNeural';
+  private currentEngine: TtsEngine = 'auto';
+  private currentRate: number = 1.0;
   private audioContext: AudioContext | null = null;
   private currentSource: AudioBufferSourceNode | null = null;
   private isSpeaking: boolean = false;
@@ -128,6 +189,14 @@ class TTSService {
       const savedVoice = localStorage.getItem('dex_neural_voice');
       if (savedVoice) {
         this.currentVoice = savedVoice;
+      }
+      const savedEngine = localStorage.getItem('dex_tts_engine');
+      if (savedEngine === 'auto' || savedEngine === 'piper' || savedEngine === 'edge' || savedEngine === 'windows') {
+        this.currentEngine = savedEngine;
+      }
+      const savedRate = Number(localStorage.getItem('dex_tts_rate'));
+      if (Number.isFinite(savedRate) && savedRate >= 0.5 && savedRate <= 1.6) {
+        this.currentRate = savedRate;
       }
       if ('speechSynthesis' in window) {
         this.cachedVoices = window.speechSynthesis.getVoices();
@@ -147,6 +216,41 @@ class TTSService {
     if (typeof window !== 'undefined') {
       localStorage.setItem('dex_neural_voice', voiceId);
     }
+  }
+
+  public getEngine(): TtsEngine {
+    return this.currentEngine;
+  }
+
+  public setEngine(engine: TtsEngine) {
+    this.currentEngine = engine;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('dex_tts_engine', engine);
+    }
+  }
+
+  public getRate(): number {
+    return this.currentRate;
+  }
+
+  public setRate(rate: number) {
+    const clamped = Math.min(1.6, Math.max(0.5, rate));
+    this.currentRate = clamped;
+    if (typeof window !== 'undefined') {
+      localStorage.setItem('dex_tts_rate', String(clamped));
+    }
+  }
+
+  /** Which local/cloud engines are actually available on this machine. */
+  public async getStatus(): Promise<TtsStatus> {
+    if (isTauri()) {
+      try {
+        return await safeInvoke<TtsStatus>('tts_status');
+      } catch {
+        // fall through to browser-safe defaults
+      }
+    }
+    return { piper_available: false, piper_path: null, piper_voices: [], sapi_available: false, edge_available: true };
   }
 
   public onSpeakingChange(cb: (speaking: boolean) => void): () => void {
@@ -203,43 +307,77 @@ class TTSService {
     this.setSpeakingState(false);
   }
 
-  public async speak(text: string, customVoice?: string): Promise<void> {
-    const cleanText = text.trim();
+  public async speak(text: string, customVoice?: string, customEngine?: TtsEngine): Promise<void> {
+    const cleanText = prepareSpeechText(text);
     if (!cleanText) return;
 
     // Immediately stop any active speech (Barge-In)
     this.stop();
 
     const voice = customVoice || this.currentVoice;
+    const engine = customEngine || this.currentEngine;
+    const rate = this.currentRate;
+
+    // Edge Neural runs in the frontend in both browser and Tauri contexts.
+    // (Previously the Tauri path forced the robotic Windows SAPI voices even
+    // though natural neural voices were implemented here.)
+    if (engine === 'edge') {
+      if (await this.tryEdgeSynth(cleanText, voice, rate)) return;
+      if (isTauri()) {
+        // Privacy policy or network forbids Edge: fall back to local engines.
+        await this.speakNative(cleanText, voice, 'auto', rate);
+        return;
+      }
+      this.fallbackWebSpeech(cleanText, voice);
+      return;
+    }
 
     if (isTauri()) {
-      this.setSpeakingState(true);
-      try {
-        await safeInvoke('speak_native_tts', { text: cleanText, voice });
-      } catch (err) {
-        console.warn('Native Windows TTS failed, falling back to Web Speech:', err);
-        this.fallbackWebSpeech(cleanText, voice);
-      } finally {
-        this.setSpeakingState(false);
+      const ok = await this.speakNative(cleanText, voice, engine, rate);
+      if (!ok) {
+        if (!(await this.tryEdgeSynth(cleanText, voice, rate))) {
+          this.fallbackWebSpeech(cleanText, voice);
+        }
       }
       return;
     }
 
-    try {
-      const { usePrivacyStore } = await import('../stores/privacyStore');
-      const policy = usePrivacyStore.getState().policy;
-      if (policy.local_only_mode || !policy.allow_cloud_egress) {
-        this.fallbackWebSpeech(cleanText, voice);
-        return;
-      }
-      const audioBuffer = await this.synthesizeEdgeNeural(cleanText, voice);
-      await this.playAudioBuffer(audioBuffer);
-    } catch {
+    // Browser preview: Edge neural when egress is allowed, else Web Speech.
+    if (!(await this.tryEdgeSynth(cleanText, voice, rate))) {
       this.fallbackWebSpeech(cleanText, voice);
     }
   }
 
-  private synthesizeEdgeNeural(text: string, voiceName: string): Promise<ArrayBuffer> {
+  private async speakNative(text: string, voice: string, engine: TtsEngine, rate: number): Promise<boolean> {
+    this.setSpeakingState(true);
+    try {
+      await safeInvoke('speak_native_tts', { text, voice, engine, rate });
+      return true;
+    } catch (err) {
+      console.warn(`Native TTS (${engine}) failed:`, err);
+      return false;
+    } finally {
+      this.setSpeakingState(false);
+    }
+  }
+
+  private async tryEdgeSynth(text: string, voice: string, rate: number): Promise<boolean> {
+    try {
+      const { usePrivacyStore } = await import('../stores/privacyStore');
+      const policy = usePrivacyStore.getState().policy;
+      if (policy.local_only_mode || !policy.allow_cloud_egress) {
+        return false;
+      }
+      const audioBuffer = await this.synthesizeEdgeNeural(text, voice, rate);
+      await this.playAudioBuffer(audioBuffer);
+      return true;
+    } catch (err) {
+      console.warn('Edge Neural TTS failed:', err);
+      return false;
+    }
+  }
+
+  private synthesizeEdgeNeural(text: string, voiceName: string, rate: number = 1.0): Promise<ArrayBuffer> {
     return new Promise((resolve, reject) => {
       const connectionId = this.generateUuid();
       const wsUrl = `${EDGE_WS_BASE}?TrustedClientToken=${TRUSTED_TOKEN}&ConnectionId=${connectionId}`;
@@ -288,7 +426,7 @@ class TTSService {
         const ssml =
           `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
           `<voice name='${voiceName}'>` +
-          `<prosody pitch='+0Hz' rate='+0%' volume='+0%'>${escaped}</prosody>` +
+          `<prosody pitch='+0Hz' rate='${Math.round((rate - 1) * 100)}%' volume='+0%'>${escaped}</prosody>` +
           `</voice>` +
           `</speak>`;
 
@@ -413,7 +551,7 @@ class TTSService {
     const profile = VOICE_PROFILES[targetVoiceId] || VOICE_PROFILES['en-US-ChristopherNeural'];
 
     utterance.pitch = profile.pitch;
-    utterance.rate = profile.rate;
+    utterance.rate = profile.rate * this.currentRate;
 
     const voices = this.cachedVoices.length > 0 ? this.cachedVoices : window.speechSynthesis.getVoices();
     if (voices && voices.length > 0) {
