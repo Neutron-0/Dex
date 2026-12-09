@@ -209,123 +209,90 @@ export const FloatingWidget: React.FC = () => {
     }
   };
 
-  // Backup clear for releases the element handler misses (non-native drags,
-  // synthetic events). The primary drag-end signal is pointerup; blur and
-  // buttons===0 moves also occur *during* a native drag and must not clear.
-  useEffect(() => {
-    const clear = () => setIsDraggingPet(false);
-    window.addEventListener('pointerup', clear);
-    window.addEventListener('pointercancel', clear);
-    return () => {
-      window.removeEventListener('pointerup', clear);
-      window.removeEventListener('pointercancel', clear);
-    };
+  // --- Drag handling ---
+  // Pointer capture on the pet; crossing a small movement threshold starts
+  // the native window drag (startDragging) and the dragging clip. The clip
+  // ends exactly on release: the awaited native drag settles when the
+  // mouse is released (generation-guarded), with document pointerup/
+  // pointercancel as backup. No blur/buttons guards — those fire *during*
+  // a native drag and cut the clip short.
+  const dragRef = React.useRef<{ downX: number; downY: number; didDrag: boolean } | null>(null);
+  const dragGenRef = React.useRef(0);
+
+  const stopDragState = React.useCallback(() => {
+    dragRef.current = null;
+    setIsDraggingPet(false);
   }, []);
 
-  const dragStartRef = React.useRef<{ x: number; y: number; dragged: boolean } | null>(null);
+  useEffect(() => {
+    const onUp = () => stopDragState();
+    document.addEventListener('pointerup', onUp);
+    document.addEventListener('pointercancel', onUp);
+    return () => {
+      document.removeEventListener('pointerup', onUp);
+      document.removeEventListener('pointercancel', onUp);
+    };
+  }, [stopDragState]);
 
   const handlePetPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0) return;
-    setIsDraggingPet(false);
     setShowAnimPicker(false);
     clearOverride();
-    dragStartRef.current = { x: e.clientX, y: e.clientY, dragged: false };
-    // Capture so move/up keep targeting this element for the whole drag —
-    // the dragging clip then ends exactly on release, never stuck or cut short.
+    dragGenRef.current++;
+    dragRef.current = { downX: e.clientX, downY: e.clientY, didDrag: false };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
-      // Synthetic events may not support capture; window listeners still apply.
+      // Synthetic events may not support capture; document listeners still apply.
     }
   };
 
-  const dragFollowRef = React.useRef<{
-    startClientX: number;
-    startClientY: number;
-    winX: number;
-    winY: number;
-    scale: number;
-    rafPending: boolean;
-    pendingX: number;
-    pendingY: number;
-    setPos: ((x: number, y: number) => void) | null;
-  } | null>(null);
-
   const handlePetPointerMove = (e: React.PointerEvent) => {
-    const start = dragStartRef.current;
-    if (!start) return;
-    const dx = e.clientX - start.x;
-    const dy = e.clientY - start.y;
-    if (!start.dragged) {
-      if (dx * dx + dy * dy <= 25) return;
-      start.dragged = true;
-      setIsDraggingPet(true);
-      if (isTauri()) {
-        // JS-driven drag: remember where the window started, then follow
-        // the pointer with setPosition on subsequent moves.
-        void (async () => {
-          try {
-            const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
-            const win = getCurrentWebviewWindow();
-            const [pos, scale] = await Promise.all([win.outerPosition(), win.scaleFactor()]);
-            dragFollowRef.current = {
-              startClientX: start.x,
-              startClientY: start.y,
-              winX: pos.x,
-              winY: pos.y,
-              scale,
-              rafPending: false,
-              pendingX: pos.x,
-              pendingY: pos.y,
-              setPos: null,
-            };
-            const { PhysicalPosition } = await import('@tauri-apps/api/window');
-            if (dragFollowRef.current) {
-              dragFollowRef.current.setPos = (x, y) => void win.setPosition(new PhysicalPosition(x, y)).catch(() => undefined);
-            }
-          } catch {
-            // Window pointerup listener still ends the clip state.
+    const d = dragRef.current;
+    if (!d || d.didDrag) return;
+    const dx = e.clientX - d.downX;
+    const dy = e.clientY - d.downY;
+    if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
+    d.didDrag = true;
+    setIsDraggingPet(true);
+    if (isTauri()) {
+      const gen = dragGenRef.current;
+      void (async () => {
+        try {
+          const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+          await getCurrentWebviewWindow().startDragging();
+        } catch {
+          // Document pointerup still ends the clip state.
+        } finally {
+          if (dragGenRef.current === gen) {
+            dragRef.current = null;
+            setIsDraggingPet(false);
           }
-        })();
-      }
-      return;
-    }
-    const follow = dragFollowRef.current;
-    if (!follow) return;
-    follow.pendingX = follow.winX + (e.clientX - follow.startClientX) * follow.scale;
-    follow.pendingY = follow.winY + (e.clientY - follow.startClientY) * follow.scale;
-    if (!follow.rafPending) {
-      follow.rafPending = true;
-      requestAnimationFrame(() => {
-        follow.rafPending = false;
-        follow.setPos?.(follow.pendingX, follow.pendingY);
-      });
+        }
+      })();
     }
   };
 
   const handlePetPointerUp = () => {
-    const start = dragStartRef.current;
-    dragStartRef.current = null;
-    dragFollowRef.current = null;
-    setIsDraggingPet(false);
-    if (start && !start.dragged) {
-      // Poking the cat repeatedly annoys it (supplied "annoying" reaction,
-      // theme duration 3.5s) instead of toggling voice three times.
-      const now = Date.now();
-      clickStreakRef.current = [...clickStreakRef.current.filter((t) => now - t < 2500), now];
-      if (clickStreakRef.current.length >= 3) {
-        clickStreakRef.current = [];
-        setMood('annoyed');
-        window.setTimeout(() => {
-          if (usePetStore.getState().mood === 'annoyed') setMood('idle');
-        }, 3500);
-        return;
-      }
-      if (execStatus === 'waiting_approval') {
-        void handleOpenDashboard('chat');
-      } else {
-        void handlePetClick();
-      }
+    const wasDrag = dragRef.current?.didDrag ?? false;
+    stopDragState();
+    if (wasDrag) return;
+    // Poking the cat repeatedly annoys it (supplied "annoying" reaction,
+    // theme duration 3.5s) instead of toggling voice three times.
+    const now = Date.now();
+    clickStreakRef.current = [...clickStreakRef.current.filter((t) => now - t < 2500), now];
+    if (clickStreakRef.current.length >= 3) {
+      clickStreakRef.current = [];
+      setMood('annoyed');
+      window.setTimeout(() => {
+        if (usePetStore.getState().mood === 'annoyed') setMood('idle');
+      }, 3500);
+      return;
+    }
+    if (execStatus === 'waiting_approval') {
+      void handleOpenDashboard('chat');
+    } else {
+      void handlePetClick();
     }
   };
 
@@ -356,8 +323,9 @@ export const FloatingWidget: React.FC = () => {
       <div
         onPointerDown={handlePetPointerDown}
         onPointerMove={handlePetPointerMove}
+        onLostPointerCapture={() => { if (dragRef.current?.didDrag) stopDragState(); }}
         onPointerUp={handlePetPointerUp}
-        className="relative flex items-center justify-center cursor-move my-1 group"
+        className={`relative flex items-center justify-center my-1 group ${isDraggingPet ? 'cursor-grabbing' : 'cursor-move'}`}
         title="Tap Dex to talk or drag to move!"
       >
         {/* Ambient reactive glow behind pet */}
