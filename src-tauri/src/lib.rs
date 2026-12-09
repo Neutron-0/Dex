@@ -404,6 +404,7 @@ pub fn run() {
             commands::system::save_pet_window_position,
             commands::system::pet_drag_start,
             commands::system::pet_drag_end,
+            commands::system::pet_window_geometry,
             commands::voice::start_dictation,
             commands::voice::start_assistant,
             commands::voice::start_continuous_listening,

@@ -41,6 +41,13 @@ pub fn pet_drag_end() {
 }
 
 #[tauri::command]
+pub fn pet_window_geometry(
+    app: AppHandle,
+) -> Result<pet_window::PetGeometry, String> {
+    pet_window::pet_window_geometry(&app)
+}
+
+#[tauri::command]
 pub fn get_system_stats() -> SystemStats {
     win32::get_system_stats()
 }

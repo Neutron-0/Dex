@@ -350,3 +350,77 @@ pub fn end_pet_drag() {
         }
     }
 }
+
+/// Window rect + true work area (excluding taskbar) of the pet's current
+/// monitor, for edge physics. Tauri's JS `workArea` reports the full
+/// monitor size on this setup, which breaks bottom-edge detection.
+#[derive(Debug, Clone, Serialize)]
+pub struct PetGeometry {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+    pub work_x: i32,
+    pub work_y: i32,
+    pub work_w: i32,
+    pub work_h: i32,
+}
+
+pub fn pet_window_geometry(app: &AppHandle) -> Result<PetGeometry, String> {
+    let win = app
+        .get_webview_window("widget")
+        .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
+
+    #[cfg(target_os = "windows")]
+    {
+        use windows::Win32::Foundation::{HWND, RECT};
+        use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+        use windows::Win32::UI::WindowsAndMessaging::GetWindowRect;
+        let hwnd = HWND(win.hwnd().map_err(|e| e.to_string())?.0);
+        unsafe {
+            let mut rect = RECT::default();
+            GetWindowRect(hwnd, &mut rect).map_err(|e| e.to_string())?;
+            let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+            let mut mi = MONITORINFO {
+                cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+                ..Default::default()
+            };
+            GetMonitorInfoW(monitor, &mut mi).ok().map_err(|e| e.to_string())?;
+            return Ok(PetGeometry {
+                x: rect.left,
+                y: rect.top,
+                width: rect.right - rect.left,
+                height: rect.bottom - rect.top,
+                work_x: mi.rcWork.left,
+                work_y: mi.rcWork.top,
+                work_w: mi.rcWork.right - mi.rcWork.left,
+                work_h: mi.rcWork.bottom - mi.rcWork.top,
+            });
+        }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        let pos = win.outer_position().map_err(|e| e.to_string())?;
+        let size = win.outer_size().map_err(|e| e.to_string())?;
+        let (wx, wy, ww, wh) = win
+            .primary_monitor()
+            .ok()
+            .flatten()
+            .map(|m| {
+                let wa = m.work_area();
+                (wa.position.x, wa.position.y, wa.size.width as i32, wa.size.height as i32)
+            })
+            .unwrap_or((0, 0, size.width as i32, size.height as i32));
+        Ok(PetGeometry {
+            x: pos.x,
+            y: pos.y,
+            width: size.width as i32,
+            height: size.height as i32,
+            work_x: wx,
+            work_y: wy,
+            work_w: ww,
+            work_h: wh,
+        })
+    }
+}
