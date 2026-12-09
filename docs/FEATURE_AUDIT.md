@@ -39,13 +39,13 @@ Groq IDs remain "capability unknown" until Groq docs/metadata cover them.
 
 | Feature | Status | Evidence |
 |---|---|---|
-| All 19 supplied GIFs used | Fixed+Verified | Copied unmodified to `src/assets/cybercat/`; `ALL_CYBERCAT_ASSETS` + frontend test asserts every filename imported and file present; Vite build emits all 19 (+boot copy). |
-| State mapping from real stores | Fixed+Verified | `resolveCyberCatState` (drag/error/annoyed/approval/sweeping/carrying/conducting/working tiers/juggling/building/listening/speaking/happy/sleeping) unit-tested; no fake state. Deviation: no dedicated listening/speaking clips exist — listening=notification, speaking=happy (theme's attention mapping), documented in code. |
-| Mini variant | Fixed+Verified | Toolbar Cat toggle switches to mini pack (mini-idle/working/alert/happy/sleeping). |
-| Boot surface (no blank transparent window) | Fixed+Verified | index.html paints Cyber Cat idle GIF before bundle; `PetCanvas` dismisses on first loaded frame; gated to ≤480px widget viewport (or ?window=widget); absent on main/overlay (prior session CDP evidence + tests). |
-| Transparent compositing | Verified | GIFs have transparent bg (index 253); prior session desktop pixel evidence for the window; idle GIF visually confirmed in-app this session. |
-| Click/drag/annoyed reactions | Partial | Drag state drives dragging.gif; 3 quick pokes → annoying 3.5 s; click-to-talk path unchanged (prior session real-click evidence on the wisp; Cyber Cat inherits same widget handlers). |
-| Desktop visual check | Verified | Real-screen capture of running app this session (see report). |
+| All 19 supplied GIFs used | Fixed+Verified | Copied to `src/assets/cybercat/` then recoloured (blue→orange accents only; frames/timings unchanged, ≥90ms delays test-enforced). Every filename imported (`ALL_CYBERCAT_ASSETS`) + test asserts all 19 present. Settings gallery renders all 19 clips with trigger labels (screenshot-verified). Full reference: `docs/CYBER_CAT.md`. |
+| State mapping from real stores | Fixed+Verified | `resolveCyberCatState` maps every clip to a distinct reachable trigger (dragging/error/annoyed/approval/sweeping-after-cancel/building-on-replan/carrying-between-steps/conducting/planning tiers by step-count **and elapsed seconds**/listening/speaking/happy/sleeping-30s). Live CDP tour on the root exe observed all 14 full-size states in one session. Dwell-hold ≥1.2s for work phases; preloads prevent swap flicker. Deviation (documented): no talking clip exists — speaking reuses `happy` (theme's attention mapping). |
+| Mini variant | Fixed+Verified | Sidebar cat always uses mini pack; desktop pet toolbar toggle. Live: mini-alert (approval), mini-happy (celebrating) seen in sidebar screenshots. |
+| Boot surface (no blank transparent window) | Fixed+Verified | index.html paints Cyber Cat idle GIF (`public/dex-boot-cat.gif`) before bundle; `PetCanvas` dismisses on first loaded frame; gated to ≤480px widget viewport (or ?window=widget); absent on main/overlay. |
+| Transparent compositing | Verified | GIFs have transparent bg (index 253); real-screen desktop captures show clean compositing. (CDP `captureScreenshot` shows a purple disc artifact from alpha handling — not user-visible on the real desktop.) |
+| Click/drag/annoyed reactions | Fixed+Verified | Drag drives dragging.gif (live-verified incl. release-outside-element clearing via window pointerup/blur/buttons===0 guards); 3 pokes in 2.5s → annoying 3.5s. |
+| Desktop visual check | Verified | Real-screen + CDP captures: idle cat, listening bell clip, settings provider page, gallery grid. |
 
 ## C. Voice
 
@@ -66,6 +66,7 @@ used Edge; the desktop path — the one the user hears — never did.
 | Edge Neural in Tauri | Fixed+Verified (code) | Engine `edge` now synthesizes in the WebView2 frontend in Tauri too, PrivacyGate-gated; falls back to local engines. |
 | Engine selection + audition | Fixed+Verified (code) | Settings: Auto/Piper/Edge/Windows; audition sentence constant; preview uses the exact selected engine+voice via `ttsService.speak(text, voice, engine)`. |
 | Speech rate control | Fixed+Verified (code) | Slider persists; applied to Edge SSML %, Piper --length-scale, SAPI rate, WebSpeech rate. |
+| Only responses are spoken | Fixed+Verified | Progress narration ("Processing: …" from AssistantActionStarted) now goes to a visual-only `actionStatus` field and is never spoken; `ttsService.speak` additionally rejects status narration (`isStatusNarration`) without interrupting a playing response. Unit-tested at store + guard level. |
 | Whisper STT model actually used | Fixed+Verified (code) | `MultiAsrEngine` builds Groq/OpenAI transcribers from the assigned transcription_model + provider base. Live transcription not exercised (Groq key invalid; no mic test in harness). |
 | Wake word / VAD / dictation / barge-in | Partial | Existing tests pass (voice_tests, wakeword_aec_tests, smart_dictation_tests). Live mic end-to-end not re-run this session. |
 | Local-only mode | Verified (code) | PrivacyGate blocks cloud ASR/TTS egress; Piper+SAPI+Vosk remain. `SettingsView.handleSave` auto-enables cloud egress when saving a non-empty key — pre-existing behavior flagged below. |
@@ -74,7 +75,7 @@ used Edge; the desktop path — the one the user hears — never did.
 
 | Area | Status | Evidence |
 |---|---|---|
-| Frontend units | Verified | 11/11 (providers preset, bridge mock, privacy/execution/pet stores, boot surface ×3, Cyber Cat ×2, speech prep). |
+| Frontend units | Verified | 14/14 (providers preset, bridge mock, privacy/execution/pet/voice stores incl. visual-only actionStatus, boot surface ×3, Cyber Cat states/gallery/delays ×3, speech prep + status-speech guard). |
 | Rust unit tests | Verified | 31/31 incl. new models/settings/tts tests. |
 | Rust integration suites (18 files: agent, browser bridge CDP, computer-use e2e, conpty, context, dev tools, e2e, engine, laya, model, pet window, privacy, proactive, security, skills, dictation, storage, uia/som, vlm, voice, wakeword) | Verified | All green under `cargo test --tests` (see report counts). |
 | ComputerUse / perception / autonomy / approval gates | Partial | Covered by existing integration tests (computer_use_e2e, uia_som, security). No code changed in these systems. |
