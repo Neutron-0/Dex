@@ -363,7 +363,19 @@ pub fn run() {
                     let _ = window.hide();
                 }
                 ("widget", tauri::WindowEvent::Moved(pos)) => {
-                    crate::native::pet_window::save_pet_position(pos.x, pos.y);
+                    // Throttle persistence: window-move events fire per pixel
+                    // during drags; writing SQLite at that rate causes jank.
+                    static LAST_PET_SAVE_MS: std::sync::atomic::AtomicI64 =
+                        std::sync::atomic::AtomicI64::new(0);
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map(|d| d.as_millis() as i64)
+                        .unwrap_or(0);
+                    let last = LAST_PET_SAVE_MS.load(std::sync::atomic::Ordering::Relaxed);
+                    if now_ms - last >= 500 {
+                        LAST_PET_SAVE_MS.store(now_ms, std::sync::atomic::Ordering::Relaxed);
+                        crate::native::pet_window::save_pet_position(pos.x, pos.y);
+                    }
                 }
                 _ => {}
             }
@@ -390,6 +402,8 @@ pub fn run() {
             commands::system::toggle_pet_window,
             commands::system::get_pet_window_info,
             commands::system::save_pet_window_position,
+            commands::system::pet_drag_start,
+            commands::system::pet_drag_end,
             commands::voice::start_dictation,
             commands::voice::start_assistant,
             commands::voice::start_continuous_listening,

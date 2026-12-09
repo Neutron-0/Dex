@@ -270,3 +270,83 @@ pub fn get_pet_window_info(app: &AppHandle) -> Result<PetWindowInfo, String> {
         height: size.height,
     })
 }
+
+// ─── Native drag loop (main-process window movement) ────────────────────
+// Mirrors the MiniCPM desk-pet architecture: the renderer only signals
+// start/stop; a backend thread polls the global cursor position and moves
+// the window with SetWindowPos. No per-frame IPC, so movement is smooth
+// and the JS clip state simply tracks start/stop.
+#[cfg(target_os = "windows")]
+fn drag_stop_cell() -> &'static std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> {
+    static CELL: std::sync::OnceLock<std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>> =
+        std::sync::OnceLock::new();
+    CELL.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[cfg(target_os = "windows")]
+pub fn start_pet_drag(app: &AppHandle) -> Result<(), String> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+    use windows::Win32::Foundation::{HWND, POINT};
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetCursorPos, GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER,
+    };
+
+    let win = app
+        .get_webview_window("widget")
+        .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
+    let hwnd = HWND(win.hwnd().map_err(|e| e.to_string())?.0);
+
+    // Stop any previous drag thread first.
+    end_pet_drag();
+
+    let (off_x, off_y) = unsafe {
+        let mut cursor = POINT::default();
+        GetCursorPos(&mut cursor).map_err(|e| e.to_string())?;
+        let mut rect = windows::Win32::Foundation::RECT::default();
+        GetWindowRect(hwnd, &mut rect).map_err(|e| e.to_string())?;
+        (rect.left - cursor.x, rect.top - cursor.y)
+    };
+
+    let stop = Arc::new(AtomicBool::new(false));
+    if let Ok(mut slot) = drag_stop_cell().lock() {
+        *slot = Some(stop.clone());
+    }
+    let hwnd_raw = hwnd.0 as isize;
+
+    std::thread::spawn(move || {
+        let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
+        while !stop.load(Ordering::SeqCst) {
+            unsafe {
+                let mut cursor = POINT::default();
+                if GetCursorPos(&mut cursor).is_ok() {
+                    let _ = SetWindowPos(
+                        hwnd,
+                        HWND(std::ptr::null_mut()),
+                        cursor.x + off_x,
+                        cursor.y + off_y,
+                        0,
+                        0,
+                        SWP_NOSIZE | SWP_NOACTIVATE | SWP_NOZORDER,
+                    );
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(8));
+        }
+    });
+    Ok(())
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn start_pet_drag(_app: &AppHandle) -> Result<(), String> {
+    Ok(())
+}
+
+pub fn end_pet_drag() {
+    #[cfg(target_os = "windows")]
+    if let Ok(mut slot) = drag_stop_cell().lock() {
+        if let Some(stop) = slot.take() {
+            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}

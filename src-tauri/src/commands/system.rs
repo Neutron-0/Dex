@@ -31,6 +31,16 @@ pub fn save_pet_window_position(x: i32, y: i32) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn pet_drag_start(app: AppHandle) -> Result<(), String> {
+    pet_window::start_pet_drag(&app)
+}
+
+#[tauri::command]
+pub fn pet_drag_end() {
+    pet_window::end_pet_drag();
+}
+
+#[tauri::command]
 pub fn get_system_stats() -> SystemStats {
     win32::get_system_stats()
 }

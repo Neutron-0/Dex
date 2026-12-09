@@ -15,8 +15,6 @@ import {
   FileText,
 } from 'lucide-react';
 import { PetCanvas } from '../pet/PetCanvas';
-import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { PhysicalPosition } from '@tauri-apps/api/window';
 import { CYBERCAT_GALLERY } from '../pet/cyberCatAssets';
 import type { CyberCatState } from '../pet/cyberCatState';
 import { usePetStore } from '../../stores/petStore';
@@ -212,33 +210,21 @@ export const FloatingWidget: React.FC = () => {
   };
 
   // --- Drag handling (MiniCPM desk-pet pattern, adapted to Tauri) ---
-  // Pointer capture on the pet + DOCUMENT-level move/up listeners.
-  // Window position follows the pointer's SCREEN coordinates (clientX is
-  // window-relative and stops changing once the window follows — using it
-  // was why the JS drag never accumulated movement). rAF-throttled
-  // setPosition. The dragging clip starts after a 3px threshold and ends
-  // exactly on release (up/cancel/lostcapture/blur).
+  // Renderer owns input + clip state; a backend thread owns window
+  // movement (polls the global cursor, SetWindowPos) — see
+  // pet_window::start_pet_drag. JS sends only start/stop, so there is no
+  // per-frame IPC to lag or freeze. Clip starts after a 3px threshold and
+  // ends exactly on release (document up/cancel/blur or lost capture).
   const dragRef = React.useRef<{
     downScreenX: number;
     downScreenY: number;
     didDrag: boolean;
-    follow: {
-      winX: number;
-      winY: number;
-      scale: number;
-      setPos: ((x: number, y: number) => void) | null;
-      inFlight: boolean;
-      queuedX: number;
-      queuedY: number;
-    } | null;
-    pendingX: number;
-    pendingY: number;
-    raf: number | null;
+    started: boolean;
   } | null>(null);
 
   const stopDragState = React.useCallback(() => {
     const d = dragRef.current;
-    if (d && d.raf !== null) cancelAnimationFrame(d.raf);
+    if (d?.started) void safeInvoke('pet_drag_end');
     dragRef.current = null;
     setIsDraggingPet(false);
   }, []);
@@ -246,23 +232,15 @@ export const FloatingWidget: React.FC = () => {
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       const d = dragRef.current;
-      if (!d) return;
+      if (!d || d.didDrag) return;
       const dx = e.screenX - d.downScreenX;
       const dy = e.screenY - d.downScreenY;
-      if (!d.didDrag) {
-        if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
-        d.didDrag = true;
-        setIsDraggingPet(true);
-      }
-      const f = d.follow;
-      if (!f) return;
-      d.pendingX = f.winX + dx * f.scale;
-      d.pendingY = f.winY + dy * f.scale;
-      if (d.raf === null) {
-        d.raf = requestAnimationFrame(() => {
-          d.raf = null;
-          f.setPos?.(d.pendingX, d.pendingY);
-        });
+      if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
+      d.didDrag = true;
+      setIsDraggingPet(true);
+      if (isTauri() && !d.started) {
+        d.started = true;
+        void safeInvoke('pet_drag_start');
       }
     };
     const onUp = () => stopDragState();
@@ -286,59 +264,12 @@ export const FloatingWidget: React.FC = () => {
       downScreenX: e.screenX,
       downScreenY: e.screenY,
       didDrag: false,
-      follow: null,
-      pendingX: 0,
-      pendingY: 0,
-      raf: null,
+      started: false,
     };
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // Synthetic events may not support capture; document listeners still apply.
-    }
-    if (isTauri()) {
-      // Static imports above: no lazy chunk fetch hitch on first drag.
-      // setPosition calls are coalesced to at most one in flight (latest
-      // wins) so IPC backlog can never make the window lag or freeze.
-      const win = getCurrentWebviewWindow();
-      void (async () => {
-        try {
-          const [pos, scale] = await Promise.all([win.outerPosition(), win.scaleFactor()]);
-          const d = dragRef.current;
-          if (!d) return;
-          d.follow = {
-            winX: pos.x,
-            winY: pos.y,
-            scale,
-            inFlight: false,
-            queuedX: pos.x,
-            queuedY: pos.y,
-            setPos: (x, y) => {
-              const f = d.follow;
-              if (!f) return;
-              if (f.inFlight) {
-                f.queuedX = x;
-                f.queuedY = y;
-                return;
-              }
-              f.inFlight = true;
-              f.queuedX = x;
-              f.queuedY = y;
-              win
-                .setPosition(new PhysicalPosition(x, y))
-                .catch(() => undefined)
-                .finally(() => {
-                  f.inFlight = false;
-                  if (dragRef.current === d && (f.queuedX !== x || f.queuedY !== y)) {
-                    f.setPos?.(f.queuedX, f.queuedY);
-                  }
-                });
-            },
-          };
-        } catch {
-          // Clip state still tracks release via document pointerup.
-        }
-      })();
     }
   };
 
