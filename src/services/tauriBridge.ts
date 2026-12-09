@@ -475,6 +475,53 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         is_favorite: false,
       } as unknown as T;
 
+    case 'validate_provider': {
+      const key = String(args.apiKey ?? '').trim();
+      const provider = String(args.provider ?? 'groq');
+      const baseUrl = String(args.baseUrl ?? 'https://api.groq.com/openai/v1');
+      if (provider !== 'ollama' && !key) {
+        return {
+          status: 'not_configured',
+          message: 'No API key configured. Paste a key, then validate to discover available models.',
+          latency_ms: 0,
+          http_status: null,
+          models: [],
+          provider,
+          base_url: baseUrl,
+        } as unknown as T;
+      }
+      return {
+        status: 'authenticated',
+        message: 'Authenticated. 4 model(s) discovered from the provider catalogue. (Browser mock)',
+        latency_ms: 42,
+        http_status: 200,
+        models: [
+          { id: 'llama-3.3-70b-versatile', name: 'llama-3.3-70b-versatile', context_length: 131072, capabilities: ['chat', 'tool_calling'], owned_by: 'Meta' },
+          { id: 'llama-3.1-8b-instant', name: 'llama-3.1-8b-instant', context_length: 131072, capabilities: ['chat', 'tool_calling'], owned_by: 'Meta' },
+          { id: 'whisper-large-v3', name: 'whisper-large-v3', capabilities: ['speech_to_text'], owned_by: 'OpenAI' },
+          { id: 'whisper-large-v3-turbo', name: 'whisper-large-v3-turbo', capabilities: ['speech_to_text'], owned_by: 'OpenAI' },
+        ],
+        provider,
+        base_url: baseUrl,
+      } as unknown as T;
+    }
+
+    case 'fetch_available_models': {
+      const validation = await safeInvoke<{ models: unknown[] }>('validate_provider', args);
+      return validation.models as unknown as T;
+    }
+
+    case 'test_model_connection': {
+      const model = String(args.model ?? '').trim();
+      if (!model) {
+        return { success: false, latency_ms: 0, message: 'No model selected.' } as unknown as T;
+      }
+      return { success: true, latency_ms: 37, message: `Verified model '${model}' successfully (37ms): pong (Browser mock)` } as unknown as T;
+    }
+
+    case 'tts_status':
+      return { piper_available: false, piper_path: null, sapi_available: true, edge_available: true } as unknown as T;
+
     case 'speak_native_tts':
     case 'stop_native_tts':
       return undefined as unknown as T;

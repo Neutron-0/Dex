@@ -1,16 +1,22 @@
-import React, { useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Cpu,
   Key,
-  RotateCcw,
   Sparkles,
   Loader2,
   AlertCircle,
   Check,
   Globe,
+  RefreshCw,
 } from 'lucide-react';
 import { tauriService } from '../../services/tauri';
-import { AppSettings, ModelInfo } from '../../types/settings';
+import {
+  AppSettings,
+  ModelCapability,
+  ModelInfo,
+  ProviderValidationResult,
+  ProviderValidationStatus,
+} from '../../types/settings';
 import { PROVIDER_PRESETS } from './providerPresets';
 
 interface ProviderSettingsSectionProps {
@@ -18,16 +24,206 @@ interface ProviderSettingsSectionProps {
   setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
 }
 
+type RoleKey =
+  | 'model'
+  | 'script_model'
+  | 'fast_model'
+  | 'research_model'
+  | 'transcription_model'
+  | 'tts_model'
+  | 'vision_model'
+  | 'embedding_model';
+
+interface RoleDef {
+  key: RoleKey;
+  label: string;
+  tag: string;
+  tagClass: string;
+  description: string;
+  capabilities: ModelCapability[];
+}
+
+/** Independent model assignments. Each role is selectable on its own; the
+ *  dropdowns are populated from the live provider catalogue, grouped by
+ *  verified capability. Models with unknown capability remain selectable
+ *  explicitly (their "Other" group) rather than being hidden or guessed. */
+const ROLE_DEFS: RoleDef[] = [
+  {
+    key: 'model',
+    label: 'Primary assistant',
+    tag: 'Conversation',
+    tagClass: 'text-cyan-400',
+    description: 'Normal conversational responses and voice answers.',
+    capabilities: ['chat'],
+  },
+  {
+    key: 'script_model',
+    label: 'Complex reasoning',
+    tag: 'Reasoning',
+    tagClass: 'text-amber-400',
+    description: 'Difficult planning, scripts, debugging and hard problem solving.',
+    capabilities: ['chat', 'reasoning'],
+  },
+  {
+    key: 'fast_model',
+    label: 'Fast responses',
+    tag: 'Low latency',
+    tagClass: 'text-emerald-400',
+    description: 'Quick turns where speed matters more than depth.',
+    capabilities: ['chat'],
+  },
+  {
+    key: 'research_model',
+    label: 'Deep research',
+    tag: 'Synthesis',
+    tagClass: 'text-violet-400',
+    description: 'Multi-source web research and comprehensive summaries.',
+    capabilities: ['chat', 'reasoning'],
+  },
+  {
+    key: 'transcription_model',
+    label: 'Speech recognition',
+    tag: 'Audio input',
+    tagClass: 'text-sky-400',
+    description: 'Transcribes microphone audio (e.g. a Whisper model). Audio-only: cannot chat.',
+    capabilities: ['speech_to_text'],
+  },
+  {
+    key: 'tts_model',
+    label: 'Text-to-speech (provider)',
+    tag: 'Audio output',
+    tagClass: 'text-pink-400',
+    description: 'Provider-hosted voice model, if offered. Local TTS is chosen in Voice settings.',
+    capabilities: ['text_to_speech'],
+  },
+  {
+    key: 'vision_model',
+    label: 'Vision',
+    tag: 'Multimodal',
+    tagClass: 'text-emerald-400',
+    description: 'Understands screenshots and images.',
+    capabilities: ['vision'],
+  },
+  {
+    key: 'embedding_model',
+    label: 'Embeddings',
+    tag: 'Memory',
+    tagClass: 'text-orange-400',
+    description: 'Vector embeddings for memory and retrieval, if supported.',
+    capabilities: ['embedding'],
+  },
+];
+
+const CAPABILITY_LABELS: Record<ModelCapability, string> = {
+  chat: 'Chat',
+  reasoning: 'Reasoning',
+  tool_calling: 'Tool calling',
+  speech_to_text: 'Speech-to-text',
+  text_to_speech: 'Text-to-speech',
+  vision: 'Vision',
+  embedding: 'Embedding',
+};
+
+const STATUS_STYLES: Record<ProviderValidationStatus, { banner: string; label: string }> = {
+  not_configured: { banner: 'bg-gray-500/10 text-gray-300 border-gray-500/30', label: 'Not configured' },
+  authenticated: { banner: 'bg-emerald-500/10 text-emerald-300 border-emerald-500/30', label: 'Authenticated — models discovered' },
+  invalid_key: { banner: 'bg-rose-500/10 text-rose-300 border-rose-500/30', label: 'Invalid API key' },
+  permission_denied: { banner: 'bg-rose-500/10 text-rose-300 border-rose-500/30', label: 'Permission denied' },
+  rate_limited: { banner: 'bg-amber-500/10 text-amber-300 border-amber-500/30', label: 'Rate limited' },
+  network_unavailable: { banner: 'bg-amber-500/10 text-amber-300 border-amber-500/30', label: 'Network unavailable' },
+  provider_unavailable: { banner: 'bg-rose-500/10 text-rose-300 border-rose-500/30', label: 'Provider unavailable' },
+  privacy_blocked: { banner: 'bg-amber-500/10 text-amber-300 border-amber-500/30', label: 'Blocked by privacy policy' },
+};
+
+/** Preferred initial assignments applied only when the live catalogue
+ *  confirms the model exists and the role is currently unassigned. Never
+ *  overwrites a user's existing selection on refresh. */
+function preferredAssignments(models: ModelInfo[], current: AppSettings): Partial<AppSettings> {
+  const ids = new Set(models.map((m) => m.id));
+  const patch: Partial<AppSettings> = {};
+  const llama70b = 'llama-3.3-70b-versatile';
+  if (ids.has(llama70b)) {
+    if (!current.model?.trim()) patch.model = llama70b;
+    if (!current.script_model?.trim()) patch.script_model = llama70b;
+    if (!current.research_model?.trim()) patch.research_model = llama70b;
+  }
+  const whisperLarge = 'whisper-large-v3';
+  if (ids.has(whisperLarge) && !current.transcription_model?.trim()) {
+    patch.transcription_model = whisperLarge;
+  }
+  return patch;
+}
+
 export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = ({
   settings,
   setSettings,
 }) => {
+  const [validating, setValidating] = useState(false);
+  const [validation, setValidation] = useState<ProviderValidationResult | null>(null);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
-  const [availableModels, setAvailableModels] = useState<ModelInfo[]>([]);
-  const [fetchingModels, setFetchingModels] = useState(false);
-  const [fetchError, setFetchError] = useState<string | null>(null);
+
+  const settingsRef = useRef(settings);
+  settingsRef.current = settings;
+  const debounceTimer = useRef<number | null>(null);
+
+  const models = validation?.models ?? [];
+  const discoveredIds = new Set(models.map((m) => m.id));
+
+  const runValidation = useCallback(async () => {
+    const current = settingsRef.current;
+    if (!current.api_key.trim() && current.provider !== 'ollama') {
+      setValidation({
+        status: 'not_configured',
+        message: 'Paste an API key first — validation runs automatically after you paste.',
+        latency_ms: 0,
+        http_status: null,
+        models: [],
+        provider: current.provider,
+        base_url: current.base_url,
+      });
+      return;
+    }
+    setValidating(true);
+    try {
+      const result = await tauriService.validateProvider(current.provider, current.api_key, current.base_url);
+      setValidation(result);
+      setLatencyMs(result.latency_ms);
+      if (result.status === 'authenticated' && result.models.length > 0) {
+        const patch = preferredAssignments(result.models, settingsRef.current);
+        if (Object.keys(patch).length > 0) {
+          setSettings((prev) => ({ ...prev, ...patch }));
+        }
+      }
+    } catch (e) {
+      setValidation({
+        status: 'network_unavailable',
+        message: String(e),
+        latency_ms: 0,
+        http_status: null,
+        models: [],
+        provider: current.provider,
+        base_url: current.base_url,
+      });
+    } finally {
+      setValidating(false);
+    }
+  }, [setSettings]);
+
+  const scheduleValidation = useCallback(() => {
+    if (debounceTimer.current !== null) window.clearTimeout(debounceTimer.current);
+    debounceTimer.current = window.setTimeout(() => {
+      debounceTimer.current = null;
+      void runValidation();
+    }, 650);
+  }, [runValidation]);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimer.current !== null) window.clearTimeout(debounceTimer.current);
+    };
+  }, []);
 
   const selectProvider = (newProvider: string) => {
     const currentProvider = settings.provider;
@@ -40,6 +236,10 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
       script_model: settings.script_model || '',
       vision_model: settings.vision_model || '',
       research_model: settings.research_model || '',
+      fast_model: settings.fast_model || '',
+      transcription_model: settings.transcription_model || '',
+      tts_model: settings.tts_model || '',
+      embedding_model: settings.embedding_model || '',
     };
 
     const nextPreset = PROVIDER_PRESETS[newProvider];
@@ -48,51 +248,22 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
     setSettings((prev) => ({
       ...prev,
       provider: newProvider,
-      api_key:
-        savedForNext?.api_key !== undefined
-          ? savedForNext.api_key
-          : newProvider === 'groq'
-          ? prev.api_key
-          : '',
+      api_key: savedForNext?.api_key !== undefined ? savedForNext.api_key : '',
       base_url: savedForNext?.base_url || nextPreset?.defaultBaseUrl || '',
       model: savedForNext?.default_model || nextPreset?.defaultModel || '',
-      script_model:
-        savedForNext?.script_model || (newProvider === 'groq' ? 'llama-3.3-70b-versatile' : ''),
-      vision_model:
-        savedForNext?.vision_model || (newProvider === 'groq' ? 'llama-3.2-11b-vision-preview' : ''),
-      research_model:
-        savedForNext?.research_model || (newProvider === 'groq' ? 'llama-3.3-70b-versatile' : ''),
+      script_model: savedForNext?.script_model || '',
+      vision_model: savedForNext?.vision_model || '',
+      research_model: savedForNext?.research_model || '',
+      fast_model: savedForNext?.fast_model || '',
+      transcription_model: savedForNext?.transcription_model || '',
+      tts_model: savedForNext?.tts_model || '',
+      embedding_model: savedForNext?.embedding_model || '',
       providers: currentProviders,
     }));
 
     setTestResult(null);
     setLatencyMs(null);
-    setAvailableModels([]);
-    setFetchError(null);
-  };
-
-  const handleFetchModels = async () => {
-    if (!settings.api_key.trim() && settings.provider !== 'ollama') {
-      setFetchError('Please enter an API key first');
-      return;
-    }
-    setFetchingModels(true);
-    setFetchError(null);
-    try {
-      const models = await tauriService.fetchAvailableModels(
-        settings.provider,
-        settings.api_key,
-        settings.base_url
-      );
-      setAvailableModels(models);
-      if (models.length === 0) {
-        setFetchError('No models returned from provider');
-      }
-    } catch (e) {
-      setFetchError(String(e));
-    } finally {
-      setFetchingModels(false);
-    }
+    setValidation(null);
   };
 
   const handleTestConnection = async () => {
@@ -106,18 +277,73 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         settings.api_key,
         settings.base_url
       );
-      if (res.success) {
-        setTestResult({ success: true, message: res.message });
-        setLatencyMs(res.latency_ms);
-      } else {
-        setTestResult({ success: false, message: res.message });
-      }
+      setTestResult({ success: res.success, message: res.message });
+      setLatencyMs(res.latency_ms);
     } catch (err: unknown) {
       setTestResult({ success: false, message: String(err) });
     } finally {
       setTesting(false);
     }
   };
+
+  const roleValue = (def: RoleDef): string => {
+    const v = settings[def.key];
+    return typeof v === 'string' ? v : '';
+  };
+
+  const renderRoleSelect = (def: RoleDef) => {
+    const value = roleValue(def);
+    const capable = models.filter((m) => (m.capabilities ?? []).some((c) => def.capabilities.includes(c)));
+    const other = models.filter((m) => !(m.capabilities ?? []).some((c) => def.capabilities.includes(c)));
+    const selectedMissing = value.length > 0 && models.length > 0 && !discoveredIds.has(value);
+
+    return (
+      <div key={def.key} className="p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] space-y-1.5">
+        <div className="flex items-center justify-between">
+          <span className="font-semibold text-gray-200">{def.label}</span>
+          <span className={`text-[10px] font-mono ${def.tagClass}`}>{def.tag}</span>
+        </div>
+        <p className="text-[10px] text-gray-400">{def.description}</p>
+        <select
+          value={value}
+          onChange={(e) => setSettings((prev) => ({ ...prev, [def.key]: e.target.value }))}
+          className="w-full px-2.5 py-1.5 rounded-lg bg-[#12131f] border border-[#2b2d42] text-gray-200 font-mono text-xs focus:outline-none focus:border-violet-500"
+        >
+          <option value="">
+            {models.length === 0 ? 'Not assigned — validate to discover models' : 'Not assigned'}
+          </option>
+          {selectedMissing && <option value={value}>{value} (not in current catalogue)</option>}
+          {value && models.length === 0 && <option value={value}>{value}</option>}
+          {capable.length > 0 && (
+            <optgroup label="Suitable (verified capability)">
+              {capable.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} ({m.id})
+                </option>
+              ))}
+            </optgroup>
+          )}
+          {other.length > 0 && (
+            <optgroup label="Other discovered models (unverified capability)">
+              {other.map((m) => (
+                <option key={m.id} value={m.id}>
+                  {m.name} ({m.id})
+                </option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+        {selectedMissing && (
+          <p className="text-[10px] text-amber-300">
+            Previously selected model is not in the current catalogue. Dex will surface the provider error —
+            pick a discovered model to replace it.
+          </p>
+        )}
+      </div>
+    );
+  };
+
+  const statusStyle = validation ? STATUS_STYLES[validation.status] : null;
 
   return (
     <>
@@ -153,11 +379,11 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         </div>
       </div>
 
-      {/* API Key, Model Discovery & Verification */}
+      {/* API Key, Validation & Discovery */}
       <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
         <div className="flex items-center justify-between">
           <label className="text-xs font-semibold text-gray-300">API Key</label>
-          <span className="text-[10px] text-gray-400">Stored locally in settings</span>
+          <span className="text-[10px] text-gray-400">Validated against the provider, then models are discovered automatically</span>
         </div>
         <div className="relative">
           <Key className="w-4 h-4 text-gray-500 absolute left-3.5 top-3" />
@@ -165,6 +391,8 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
             type="password"
             value={settings.api_key}
             onChange={(e) => setSettings((prev) => ({ ...prev, api_key: e.target.value }))}
+            onPaste={() => scheduleValidation()}
+            onBlur={() => scheduleValidation()}
             placeholder="Paste provider API key here..."
             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 focus:outline-none focus:border-violet-500 font-mono text-xs"
           />
@@ -173,59 +401,74 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         <div className="pt-1 flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            disabled={fetchingModels || (!settings.api_key.trim() && settings.provider !== 'ollama')}
-            onClick={() => void handleFetchModels()}
+            disabled={validating || (!settings.api_key.trim() && settings.provider !== 'ollama')}
+            onClick={() => void runValidation()}
             className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 text-xs font-medium border border-violet-500/40 transition-colors disabled:opacity-50 cursor-pointer"
           >
-            {fetchingModels ? (
+            {validating ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400" />
-                <span>Fetching Available Models...</span>
+                <span>Validating & discovering models...</span>
               </>
             ) : (
               <>
-                <RotateCcw className="w-3.5 h-3.5 text-violet-400" />
-                <span>Fetch Models from Key</span>
+                <RefreshCw className="w-3.5 h-3.5 text-violet-400" />
+                <span>Validate & refresh models</span>
               </>
             )}
           </button>
 
           <button
             type="button"
-            disabled={testing}
+            disabled={testing || !settings.model.trim()}
             onClick={() => void handleTestConnection()}
             className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-[#1c1d2e] hover:bg-[#272940] text-gray-200 text-xs font-medium border border-[#2c2f48] transition-colors disabled:opacity-50 cursor-pointer"
+            title={!settings.model.trim() ? 'Assign a Primary assistant model first' : 'Send a minimal test prompt to the Primary assistant model'}
           >
             {testing ? (
               <>
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400" />
-                <span>Testing Connection...</span>
+                <span>Testing selected model...</span>
               </>
             ) : (
               <>
                 <Sparkles className="w-3.5 h-3.5 text-violet-400" />
-                <span>Test API Connection</span>
+                <span>Test Primary model</span>
               </>
             )}
           </button>
 
-          {availableModels.length > 0 && (
+          {models.length > 0 && (
             <span className="text-[11px] px-2.5 py-1 rounded-lg bg-cyan-500/10 text-cyan-300 border border-cyan-500/30 font-medium">
-              {availableModels.length} models discovered
+              {models.length} models discovered
             </span>
           )}
 
-          {latencyMs !== null && (
+          {latencyMs !== null && latencyMs > 0 && (
             <span className="text-[11px] px-2.5 py-1 rounded-lg bg-emerald-500/10 text-emerald-300 border border-emerald-500/30 font-mono font-medium">
               {latencyMs}ms latency
             </span>
           )}
         </div>
 
-        {fetchError && (
-          <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs bg-rose-500/10 text-rose-300 border border-rose-500/30">
-            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
-            <span>{fetchError}</span>
+        {validating && (
+          <div className="flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs bg-violet-500/10 text-violet-300 border border-violet-500/30">
+            <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+            <span>Validating credentials with {PROVIDER_PRESETS[settings.provider]?.label || settings.provider} and fetching its model catalogue…</span>
+          </div>
+        )}
+
+        {statusStyle && validation && (
+          <div className={`flex items-start gap-1.5 px-3 py-2 rounded-xl text-xs border ${statusStyle.banner}`}>
+            {validation.status === 'authenticated' ? (
+              <Check className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            ) : (
+              <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+            )}
+            <span>
+              <span className="font-semibold">{statusStyle.label}. </span>
+              {validation.message}
+            </span>
           </div>
         )}
 
@@ -243,16 +486,16 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         )}
       </div>
 
-      {/* Role-Based Dynamic Model Routing */}
+      {/* Role-Based Model Assignments */}
       <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4">
         <div className="flex items-center justify-between">
           <div>
             <label className="text-xs font-semibold text-gray-200 block">
-              Role-Based Dynamic Model Routing
+              Model assignments by responsibility
             </label>
             <p className="text-[11px] text-gray-400 mt-0.5">
-              Dex routes requests to specialized models for the active provider (
-              {PROVIDER_PRESETS[settings.provider]?.label || settings.provider}).
+              Each role is independent and saved per provider. Choices come from the live catalogue above —
+              no model IDs to type by hand.
             </p>
           </div>
           <span className="text-[10px] px-2 py-0.5 rounded bg-violet-500/20 text-violet-300 border border-violet-500/30 uppercase font-mono">
@@ -260,88 +503,55 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
           </span>
         </div>
 
-        <datalist id="discovered-models-list">
-          {availableModels.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.name} {m.context_length ? `(${Math.round(m.context_length / 1000)}k)` : ''}
-            </option>
-          ))}
-        </datalist>
-
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
-          <div className="p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-gray-200">Default / Conversational</span>
-              <span className="text-[10px] text-cyan-400 font-mono">Fast Turns</span>
-            </div>
-            <p className="text-[10px] text-gray-400">
-              Low-latency queries, spoken voice answers, and simple plans.
-            </p>
-            <input
-              type="text"
-              list="discovered-models-list"
-              value={settings.model}
-              onChange={(e) => setSettings((prev) => ({ ...prev, model: e.target.value }))}
-              placeholder="e.g. llama-3.3-70b-versatile, gpt-4o-mini, grok-2"
-              className="w-full px-2.5 py-1.5 rounded-lg bg-[#12131f] border border-[#2b2d42] text-gray-200 font-mono text-xs focus:outline-none focus:border-violet-500"
-            />
-          </div>
-
-          <div className="p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-gray-200">Script & Heavy Tasks</span>
-              <span className="text-[10px] text-amber-400 font-mono">Reasoning</span>
-            </div>
-            <p className="text-[10px] text-gray-400">
-              PowerShell synthesis, self-engineering scripts, and debugging.
-            </p>
-            <input
-              type="text"
-              list="discovered-models-list"
-              value={settings.script_model || ''}
-              onChange={(e) => setSettings((prev) => ({ ...prev, script_model: e.target.value }))}
-              placeholder="e.g. llama-3.3-70b-versatile, claude-3.5-sonnet"
-              className="w-full px-2.5 py-1.5 rounded-lg bg-[#12131f] border border-[#2b2d42] text-gray-200 font-mono text-xs focus:outline-none focus:border-violet-500"
-            />
-          </div>
-
-          <div className="p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-gray-200">Screen Vision & Perception</span>
-              <span className="text-[10px] text-emerald-400 font-mono">Multimodal</span>
-            </div>
-            <p className="text-[10px] text-gray-400">
-              Desktop screenshots, OCR, and coordinate visual grounding.
-            </p>
-            <input
-              type="text"
-              list="discovered-models-list"
-              value={settings.vision_model || ''}
-              onChange={(e) => setSettings((prev) => ({ ...prev, vision_model: e.target.value }))}
-              placeholder="e.g. llama-3.2-11b-vision-preview, gemini-2.0-flash"
-              className="w-full px-2.5 py-1.5 rounded-lg bg-[#12131f] border border-[#2b2d42] text-gray-200 font-mono text-xs focus:outline-none focus:border-violet-500"
-            />
-          </div>
-
-          <div className="p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] space-y-1.5">
-            <div className="flex items-center justify-between">
-              <span className="font-semibold text-gray-200">Deep Web Research</span>
-              <span className="text-[10px] text-violet-400 font-mono">Synthesis</span>
-            </div>
-            <p className="text-[10px] text-gray-400">
-              Multi-source web searches and comprehensive summaries.
-            </p>
-            <input
-              type="text"
-              list="discovered-models-list"
-              value={settings.research_model || ''}
-              onChange={(e) => setSettings((prev) => ({ ...prev, research_model: e.target.value }))}
-              placeholder="e.g. deepseek-reasoner, llama-3.3-70b-versatile"
-              className="w-full px-2.5 py-1.5 rounded-lg bg-[#12131f] border border-[#2b2d42] text-gray-200 font-mono text-xs focus:outline-none focus:border-violet-500"
-            />
-          </div>
+          {ROLE_DEFS.map(renderRoleSelect)}
         </div>
       </div>
+
+      {/* Discovered Catalogue */}
+      {models.length > 0 && (
+        <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
+          <div className="flex items-center justify-between">
+            <span className="text-xs font-semibold text-gray-200">
+              Provider catalogue ({models.length} models)
+            </span>
+            <span className="text-[10px] text-gray-500">Source: provider model endpoint</span>
+          </div>
+          <div className="space-y-1.5 max-h-64 overflow-y-auto pr-1">
+            {models.map((m) => (
+              <div
+                key={m.id}
+                className="flex flex-wrap items-center gap-2 px-3 py-2 rounded-lg bg-[#1a1b2b] border border-[#2c2f48] text-xs"
+              >
+                <span className="font-mono text-gray-100">{m.id}</span>
+                {m.owned_by && <span className="text-gray-500">{m.owned_by}</span>}
+                {m.context_length ? (
+                  <span className="text-gray-500">{Math.round(m.context_length / 1000)}k ctx</span>
+                ) : null}
+                <span className="ml-auto flex flex-wrap gap-1">
+                  {(m.capabilities ?? []).length > 0 ? (
+                    (m.capabilities ?? []).map((c) => (
+                      <span
+                        key={c}
+                        className="text-[9px] px-1.5 py-0.5 rounded bg-violet-500/15 text-violet-300 border border-violet-500/25 font-mono"
+                      >
+                        {CAPABILITY_LABELS[c]}
+                      </span>
+                    ))
+                  ) : (
+                    <span className="text-[9px] px-1.5 py-0.5 rounded bg-gray-500/15 text-gray-400 border border-gray-500/25 font-mono">
+                      Capability unknown
+                    </span>
+                  )}
+                </span>
+              </div>
+            ))}
+          </div>
+          <p className="text-[10px] text-gray-500">
+            Models with unknown capability are listed honestly — assign them explicitly if you know the provider supports the task.
+          </p>
+        </div>
+      )}
 
       {/* Base URL Override */}
       <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-2">

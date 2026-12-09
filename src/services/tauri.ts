@@ -62,6 +62,18 @@ export const tauriService = {
     });
   },
 
+  async validateProvider(
+    provider: string,
+    apiKey: string,
+    baseUrl: string
+  ): Promise<import('../types/settings').ProviderValidationResult> {
+    return safeInvoke<import('../types/settings').ProviderValidationResult>('validate_provider', {
+      provider,
+      apiKey,
+      baseUrl,
+    });
+  },
+
   async testModelConnection(
     provider: string,
     model: string,

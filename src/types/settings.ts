@@ -5,13 +5,50 @@ export interface ProviderConfig {
   script_model: string;
   vision_model: string;
   research_model: string;
+  fast_model?: string;
+  transcription_model?: string;
+  tts_model?: string;
+  embedding_model?: string;
 }
+
+export type ModelCapability =
+  | 'chat'
+  | 'reasoning'
+  | 'tool_calling'
+  | 'speech_to_text'
+  | 'text_to_speech'
+  | 'vision'
+  | 'embedding';
 
 export interface ModelInfo {
   id: string;
   name: string;
   context_length?: number | null;
   description?: string | null;
+  /** Empty = unknown. Dex never guesses capabilities for a model. */
+  capabilities?: ModelCapability[];
+  owned_by?: string | null;
+  created?: number | null;
+}
+
+export type ProviderValidationStatus =
+  | 'not_configured'
+  | 'authenticated'
+  | 'invalid_key'
+  | 'permission_denied'
+  | 'rate_limited'
+  | 'network_unavailable'
+  | 'provider_unavailable'
+  | 'privacy_blocked';
+
+export interface ProviderValidationResult {
+  status: ProviderValidationStatus;
+  message: string;
+  latency_ms: number;
+  http_status?: number | null;
+  models: ModelInfo[];
+  provider: string;
+  base_url: string;
 }
 
 export interface ModelTestResult {
@@ -26,6 +63,10 @@ export interface AppSettings {
   script_model?: string;
   vision_model?: string;
   research_model?: string;
+  fast_model?: string;
+  transcription_model?: string;
+  tts_model?: string;
+  embedding_model?: string;
   api_key: string;
   base_url: string;
   providers?: Record<string, ProviderConfig>;

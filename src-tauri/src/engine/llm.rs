@@ -31,6 +31,8 @@ pub enum TaskIntensity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TaskRole {
     Default,
+    /// Low-latency conversational turns.
+    Fast,
     Script,
     Vision,
     Research,
@@ -40,6 +42,7 @@ pub enum TaskRole {
 pub struct LlmClient {
     pub provider: String,
     pub model: String,
+    pub fast_model: String,
     pub script_model: String,
     pub vision_model: String,
     pub research_model: String,
@@ -52,6 +55,7 @@ impl LlmClient {
         Self {
             provider,
             model,
+            fast_model: String::new(),
             script_model: String::new(),
             vision_model: String::new(),
             research_model: String::new(),
@@ -60,9 +64,11 @@ impl LlmClient {
         }
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub fn with_roles(
         provider: String,
         model: String,
+        fast_model: String,
         script_model: String,
         vision_model: String,
         research_model: String,
@@ -72,6 +78,7 @@ impl LlmClient {
         Self {
             provider,
             model,
+            fast_model,
             script_model,
             vision_model,
             research_model,
@@ -85,6 +92,7 @@ impl LlmClient {
         Self::with_roles(
             settings.provider,
             settings.model,
+            settings.fast_model,
             settings.script_model,
             settings.vision_model,
             settings.research_model,
@@ -140,31 +148,24 @@ impl LlmClient {
         url
     }
 
-    /// Clean model name for provider specific constraints (e.g. remove groq/ or models/ prefix)
+    /// Clean model name for provider specific constraints (e.g. remove groq/ or models/ prefix).
+    /// Deliberately never substitutes a *different* model: a user-selected model
+    /// ID reaches the provider exactly as chosen, so a stale/unavailable
+    /// selection surfaces as a provider error instead of silently changing.
     pub fn clean_model_name_for_provider(provider: &str, base_url: &str, model: &str) -> String {
         let p = provider.to_lowercase();
         let b = base_url.to_lowercase();
-        let mut m = model.trim().to_string();
+        let m = model.trim().to_string();
 
         if p == "groq" || b.contains("groq.com") {
             if let Some(stripped) = m.strip_prefix("groq/") {
-                m = stripped.to_string();
-            }
-            if m == "compound-mini" || m == "groq/compound-mini" || m.is_empty() {
-                m = "llama-3.3-70b-versatile".to_string();
+                return stripped.to_string();
             }
         } else if p == "gemini" || b.contains("googleapis.com") {
             if let Some(stripped) = m.strip_prefix("models/") {
-                m = stripped.to_string();
+                return stripped.to_string();
             }
-            if m.is_empty() {
-                m = "gemini-2.0-flash".to_string();
-            }
-        } else if (p == "openrouter" || b.contains("openrouter.ai"))
-            && (m == "openrouter/auto" || m == "auto" || m.is_empty()) {
-                m = "meta-llama/llama-3.3-70b-instruct".to_string();
-            }
-
+        }
         m
     }
 
@@ -194,9 +195,13 @@ impl LlmClient {
         self.resolve_model_for_intensity(TaskIntensity::Light)
     }
 
-    /// Resolve role-based model (Default, Script, Vision, Research)
+    /// Resolve role-based model (Default, Fast, Script, Vision, Research).
+    /// A non-empty role selection is used verbatim — never replaced. Provider
+    /// defaults apply only when the role was never assigned.
     pub fn resolve_model_for_role(&self, role: TaskRole) -> String {
         let raw = match role {
+            TaskRole::Fast if !self.fast_model.trim().is_empty() => self.fast_model.trim().to_string(),
+            TaskRole::Fast => self.resolve_model_for_intensity(TaskIntensity::Light),
             TaskRole::Script if !self.script_model.trim().is_empty() => self.script_model.trim().to_string(),
             TaskRole::Vision if !self.vision_model.trim().is_empty() => self.vision_model.trim().to_string(),
             TaskRole::Research if !self.research_model.trim().is_empty() => self.research_model.trim().to_string(),
@@ -215,40 +220,28 @@ impl LlmClient {
         Self::clean_model_name_for_provider(&self.provider, &self.base_url, &raw)
     }
 
-    /// Resolve model slug based on task intensity (Light vs Heavy dynamic switching)
+    /// Resolve model slug based on task intensity (Light vs Heavy dynamic switching).
+    /// User selections always win verbatim; a provider default is used only
+    /// when the corresponding role has no selection at all.
     pub fn resolve_model_for_intensity(&self, intensity: TaskIntensity) -> String {
-        let is_groq = (self.provider.to_lowercase() == "grok" && self.api_key.starts_with("gsk_"))
-            || self.provider.to_lowercase() == "groq"
-            || self.api_key.starts_with("gsk_")
-            || self.base_url.contains("groq.com");
-
-        let raw = if is_groq {
-            match intensity {
-                TaskIntensity::Light => {
-                    let m = self.model.trim();
-                    if !m.is_empty() && m != "groq/compound-mini" && m != "compound-mini" {
-                        m.to_string()
-                    } else {
-                        "llama-3.3-70b-versatile".to_string()
-                    }
-                }
-                TaskIntensity::Heavy => {
-                    let m = self.script_model.trim();
-                    if !m.is_empty() && m != "groq/compound-mini" && m != "compound-mini" {
-                        m.to_string()
-                    } else {
-                        "llama-3.3-70b-versatile".to_string()
-                    }
+        let selected = match intensity {
+            TaskIntensity::Heavy => {
+                if !self.script_model.trim().is_empty() {
+                    self.script_model.trim().to_string()
+                } else {
+                    self.model.trim().to_string()
                 }
             }
-        } else if intensity == TaskIntensity::Heavy && !self.script_model.trim().is_empty() {
-            self.script_model.trim().to_string()
-        } else if !self.model.trim().is_empty() {
-            self.model.trim().to_string()
+            TaskIntensity::Light => self.model.trim().to_string(),
+        };
+
+        let raw = if !selected.is_empty() {
+            selected
         } else {
             match self.provider.to_lowercase().as_str() {
                 "openrouter" => if intensity == TaskIntensity::Heavy { "anthropic/claude-3.5-sonnet".to_string() } else { "meta-llama/llama-3.3-70b-instruct".to_string() },
                 "nvidia" => "meta/llama-3.3-70b-instruct".to_string(),
+                "groq" => "llama-3.3-70b-versatile".to_string(),
                 "grok" | "xai" => "grok-2".to_string(),
                 "gemini" => "gemini-2.0-flash".to_string(),
                 "deepseek" => if intensity == TaskIntensity::Heavy { "deepseek-reasoner".to_string() } else { "deepseek-chat".to_string() },
@@ -376,10 +369,20 @@ impl LlmClient {
         messages: &[Value],
         intensity: TaskIntensity,
     ) -> Result<String, String> {
+        let model_name = self.resolve_model_for_intensity(intensity);
+        self.complete_messages_with_model(messages, &model_name).await
+    }
+
+    /// Query an explicit model ID exactly as given (connection tests, role
+    /// assignments). The reported model in any error is the one actually sent.
+    pub async fn complete_messages_with_model(
+        &self,
+        messages: &[Value],
+        model_name: &str,
+    ) -> Result<String, String> {
         let client = crate::utils::shared_http_client();
 
         let provider_lower = self.provider.to_lowercase();
-        let model_name = self.resolve_model_for_intensity(intensity);
         let base_url = self.resolve_base_url();
 
         // Enforce Authoritative Privacy Gate & Outbound Data Egress Policy

@@ -432,6 +432,7 @@ pub fn run() {
             commands::models::download_model,
             commands::models::cancel_model_download,
             commands::models::fetch_available_models,
+            commands::models::validate_provider,
             commands::models::test_model_connection,
             commands::proactive::get_proactive_suggestions,
             commands::proactive::dismiss_suggestion,

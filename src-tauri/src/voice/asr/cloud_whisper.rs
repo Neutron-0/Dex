@@ -36,6 +36,29 @@ impl CloudWhisperEngine {
         )
     }
 
+    /// Groq transcription with the exact model the user assigned to the
+    /// speech-recognition role (discovered from the provider catalogue).
+    pub fn for_groq_with_model(api_key: String, model: String, base_url: &str) -> Self {
+        let base = base_url.trim().trim_end_matches('/');
+        let endpoint = if base.is_empty() {
+            "https://api.groq.com/openai/v1/audio/transcriptions".to_string()
+        } else {
+            format!("{base}/audio/transcriptions")
+        };
+        Self::new(api_key, endpoint, model)
+    }
+
+    /// OpenAI transcription with the user-assigned speech-recognition model.
+    pub fn for_openai_with_model(api_key: String, model: String, base_url: &str) -> Self {
+        let base = base_url.trim().trim_end_matches('/');
+        let endpoint = if base.is_empty() {
+            "https://api.openai.com/v1/audio/transcriptions".to_string()
+        } else {
+            format!("{base}/audio/transcriptions")
+        };
+        Self::new(api_key, endpoint, model)
+    }
+
     pub fn for_openai(api_key: String) -> Self {
         Self::new(
             api_key,

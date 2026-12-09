@@ -151,10 +151,29 @@ impl AsrEngine for MultiAsrEngine {
         let policy = crate::privacy::PrivacyGate::shared().get_policy();
         let cloud_asr_permitted = !policy.local_only_mode && policy.allow_cloud_egress;
 
-        // Priority 1: High-accuracy Cloud Whisper if permitted by privacy policy & key exists
+        // Priority 1: High-accuracy Cloud Whisper if permitted by privacy policy & key exists.
+        // Uses the exact model assigned to the speech-recognition role for the
+        // provider (discovered live from the provider catalogue in Settings).
         if cloud_asr_permitted {
             if let Some(key) = groq_key {
-                let engine = CloudWhisperEngine::for_groq(key);
+                let groq_cfg = settings.providers.get("groq");
+                let groq_model = groq_cfg
+                    .map(|c| c.transcription_model.trim().to_string())
+                    .filter(|m| !m.is_empty())
+                    .or_else(|| {
+                        if settings.provider.to_lowercase() == "groq" {
+                            let m = settings.transcription_model.trim().to_string();
+                            if !m.is_empty() { Some(m) } else { None }
+                        } else {
+                            None
+                        }
+                    })
+                    .unwrap_or_else(|| "whisper-large-v3-turbo".to_string());
+                let groq_base = groq_cfg
+                    .map(|c| c.base_url.clone())
+                    .filter(|b| !b.trim().is_empty())
+                    .unwrap_or_else(|| "https://api.groq.com/openai/v1".to_string());
+                let engine = CloudWhisperEngine::for_groq_with_model(key, groq_model, &groq_base);
                 match engine.transcribe(audio, &cloud_opts) {
                     Ok(t) if !t.text.trim().is_empty() => return Ok(t),
                     _ => {} // Fall through to local Vosk if network error or empty
@@ -162,7 +181,16 @@ impl AsrEngine for MultiAsrEngine {
             }
 
             if let Some(key) = openai_key {
-                let engine = CloudWhisperEngine::for_openai(key);
+                let openai_cfg = settings.providers.get("openai");
+                let openai_model = openai_cfg
+                    .map(|c| c.transcription_model.trim().to_string())
+                    .filter(|m| !m.is_empty())
+                    .unwrap_or_else(|| "whisper-1".to_string());
+                let openai_base = openai_cfg
+                    .map(|c| c.base_url.clone())
+                    .filter(|b| !b.trim().is_empty())
+                    .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
+                let engine = CloudWhisperEngine::for_openai_with_model(key, openai_model, &openai_base);
                 match engine.transcribe(audio, &cloud_opts) {
                     Ok(t) if !t.text.trim().is_empty() => return Ok(t),
                     _ => {} // Fall through to local Vosk if network error or empty
