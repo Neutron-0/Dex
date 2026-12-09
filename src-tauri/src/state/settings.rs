@@ -216,6 +216,9 @@ pub fn load_settings() -> AppSettings {
         confy::load("dex-pet", "config").unwrap_or_default()
     };
 
+    // Keys are encrypted at rest (DPAPI); restore plaintext in memory only.
+    map_api_keys(&mut settings, decrypt_api_key);
+
     if settings.api_key.trim().is_empty() {
         if let Ok(env_key) = std::env::var("GROQ_API_KEY") {
             if !env_key.trim().is_empty() {
@@ -304,13 +307,128 @@ pub fn migrate_groq_key_stored_under_xai(settings: &mut AppSettings) {
     }
 }
 
+/// Prefix marking a DPAPI-encrypted API key at rest (`dpapi:v1:<base64>`).
+const DPAPI_PREFIX: &str = "dpapi:v1:";
+const DPAPI_ENTROPY: &[u8] = b"DexAppSettingsV1";
+
+fn dpapi_protect(plain: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::LocalFree;
+    use windows::Win32::Security::Cryptography::{
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let mut entropy = DPAPI_ENTROPY.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: plain.len() as u32,
+        pbData: plain.as_ptr() as *mut u8,
+    };
+    let entropy_blob = CRYPT_INTEGER_BLOB {
+        cbData: entropy.len() as u32,
+        pbData: entropy.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe {
+        CryptProtectData(
+            &in_blob,
+            windows::core::PCWSTR::null(),
+            Some(&entropy_blob),
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok.is_err() || out_blob.pbData.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    unsafe {
+        let _ = LocalFree(windows::Win32::Foundation::HLOCAL(out_blob.pbData as *mut core::ffi::c_void));
+    }
+    Some(bytes)
+}
+
+fn dpapi_unprotect(blob: &[u8]) -> Option<Vec<u8>> {
+    use windows::Win32::Foundation::LocalFree;
+    use windows::Win32::Security::Cryptography::{
+        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+    let mut entropy = DPAPI_ENTROPY.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: blob.len() as u32,
+        pbData: blob.as_ptr() as *mut u8,
+    };
+    let entropy_blob = CRYPT_INTEGER_BLOB {
+        cbData: entropy.len() as u32,
+        pbData: entropy.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    let ok = unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            None,
+            Some(&entropy_blob),
+            None,
+            None,
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok.is_err() || out_blob.pbData.is_null() {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    unsafe {
+        let _ = LocalFree(windows::Win32::Foundation::HLOCAL(out_blob.pbData as *mut core::ffi::c_void));
+    }
+    Some(bytes)
+}
+
+/// Encrypt an API key for storage. Empty values stay empty; encryption
+/// failure falls back to the supplied value rather than losing a credential.
+pub fn encrypt_api_key(key: &str) -> String {
+    use base64::Engine;
+    if key.is_empty() || key.starts_with(DPAPI_PREFIX) {
+        return key.to_string();
+    }
+    match dpapi_protect(key.as_bytes()) {
+        Some(blob) => format!("{}{}", DPAPI_PREFIX, base64::engine::general_purpose::STANDARD.encode(blob)),
+        None => key.to_string(),
+    }
+}
+
+/// Decrypt an API key read from storage. Legacy plaintext (no prefix) is
+/// returned as-is; an undecryptable DPAPI blob yields empty (surfacing as
+/// "not configured") instead of leaking ciphertext as a usable key.
+pub fn decrypt_api_key(stored: &str) -> String {
+    use base64::Engine;
+    let Some(encoded) = stored.strip_prefix(DPAPI_PREFIX) else {
+        return stored.to_string();
+    };
+    let Ok(blob) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
+        return String::new();
+    };
+    match dpapi_unprotect(&blob) {
+        Some(bytes) => String::from_utf8_lossy(&bytes).trim().to_string(),
+        None => String::new(),
+    }
+}
+
+fn map_api_keys(settings: &mut AppSettings, f: fn(&str) -> String) {
+    settings.api_key = f(&settings.api_key);
+    for cfg in settings.providers.values_mut() {
+        cfg.api_key = f(&cfg.api_key);
+    }
+}
+
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
+    let mut encrypted = settings.clone();
+    map_api_keys(&mut encrypted, encrypt_api_key);
     if let Some(db) = crate::storage::Database::shared() {
-        if let Ok(json) = serde_json::to_string(settings) {
+        if let Ok(json) = serde_json::to_string(&encrypted) {
             let _ = db.set_kv("app_settings", &json);
         }
     }
-    confy::store("dex-pet", "config", settings).map_err(|e| e.to_string())
+    confy::store("dex-pet", "config", &encrypted).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -336,6 +454,19 @@ mod tests {
         assert_eq!(settings.api_key, "gsk_testvalue");
         assert_eq!(settings.model, "llama-3.3-70b-versatile");
         assert_eq!(settings.providers.get("groq").unwrap().api_key, "gsk_testvalue");
+    }
+
+    #[test]
+    fn dpapi_key_roundtrip_and_legacy_plaintext() {
+        let plain = "gsk_testvalue123";
+        let encrypted = encrypt_api_key(plain);
+        assert!(encrypted.starts_with("dpapi:v1:"), "key must be encrypted at rest");
+        assert!(!encrypted.contains(plain));
+        assert_eq!(decrypt_api_key(&encrypted), plain);
+        // Legacy plaintext remains readable (migration path).
+        assert_eq!(decrypt_api_key(plain), plain);
+        assert_eq!(encrypt_api_key(""), "");
+        assert_eq!(decrypt_api_key("dpapi:v1:not-base64!!!"), "");
     }
 
     #[test]

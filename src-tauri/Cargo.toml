@@ -43,6 +43,7 @@ windows = { version = "0.58", features = [
     "Win32_Media_Audio",
     "Win32_Media_Audio_Endpoints",
     "Win32_Security",
+    "Win32_Security_Cryptography",
 ] }
 sysinfo = "0.30"
 arboard = "3"

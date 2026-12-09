@@ -30,6 +30,11 @@ try {
     if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
     Write-Host "`n[OK] All Dex verification checks passed!" -ForegroundColor Green
+    # Explicit success exit: browser-bridge integration tests leave a headless
+    # Chrome grandchild holding the inherited stdout pipe, which can keep a
+    # calling shell waiting after this script has finished. Exit code 0 here
+    # is the authoritative result of this script itself.
+    exit 0
 } finally {
     Pop-Location
 }
