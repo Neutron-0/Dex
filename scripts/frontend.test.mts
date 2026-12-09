@@ -179,10 +179,13 @@ test('Cyber Cat state resolution maps real assistant states without flicker', as
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'recovering' }), 'sweeping');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'verifying' }), 'carrying');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'planning', stepCount: 3 }), 'conducting');
-  assert.equal(resolveCyberCatState({ ...base, execStatus: 'planning', stepCount: 1 }), 'thinking');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'planning', stepCount: 1 }), 'conducting');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'received' }), 'thinking');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 1 }), 'working');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 2 }), 'juggling');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 5 }), 'building');
+  // Between steps: a finished step's result is carried into the next one.
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'executing', stepCount: 2, completedStepCount: 1 }), 'carrying');
   assert.equal(resolveCyberCatState({ ...base, voiceState: 'listening' }), 'listening');
   assert.equal(resolveCyberCatState({ ...base, voiceState: 'routing' }), 'thinking');
   assert.equal(resolveCyberCatState({ ...base, isSpeaking: true }), 'speaking');
@@ -192,7 +195,7 @@ test('Cyber Cat state resolution maps real assistant states without flicker', as
   // completion beat carries the result; cancel/replan sweep up.
   assert.equal(resolveCyberCatState({ ...base, recentlyCompleted: true }), 'carrying');
   assert.equal(resolveCyberCatState({ ...base, recentlyCancelled: true }), 'sweeping');
-  assert.equal(resolveCyberCatState({ ...base, execStatus: 'replanning' }), 'sweeping');
+  assert.equal(resolveCyberCatState({ ...base, execStatus: 'replanning' }), 'building');
   assert.equal(resolveCyberCatState({ ...base, execStatus: 'cancelled' }), 'idle');
 });
 

@@ -241,7 +241,7 @@ export const FloatingWidget: React.FC = () => {
       // Poking the cat repeatedly annoys it (supplied "annoying" reaction,
       // theme duration 3.5s) instead of toggling voice three times.
       const now = Date.now();
-      clickStreakRef.current = [...clickStreakRef.current.filter((t) => now - t < 1500), now];
+      clickStreakRef.current = [...clickStreakRef.current.filter((t) => now - t < 2500), now];
       if (clickStreakRef.current.length >= 3) {
         clickStreakRef.current = [];
         setMood('annoyed');

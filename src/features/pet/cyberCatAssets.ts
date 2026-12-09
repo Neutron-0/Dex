@@ -1,11 +1,16 @@
 // Cyber Cat sprite assets — the supplied pre-animated GIF pack
-// (refrences/art/cybercat/assets, copied unmodified into src/assets/cybercat).
-// Every one of the 19 GIFs is imported and reachable from an assistant state:
-//
-//   full size: idle, thinking, working, juggling, building, carrying,
-//     conducting, sweeping, notification (=listening + approval attention),
-//     happy (=speaking + celebration), error, annoying, dragging, sleeping
-//   mini size: mini-idle, mini-working, mini-alert, mini-happy, mini-sleeping
+// (refrences/art/cybercat/assets, copied into src/assets/cybercat and
+// recoloured blue->orange accents only; frames/timings unchanged).
+// Every one of the 19 GIFs is imported and reachable from a distinct,
+// semantically matching assistant trigger (see cyberCatState.ts):
+//   idle (default), thinking (?) routing, conducting (baton) planning,
+//   working (laptop) 1-step execution, juggling (ball) 2-step execution,
+//   building (wrench) 3+ steps / replanning repair, carrying (box)
+//   between-step handoff, sweeping (broom) post-cancel cleanup,
+//   notification (bell) listening/approval, happy (celebration)
+//   speaking/completed, error (!) failure, annoying (crossed arms)
+//   repeated pokes, dragging (rope) window drag, sleeping (curled, zzz)
+//   idle 30s; mini pack mirrors these in compact form.
 //
 // GIFs already animate (50 frames @320x320, transparent background), so the
 // renderer simply swaps the <img> source per state — no hand-rolled frame

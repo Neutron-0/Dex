@@ -1,11 +1,25 @@
 // Cyber Cat animation-state resolution (pure logic, no asset imports so it
 // can be unit-tested under Node).
 //
-// The supplied Cyber Cat GIF pack ships 19 pre-animated states. There is no
-// dedicated "listening" or "speaking" clip, so those two assistant states
-// reuse the closest supplied animations (documented in cyberCatAssets.ts):
-// listening -> notification (alert/attention), speaking -> happy (the theme's
-// own "attention" mapping). Every other state maps 1:1 to its GIF.
+// Every GIF in the supplied pack has a distinct, reachable trigger here
+// (verified against the frames themselves):
+//   idle       standing idle                       -> default idle
+//   thinking   "?" pondering                       -> routing/transcribing/received
+//   conducting baton orchestration                 -> planning (any plan size)
+//   working    typing on laptop                    -> executing a 1-step plan
+//   juggling   juggling a ball (multi-tasking)     -> executing a 2-step plan
+//   building   wrench repair work                  -> executing 3+ steps, replanning
+//   carrying   carrying a box                      -> between steps / just completed
+//   sweeping   sweeping the floor                  -> just cancelled (cleanup)
+//   notification bell overhead                     -> listening / approval needed
+//   happy      arms-up celebration                 -> speaking / completed
+//   error      "!" alert                           -> failed / error mood
+//   annoying   arms crossed, grumpy                -> poked repeatedly
+//   dragging   hanging from the dragged rope       -> window being dragged
+//   sleeping   curled up, "z"                      -> idle 30s (mini: mini-sleeping)
+// Mini variants mirror these in the compact presentation (sidebar + toggle):
+//   mini-idle, mini-working (laptop), mini-alert ("!" peek), mini-happy
+//   (hearts), mini-sleeping.
 
 export type CyberCatState =
   | 'idle'
@@ -36,6 +50,8 @@ export interface CyberCatStateInput {
   isSleeping: boolean;
   /** Number of steps in the active execution plan (0 when none). */
   stepCount: number;
+  /** Steps already succeeded in the active plan (carrying result between steps). */
+  completedStepCount?: number;
   /** Execution reached `completed` within the last ~1.8s (carrying the result). */
   recentlyCompleted?: boolean;
   /** Execution was cancelled within the last ~4s (cleaning up). */
@@ -59,21 +75,30 @@ export function resolveCyberCatState(input: CyberCatStateInput): CyberCatState {
   if (mood === 'error' || execStatus === 'failed') return 'error';
   if (mood === 'annoyed') return 'annoyed';
   if (execStatus === 'waiting_approval') return 'approval';
-  // sweeping: recovery work, replanning after a failed step, or the cleanup
-  // moment right after a cancellation. (The frontend store never sets a
-  // bare 'recovering' status, so these are the reachable triggers.)
-  if (execStatus === 'recovering' || execStatus === 'replanning' || recentlyCancelled) return 'sweeping';
-  // carrying: verification phase, or the brief moment after completion while
-  // Dex carries the result back before celebrating.
+  // sweeping: cleanup after cancellation. (The frontend store never sets a
+  // bare 'recovering' status, so cancellation is the reachable trigger.)
+  if (execStatus === 'recovering' || recentlyCancelled) return 'sweeping';
+  // building: wrench-in-hand repair work — replanning after a failed step,
+  // plus the heavy tier below (executing a 3+ step plan).
+  if (execStatus === 'replanning') return 'building';
+  // carrying: verification phase, between-step result handoff (a step has
+  // succeeded and more remain), or the brief post-completion beat.
+  const completedSteps = input.completedStepCount ?? 0;
   if (execStatus === 'verifying' || execStatus === 'observing' || execStatus === 'deciding' || recentlyCompleted) {
     return 'carrying';
   }
 
-  if (execStatus === 'planning' || execStatus === 'understanding' || execStatus === 'received') {
-    return stepCount >= 2 ? 'conducting' : 'thinking';
+  if (execStatus === 'planning') {
+    // Orchestrating the plan (baton) regardless of plan size.
+    return 'conducting';
+  }
+  if (execStatus === 'received' || execStatus === 'understanding') {
+    return 'thinking';
   }
 
   if (execStatus === 'executing' || execStatus === 'observing' || execStatus === 'deciding') {
+    // Carrying a finished step's result into the next one.
+    if (completedSteps >= 1 && completedSteps < stepCount) return 'carrying';
     if (stepCount >= 3) return 'building';
     if (stepCount === 2) return 'juggling';
     return 'working';

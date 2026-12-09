@@ -27,8 +27,8 @@ interface PetCanvasProps {
   dragging?: boolean;
 }
 
-/** Matches the supplied theme's sleep timing (60s without interaction). */
-const SLEEP_AFTER_MS = 60_000;
+/** Idle this long with no interaction -> sleeping clip (theme: 20s relaxed, 60s sleep; 30s keeps it reachable in normal use). */
+const SLEEP_AFTER_MS = 30_000;
 
 export const PetCanvas: React.FC<PetCanvasProps> = ({
   size = 140,
@@ -41,6 +41,9 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   const { state: voiceState } = useVoiceStore();
   const execStatus = useExecutionStore((s) => s.status);
   const stepCount = useExecutionStore((s) => s.currentExecution?.steps?.length ?? 0);
+  const completedStepCount = useExecutionStore(
+    (s) => s.currentExecution?.steps?.filter((st) => st.status === 'success').length ?? 0
+  );
   const [isSpeakingTts, setIsSpeakingTts] = useState<boolean>(false);
   const [idleTooLong, setIdleTooLong] = useState<boolean>(false);
   const [recentlyCompleted, setRecentlyCompleted] = useState<boolean>(false);
@@ -98,6 +101,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     isDragging: dragging,
     isSleeping: idleTooLong,
     stepCount,
+    completedStepCount,
     recentlyCompleted,
     recentlyCancelled,
   });
