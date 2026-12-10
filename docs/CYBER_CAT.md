@@ -88,9 +88,9 @@ The pet reacts to where it sits on screen (`FloatingWidget` polls the
 window rect against the monitor work area every 2s):
 
 - **Side peek (left/right edges):** docked against a vertical edge, the
-  idle/thinking/listening poses switch to the `mini-alert` peel-from-edge
-  clip, shifted toward the edge (mirrored on the right) so the cat appears
-  to peek in from the screen side.
+  idle/thinking/listening poses switch to the `mini-alert` peeking clip,
+  shifted toward the edge and **facing inward** (away from the edge it
+  clings to — mirrored on the left edge, native on the right).
 - **Magnetic snap:** ending a drag within 24px of any work-area edge snaps
   the window flush against that edge.
 - **Taskbar sleep:** when the sleeping clip starts, the window glides to
