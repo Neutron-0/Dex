@@ -54,7 +54,8 @@ voice start→listening→stop state machine, system stats, window list,
 privacy policy/flags/egress validation, timeline, onboarding, environment
 report, context snapshot, skills list (122), local models, language
 profile, execution history, dictionary add/remove, a **real LLM execution
-to completion**, pet hide/show cycle.
+to completion**, pet hide/show cycle. The script opens the dashboard with
+`show_main_window` first, which also proves lazy window creation works.
 
 Latest run: **50/50 passed.**
 

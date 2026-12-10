@@ -11,7 +11,9 @@
     "test": "node scripts/run-frontend-tests.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
+    "release": "tauri build --no-bundle",
     "check:secrets": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-secrets.ps1",
+    "bench": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bench_runtime.ps1",
     "verify": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1"
   },
   "dependencies": {
