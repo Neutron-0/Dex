@@ -102,6 +102,16 @@ pub fn run() {
     bridge_server.start();
 
     tauri::Builder::default()
+        // Must be the first plugin: a second launch (double-click, shortcut,
+        // autostart race) forwards to the running instance instead of
+        // spawning a duplicate pet, tray icon, and global hotkey handler.
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            // Second launch: bring the existing instance forward.
+            crate::native::app_windows::show_main_window(app);
+            if app.get_webview_window("widget").is_some() {
+                let _ = crate::native::pet_window::show_pet_window(app);
+            }
+        }))
         .plugin(tauri_plugin_shell::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(runtime)
@@ -228,12 +238,22 @@ pub fn run() {
                 }
             });
 
-            // Background ticker for Toggle-mode VAD silence detection
+            // Background ticker for Toggle-mode VAD silence detection.
+            // Adaptive cadence: 40 ms only while a session is actually
+            // listening; 500 ms otherwise so an idle Dex parks the CPU
+            // (important on laptops/low-end machines).
             let voice_ticker_handle = voice_handle.clone();
             tauri::async_runtime::spawn(async move {
-                let mut interval = tokio::time::interval(std::time::Duration::from_millis(40));
                 loop {
-                    interval.tick().await;
+                    let listening = {
+                        let guard = voice_ticker_handle.lock().await;
+                        guard.is_listening()
+                    };
+                    if !listening {
+                        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+                        continue;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(40)).await;
                     let should_stop = {
                         let mut guard = voice_ticker_handle.lock().await;
                         guard.poll_toggle_silence()
@@ -267,10 +287,7 @@ pub fn run() {
                             let _ = crate::native::pet_window::show_pet_window(app);
                         }
                         "show_dashboard" => {
-                            if let Some(win) = app.get_webview_window("main") {
-                                let _ = win.show();
-                                let _ = win.set_focus();
-                            }
+                            crate::native::app_windows::show_main_window(app);
                         }
                         _ => {}
                     }
@@ -303,10 +320,7 @@ pub fn run() {
 
             // Auto-display dashboard if first-run / onboarding not yet completed
             if !onboarding_manager.get_status().is_completed {
-                if let Some(main_win) = app.get_webview_window("main") {
-                    let _ = main_win.show();
-                    let _ = main_win.set_focus();
-                }
+                crate::native::app_windows::show_main_window(app.handle());
             }
 
             // 2. Register Global Hotkeys (F8: Dictation, F9: Assistant, Ctrl+Shift+D: Dashboard Toggle)
@@ -340,16 +354,8 @@ pub fn run() {
                 let handle = app_handle_dashboard.clone();
                 let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
-                        if let Some(win) = handle.get_webview_window("main") {
-                            if let Ok(visible) = win.is_visible() {
-                                if visible {
-                                    let _ = win.hide();
-                                } else {
-                                    let _ = win.show();
-                                    let _ = win.set_focus();
-                                }
-                            }
-                        }
+                        // Creates the dashboard on first press, then toggles it.
+                        crate::native::app_windows::toggle_main_window(&handle);
                     }
                 });
             }

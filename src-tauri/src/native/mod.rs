@@ -1,6 +1,7 @@
 //! Native Windows subsystems and OS integration
 
 pub mod browser_bridge;
+pub mod app_windows;
 pub mod cdp_client;
 pub mod dpi;
 pub mod files;

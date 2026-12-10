@@ -25,19 +25,6 @@
         "visible": true
       },
       {
-        "title": "Dex — Ambient Assistant Dashboard",
-        "label": "main",
-        "width": 1280,
-        "height": 860,
-        "minWidth": 960,
-        "minHeight": 640,
-        "decorations": true,
-        "transparent": false,
-        "center": true,
-        "resizable": true,
-        "visible": false
-      },
-      {
         "title": "Dex Overlay",
         "label": "overlay",
         "fullscreen": true,
