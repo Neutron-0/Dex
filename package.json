@@ -12,13 +12,17 @@
     "preview": "vite preview",
     "tauri": "tauri",
     "release": "tauri build --no-bundle",
+    "release:installer": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/release_windows.ps1",
+    "soak": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/soak.ps1",
     "check:secrets": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/check-secrets.ps1",
     "bench": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/bench_runtime.ps1",
     "verify": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/verify.ps1"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.2.0",
+    "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-shell": "^2.2.0",
+    "@tauri-apps/plugin-updater": "^2.14.1",
     "@xyflow/react": "^12.4.2",
     "clsx": "^2.1.1",
     "dagre": "^0.8.5",

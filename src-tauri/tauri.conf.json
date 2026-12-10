@@ -43,12 +43,41 @@
   },
   "bundle": {
     "active": true,
-    "targets": "all",
+    "targets": ["nsis", "msi"],
+    "createUpdaterArtifacts": true,
+    "publisher": "Dex",
+    "copyright": "Copyright (c) Dex",
+    "category": "Productivity",
+    "shortDescription": "Ambient AI assistant with visible execution",
+    "longDescription": "Dex is a local-first ambient desktop assistant. It plans with your chosen model provider, executes with visible steps and approvals, speaks with an offline-first voice pipeline, and lives on your desktop as the Cyber Cat.",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
       "icons/icon.ico"
-    ]
+    ],
+    "windows": {
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["English"],
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "language": "en-US"
+      }
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEI1QTk5QjcwNzhBRTE2ODcKUldTSEZxNTRjSnVwdFRodmdSVnNkQmtsWTAydnU3SWRnRjQrNUltTHVoRkdRaWdLQjFEdTUzbDkK",
+      "endpoints": [
+        "https://github.com/Neutron-0/Dex/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }
