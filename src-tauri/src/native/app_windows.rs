@@ -28,8 +28,12 @@ pub fn ensure_main_window(app: &AppHandle) -> Option<WebviewWindow> {
     .build();
 
     match built {
-        Ok(win) => Some(win),
+        Ok(win) => {
+            log::info!(target: "window", "dashboard window created on demand");
+            Some(win)
+        }
         Err(err) => {
+            log::error!(target: "window", "failed to create dashboard window: {err}");
             eprintln!("[Dex] Failed to create main window: {err}");
             None
         }

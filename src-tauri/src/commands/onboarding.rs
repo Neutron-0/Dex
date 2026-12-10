@@ -1,6 +1,9 @@
 //! Tauri IPC Command Handlers for Onboarding & Diagnostics
 
-use crate::onboarding::{EnvironmentInspector, EnvironmentReport, OnboardingManager, OnboardingStatus};
+use crate::onboarding::{
+    EnvironmentInspector, EnvironmentReport, OnboardingManager, OnboardingStatus,
+    PreflightReport,
+};
 use crate::privacy::PrivacyGate;
 use std::sync::Arc;
 use tauri::State;
@@ -33,4 +36,27 @@ pub async fn reset_onboarding(
     manager: State<'_, Arc<OnboardingManager>>,
 ) -> Result<(), String> {
     manager.reset_onboarding()
+}
+
+/// Interactive hardware/OS preflight used by onboarding and Settings.
+#[tauri::command]
+pub async fn run_preflight() -> Result<PreflightReport, String> {
+    Ok(EnvironmentInspector::preflight())
+}
+
+#[tauri::command]
+pub fn get_log_directory() -> String {
+    crate::logging::log_dir().display().to_string()
+}
+
+/// Open the log folder in Explorer so a user can attach logs to a report.
+#[tauri::command]
+pub fn open_log_directory() -> Result<(), String> {
+    let dir = crate::logging::log_dir();
+    let _ = std::fs::create_dir_all(&dir);
+    std::process::Command::new("explorer")
+        .arg(&dir)
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("Failed to open log directory: {e}"))
 }

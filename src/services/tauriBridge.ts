@@ -544,6 +544,28 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         { id: 'Microsoft Zira Desktop', name: 'Zira (US Female)', gender: 'Female', lang: 'en-US', description: 'US female' },
       ] as unknown as T;
 
+    case 'run_preflight':
+      return {
+        status: 'ok',
+        generated_at: new Date().toISOString(),
+        checks: [
+          { id: 'os', label: 'Operating system', status: 'ok', detail: 'browser preview' },
+          { id: 'ram', label: 'System memory', status: 'warn', detail: 'unknown in browser', advice: 'Run the desktop build for real diagnostics.' },
+        ],
+      } as unknown as T;
+
+    case 'get_log_directory':
+      return '%APPDATA%\\Dex\\logs' as unknown as T;
+
+    case 'open_log_directory':
+      return undefined as unknown as T;
+
+    case 'export_user_data':
+      return '%USERPROFILE%\\Documents\\Dex-export-preview' as unknown as T;
+
+    case 'delete_user_data':
+      return undefined as unknown as T;
+
     default:
       console.warn(`[Tauri Bridge] Unhandled IPC command fallback for '${cmd}'`);
       return undefined as unknown as T;

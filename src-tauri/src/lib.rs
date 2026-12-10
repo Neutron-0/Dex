@@ -8,6 +8,7 @@ pub mod commands;
 pub mod computer_use;
 pub mod context;
 pub mod engine;
+pub mod logging;
 pub mod models;
 pub mod native;
 pub mod onboarding;
@@ -47,6 +48,17 @@ use voice::VoicePipeline;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let log_path = logging::init();
+    log::info!(
+        target: "app",
+        "Dex v{} starting (pid {}, {} {}) — logs: {}",
+        env!("CARGO_PKG_VERSION"),
+        std::process::id(),
+        std::env::consts::OS,
+        std::env::consts::ARCH,
+        log_path.display()
+    );
+
     let runtime = ExecutionRuntime::new();
     let runtime_arc = Arc::new(runtime.clone());
 
@@ -107,12 +119,15 @@ pub fn run() {
         // spawning a duplicate pet, tray icon, and global hotkey handler.
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             // Second launch: bring the existing instance forward.
+            log::info!(target: "app", "second launch detected; focusing running instance");
             crate::native::app_windows::show_main_window(app);
             if app.get_webview_window("widget").is_some() {
                 let _ = crate::native::pet_window::show_pet_window(app);
             }
         }))
         .plugin(tauri_plugin_shell::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .manage(runtime)
         .manage(voice_state)
@@ -130,8 +145,9 @@ pub fn run() {
         .setup(move |app| {
             let app_handle = app.handle().clone();
             if let Ok(info) = crate::native::pet_window::init_pet_window(&app_handle) {
-                eprintln!(
-                    "[Dex] Desktop pet initialized: visible={} pos=({}, {}) size={}x{}",
+                log::info!(
+                    target: "pet",
+                    "pet window initialized: visible={} pos=({}, {}) size={}x{}",
                     info.visible, info.x, info.y, info.width, info.height
                 );
             }
@@ -145,6 +161,10 @@ pub fn run() {
                 });
             });
             crate::native::overlay_events::init_app_handle(app_handle.clone());
+            // Keep the pet reachable across monitor hot-plug / resolution and
+            // projection changes (WM_DISPLAYCHANGE is not fully surfaced by
+            // Tauri, so work areas are polled once every 5 s).
+            crate::native::pet_window::spawn_topology_watchdog(app_handle.clone());
             let runtime_state = app.state::<ExecutionRuntime>();
             let mut exec_rx = runtime_state.subscribe();
 
@@ -368,6 +388,12 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
+                ("widget", tauri::WindowEvent::ScaleFactorChanged { scale_factor, .. }) => {
+                    // Moving the pet between monitors with different DPI can
+                    // leave it partly outside the new work area; re-clamp.
+                    log::info!(target: "pet", "pet scale factor changed to {scale_factor}");
+                    crate::native::pet_window::reclamp_pet_window(window.app_handle());
+                }
                 ("widget", tauri::WindowEvent::Moved(pos)) => {
                     // Throttle persistence: window-move events fire per pixel
                     // during drags; writing SQLite at that rate causes jank.
@@ -438,10 +464,15 @@ pub fn run() {
             commands::privacy::check_signal_access,
             commands::privacy::resolve_feature_flags,
             commands::privacy::validate_egress_payload,
+            commands::privacy::export_user_data,
+            commands::privacy::delete_user_data,
             commands::onboarding::get_onboarding_status,
             commands::onboarding::complete_onboarding,
             commands::onboarding::get_environment_report,
             commands::onboarding::reset_onboarding,
+            commands::onboarding::run_preflight,
+            commands::onboarding::get_log_directory,
+            commands::onboarding::open_log_directory,
             commands::context::get_context_snapshot,
             commands::context::invalidate_context,
             commands::personalization::get_personalization_profile,

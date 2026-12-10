@@ -42,3 +42,19 @@ export interface EnvironmentReport {
   cursor_detected: boolean;
   claude_detected: boolean;
 }
+
+export type PreflightStatus = 'ok' | 'warn' | 'fail';
+
+export interface PreflightCheck {
+  id: string;
+  label: string;
+  status: PreflightStatus;
+  detail: string;
+  advice?: string;
+}
+
+export interface PreflightReport {
+  status: PreflightStatus;
+  checks: PreflightCheck[];
+  generated_at: string;
+}

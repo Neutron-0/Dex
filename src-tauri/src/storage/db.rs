@@ -311,4 +311,58 @@ impl Database {
 
         rows.flatten().collect()
     }
+
+    /// Everything a user can export, in one snapshot. Settings are included as
+    /// raw JSON — the command layer redacts credentials before writing.
+    pub fn export_snapshot(&self) -> Result<ExportSnapshot, String> {
+        let kv = {
+            let conn = self.conn.lock().map_err(|e| e.to_string())?;
+            let mut stmt = conn
+                .prepare("SELECT key, value FROM kv_store ORDER BY key;")
+                .map_err(|e| e.to_string())?;
+            let rows = stmt
+                .query_map([], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)))
+                .map_err(|e| e.to_string())?;
+            rows.flatten().collect::<Vec<_>>()
+        };
+        Ok(ExportSnapshot {
+            executions: self.get_execution_history(1000).unwrap_or_default(),
+            memories: self.list_memories(),
+            kv,
+            exported_at: chrono::Local::now().to_rfc3339(),
+        })
+    }
+
+    /// Remove local history and memory. When `include_settings` is true the
+    /// whole key-value store is cleared too (including the encrypted API key),
+    /// which is the "delete everything" path.
+    pub fn clear_user_data(&self, include_settings: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute_batch(
+            "DELETE FROM execution_history;
+             DELETE FROM memories;",
+        )
+        .map_err(|e| e.to_string())?;
+        if include_settings {
+            conn.execute("DELETE FROM kv_store;", [])
+                .map_err(|e| e.to_string())?;
+        } else {
+            conn.execute(
+                "DELETE FROM kv_store WHERE key NOT IN
+                    ('app_settings','privacy_policy','onboarding_status','personalization_profile','active_model_id');",
+                [],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+}
+
+/// Serializable export bundle returned by `Database::export_snapshot`.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ExportSnapshot {
+    pub exported_at: String,
+    pub kv: Vec<(String, String)>,
+    pub executions: Vec<ExecutionSummary>,
+    pub memories: Vec<(String, String)>,
 }

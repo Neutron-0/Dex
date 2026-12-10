@@ -62,3 +62,30 @@ pub struct EnvironmentReport {
     pub cursor_detected: bool,
     pub claude_detected: bool,
 }
+
+/// Severity of one first-run / support preflight check.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum PreflightStatus {
+    Ok,
+    Warn,
+    Fail,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreflightCheck {
+    pub id: String,
+    pub label: String,
+    pub status: PreflightStatus,
+    pub detail: String,
+    pub advice: Option<String>,
+}
+
+/// Hardware/OS readiness report shown at the end of onboarding and in
+/// Settings → System Health. `status` is the worst individual status.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreflightReport {
+    pub status: PreflightStatus,
+    pub checks: Vec<PreflightCheck>,
+    pub generated_at: String,
+}

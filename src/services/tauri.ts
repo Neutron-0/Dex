@@ -96,9 +96,29 @@ export const tauriService = {
     });
   },
 
+  // System Health, Preflight & Diagnostics
+  async runPreflight(): Promise<import('../types/onboarding').PreflightReport> {
+    return safeInvoke<import('../types/onboarding').PreflightReport>('run_preflight');
+  },
+
+  async getLogDirectory(): Promise<string> {
+    return safeInvoke<string>('get_log_directory');
+  },
+
+  async openLogDirectory(): Promise<void> {
+    return safeInvoke<void>('open_log_directory');
+  },
+
+  async exportUserData(destination?: string): Promise<string> {
+    return safeInvoke<string>('export_user_data', { destination });
+  },
+
+  async deleteUserData(includeSettings: boolean): Promise<void> {
+    return safeInvoke<void>('delete_user_data', { includeSettings });
+  },
+
   // Event Listener Subscriptions
-  async onExecutionEvent(callback: (event: ExecutionEvent) => void): Promise<UnlistenFn> {
-    return safeListen<ExecutionEvent>('execution:event', (tauriEvent) => {
+  async onExecutionEvent(callback: (event: ExecutionEvent) => void): Promise<UnlistenFn> {    return safeListen<ExecutionEvent>('execution:event', (tauriEvent) => {
       callback(tauriEvent.payload);
     });
   },

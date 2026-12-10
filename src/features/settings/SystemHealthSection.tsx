@@ -1,0 +1,263 @@
+// System Health: hardware preflight, log access and update check.
+//
+// This is the "can this machine run Dex, and is it up to date" panel. It is
+// shared by Settings and by the final onboarding step so a first-run user sees
+// the same facts a support engineer would ask for.
+
+import React, { useCallback, useEffect, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Download,
+  FolderOpen,
+  RefreshCw,
+  Trash2,
+  XCircle,
+} from 'lucide-react';
+import { tauriService } from '../../services/tauri';
+import {
+  checkForUpdate,
+  installUpdate,
+  relaunchApp,
+  type UpdateInfo,
+  type UpdateProgress,
+} from '../../services/updaterService';
+import type { PreflightReport, PreflightStatus } from '../../types/onboarding';
+
+const statusIcon: Record<PreflightStatus, React.ReactNode> = {
+  ok: <CheckCircle2 className="w-4 h-4 text-emerald-400" />,
+  warn: <AlertTriangle className="w-4 h-4 text-amber-400" />,
+  fail: <XCircle className="w-4 h-4 text-rose-400" />,
+};
+
+const statusLabel: Record<PreflightStatus, string> = {
+  ok: 'Ready',
+  warn: 'Attention',
+  fail: 'Blocked',
+};
+
+const statusText: Record<PreflightStatus, string> = {
+  ok: 'text-emerald-300',
+  warn: 'text-amber-300',
+  fail: 'text-rose-300',
+};
+
+export const SystemHealthSection: React.FC = () => {
+  const [report, setReport] = useState<PreflightReport | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [logDir, setLogDir] = useState<string>('');
+  const [update, setUpdate] = useState<UpdateInfo | null>(null);
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [updateError, setUpdateError] = useState<string>('');
+  const [progress, setProgress] = useState<UpdateProgress | null>(null);
+  const [dataMessage, setDataMessage] = useState('');
+
+  const runPreflight = useCallback(async () => {
+    setLoading(true);
+    try {
+      setReport(await tauriService.runPreflight());
+    } catch (err) {
+      setUpdateError(String(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void runPreflight();
+    void tauriService
+      .getLogDirectory()
+      .then(setLogDir)
+      .catch(() => setLogDir(''));
+  }, [runPreflight]);
+
+  const onCheckUpdate = async () => {
+    setCheckingUpdate(true);
+    setUpdateError('');
+    try {
+      const found = await checkForUpdate();
+      setUpdate(found);
+    } catch (err) {
+      setUpdateError(String(err));
+    } finally {
+      setCheckingUpdate(false);
+    }
+  };
+
+  const onInstall = async () => {
+    if (!update) return;
+    setUpdateError('');
+    try {
+      await installUpdate(update, setProgress);
+      await relaunchApp();
+    } catch (err) {
+      setUpdateError(String(err));
+    }
+  };
+
+  return (
+    <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4">
+      <div className="flex items-center justify-between">
+        <div>
+          <h3 className="text-xs font-semibold text-gray-200">System Health & Updates</h3>
+          <p className="text-[11px] text-gray-500 mt-0.5">
+            Hardware, runtime, logs and application updates.
+          </p>
+        </div>
+        <button
+          onClick={() => void runPreflight()}
+          disabled={loading}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1c1d2e] hover:bg-[#24263a] border border-[#2d2f47] text-[11px] text-gray-300 disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
+          Re-check
+        </button>
+      </div>
+
+      {report && (
+        <div className="space-y-2">
+          <div className="flex items-center gap-2 text-[11px]">
+            {statusIcon[report.status]}
+            <span className={`font-medium ${statusText[report.status]}`}>
+              {statusLabel[report.status]}
+            </span>
+            <span className="text-gray-500">
+              checked {new Date(report.generated_at).toLocaleTimeString()}
+            </span>
+          </div>
+          <ul className="space-y-1.5">
+            {report.checks.map((check) => (
+              <li key={check.id} className="flex items-start gap-2 text-[11px] leading-snug">
+                <span className="mt-0.5">{statusIcon[check.status]}</span>
+                <span className="min-w-0">
+                  <span className="text-gray-300 font-medium">{check.label}</span>
+                  <span className="text-gray-500"> — {check.detail}</span>
+                  {check.advice && (
+                    <span className="block text-amber-300/80">{check.advice}</span>
+                  )}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
+      <div className="flex items-center justify-between gap-3 border-t border-[#24263a] pt-3">
+        <div className="min-w-0">
+          <div className="text-[11px] text-gray-300 font-medium">Diagnostic logs</div>
+          <div className="text-[10px] text-gray-500 truncate font-mono" title={logDir}>
+            {logDir || 'unavailable'}
+          </div>
+        </div>
+        <button
+          onClick={() => void tauriService.openLogDirectory()}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1c1d2e] hover:bg-[#24263a] border border-[#2d2f47] text-[11px] text-gray-300 shrink-0"
+        >
+          <FolderOpen className="w-3.5 h-3.5" />
+          Open folder
+        </button>
+      </div>
+
+      <div className="flex items-center justify-between gap-3 border-t border-[#24263a] pt-3">
+        <div className="min-w-0">
+          <div className="text-[11px] text-gray-300 font-medium">Application updates</div>
+          <div className="text-[10px] text-gray-500">
+            {progress
+              ? progress.phase === 'downloading'
+                ? `Downloading ${Math.round((progress.downloaded / Math.max(progress.total ?? 1, 1)) * 100)}%`
+                : progress.phase === 'installing'
+                  ? 'Verifying and installing…'
+                  : 'Update installed, restarting…'
+              : update
+                ? `Version ${update.version} available`
+                : 'Signed updates from GitHub Releases'}
+          </div>
+        </div>
+        {update ? (
+          <button
+            onClick={() => void onInstall()}
+            disabled={Boolean(progress)}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-500 text-[11px] text-white shrink-0 disabled:opacity-60"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Install
+          </button>
+        ) : (
+          <button
+            onClick={() => void onCheckUpdate()}
+            disabled={checkingUpdate}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1c1d2e] hover:bg-[#24263a] border border-[#2d2f47] text-[11px] text-gray-300 shrink-0 disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
+            Check
+          </button>
+        )}
+      </div>
+
+      {updateError && (
+        <p className="text-[10px] text-rose-300/90 break-words">{updateError}</p>
+      )}
+
+      <div className="border-t border-[#24263a] pt-3 space-y-2">
+        <div className="text-[11px] text-gray-300 font-medium">Your data</div>
+        <p className="text-[10px] text-gray-500 leading-relaxed">
+          Export is a readable copy (API keys redacted). Deleting history keeps settings and
+          your provider key; deleting everything also clears them and requires re-entering the
+          key. Restart Dex afterwards for a clean state.
+        </p>
+        <div className="flex flex-wrap gap-2">
+          <button
+            onClick={async () => {
+              try {
+                const dir = await tauriService.exportUserData();
+                setDataMessage(`Exported to ${dir}`);
+              } catch (err) {
+                setDataMessage(String(err));
+              }
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1c1d2e] hover:bg-[#24263a] border border-[#2d2f47] text-[11px] text-gray-300"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Export data
+          </button>
+          <button
+            onClick={async () => {
+              if (!window.confirm('Delete execution history, memory, dictionary and timeline? Settings stay.')) return;
+              try {
+                await tauriService.deleteUserData(false);
+                setDataMessage('History deleted. Restart Dex to see a clean state.');
+              } catch (err) {
+                setDataMessage(String(err));
+              }
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#241a1f] hover:bg-[#2e2027] border border-[#40262f] text-[11px] text-rose-300"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete history
+          </button>
+          <button
+            onClick={async () => {
+              const first = window.confirm(
+                'Delete ALL local data, including settings and the encrypted API key? This cannot be undone.'
+              );
+              if (!first) return;
+              const second = window.confirm('Really delete everything? You will need to re-enter your provider key.');
+              if (!second) return;
+              try {
+                await tauriService.deleteUserData(true);
+                setDataMessage('All local data deleted. Restart Dex and complete onboarding again.');
+              } catch (err) {
+                setDataMessage(String(err));
+              }
+            }}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2a1620] hover:bg-[#361a27] border border-[#4a2030] text-[11px] text-rose-300"
+          >
+            <AlertTriangle className="w-3.5 h-3.5" />
+            Delete everything
+          </button>
+        </div>
+        {dataMessage && <p className="text-[10px] text-gray-400 break-words">{dataMessage}</p>}
+      </div>
+    </div>
+  );
+};

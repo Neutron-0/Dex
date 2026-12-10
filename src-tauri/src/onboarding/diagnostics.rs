@@ -1,6 +1,9 @@
 //! Environment Inspector for Onboarding, Provider Health & Effective Capabilities
 
-use super::types::{EffectiveCapabilities, EnvironmentReport, ProviderDescriptor, ProviderHealth};
+use super::types::{
+    EffectiveCapabilities, EnvironmentReport, PreflightCheck, PreflightReport, PreflightStatus,
+    ProviderDescriptor, ProviderHealth,
+};
 use crate::privacy::PrivacyPolicy;
 use cpal::traits::{DeviceTrait, HostTrait};
 use std::path::PathBuf;
@@ -168,5 +171,215 @@ impl EnvironmentInspector {
             cursor_detected,
             claude_detected,
         }
+    }
+}
+
+impl EnvironmentInspector {
+    /// First-run and support preflight: can this machine actually run Dex
+    /// comfortably (RAM, disk, WebView2, microphone, logs, display)? Returns
+    /// per-check severity plus actionable advice instead of a single boolean.
+    pub fn preflight() -> PreflightReport {
+        let mut checks: Vec<PreflightCheck> = Vec::new();
+
+        // OS / architecture.
+        checks.push(PreflightCheck {
+            id: "os".to_string(),
+            label: "Operating system".to_string(),
+            status: if cfg!(target_os = "windows") {
+                PreflightStatus::Ok
+            } else {
+                PreflightStatus::Fail
+            },
+            detail: format!(
+                "{} {} ({})",
+                std::env::consts::OS,
+                std::env::consts::ARCH,
+                std::env::consts::FAMILY
+            ),
+            advice: if cfg!(target_os = "windows") {
+                None
+            } else {
+                Some("Dex targets Windows 10/11; other platforms are unsupported.".to_string())
+            },
+        });
+
+        // RAM: WebView2 + three windows need headroom.
+        let system = sysinfo::System::new_all();
+        let total_gb = system.total_memory() as f64 / (1024.0 * 1024.0 * 1024.0);
+        let (ram_status, ram_advice) = if total_gb < 4.0 {
+            (
+                PreflightStatus::Fail,
+                Some("4 GB is below the supported minimum; close other apps or add RAM.".to_string()),
+            )
+        } else if total_gb < 8.0 {
+            (
+                PreflightStatus::Warn,
+                Some("8 GB or more gives Dex comfortable headroom for the dashboard.".to_string()),
+            )
+        } else {
+            (PreflightStatus::Ok, None)
+        };
+        checks.push(PreflightCheck {
+            id: "ram".to_string(),
+            label: "System memory".to_string(),
+            status: ram_status,
+            detail: format!("{total_gb:.1} GB total"),
+            advice: ram_advice,
+        });
+
+        // Free disk on the data drive (logs, models, updates).
+        let data_dir = dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from("."));
+        let disks = sysinfo::Disks::new_with_refreshed_list();
+        let free_gb = disks
+            .list()
+            .iter()
+            .filter(|disk| data_dir.starts_with(disk.mount_point()))
+            .map(|disk| disk.available_space() as f64 / (1024.0 * 1024.0 * 1024.0))
+            .fold(None::<f64>, |acc, value| Some(acc.map_or(value, |a| a.max(value))));
+        let (disk_status, disk_advice) = match free_gb {
+            Some(gb) if gb < 1.0 => (
+                PreflightStatus::Fail,
+                Some("Free at least 1 GB for logs, models and updates.".to_string()),
+            ),
+            Some(gb) if gb < 3.0 => (
+                PreflightStatus::Warn,
+                Some("Less than 3 GB free; model downloads or updates may fail.".to_string()),
+            ),
+            _ => (PreflightStatus::Ok, None),
+        };
+        checks.push(PreflightCheck {
+            id: "disk".to_string(),
+            label: "Free disk space".to_string(),
+            status: disk_status,
+            detail: free_gb
+                .map(|gb| format!("{gb:.1} GB free"))
+                .unwrap_or_else(|| "unknown".to_string()),
+            advice: disk_advice,
+        });
+
+        // WebView2 runtime: hard requirement for the UI.
+        let webview = Self::webview2_version();
+        checks.push(PreflightCheck {
+            id: "webview2".to_string(),
+            label: "WebView2 runtime".to_string(),
+            status: if webview.is_some() {
+                PreflightStatus::Ok
+            } else {
+                PreflightStatus::Fail
+            },
+            detail: webview
+                .clone()
+                .unwrap_or_else(|| "not detected".to_string()),
+            advice: if webview.is_some() {
+                None
+            } else {
+                Some("Install the Microsoft Edge WebView2 Evergreen Runtime.".to_string())
+            },
+        });
+
+        // Microphone: voice features degrade gracefully, so this is a warning.
+        let mic = cpal::default_host()
+            .default_input_device()
+            .and_then(|device| device.name().ok());
+        let has_mic = mic.is_some();
+        checks.push(PreflightCheck {
+            id: "microphone".to_string(),
+            label: "Microphone".to_string(),
+            status: if has_mic {
+                PreflightStatus::Ok
+            } else {
+                PreflightStatus::Warn
+            },
+            detail: mic.unwrap_or_else(|| "no input device found".to_string()),
+            advice: if has_mic {
+                None
+            } else {
+                Some("Voice input is unavailable; dictation needs a microphone.".to_string())
+            },
+        });
+
+        // Display topology: multi-monitor/DPI edge cases are the usual source
+        // of pet-position bugs, so report what we see.
+        let monitors = Self::monitor_count();
+        checks.push(PreflightCheck {
+            id: "displays".to_string(),
+            label: "Displays".to_string(),
+            status: if monitors > 0 {
+                PreflightStatus::Ok
+            } else {
+                PreflightStatus::Warn
+            },
+            detail: format!("{monitors} monitor(s) detected"),
+            advice: if monitors > 1 {
+                Some("Multi-monitor: verify the pet snaps to the correct edge per display.".to_string())
+            } else {
+                None
+            },
+        });
+
+        // Logs must be writable, otherwise support becomes guesswork.
+        let log_ok = {
+            let dir = crate::logging::log_dir();
+            let _ = std::fs::create_dir_all(&dir);
+            let probe = dir.join(".write-probe");
+            let wrote = std::fs::write(&probe, b"ok").is_ok();
+            let _ = std::fs::remove_file(&probe);
+            wrote
+        };
+        checks.push(PreflightCheck {
+            id: "logs".to_string(),
+            label: "Log directory".to_string(),
+            status: if log_ok {
+                PreflightStatus::Ok
+            } else {
+                PreflightStatus::Warn
+            },
+            detail: crate::logging::log_dir().display().to_string(),
+            advice: if log_ok {
+                None
+            } else {
+                Some("Logs cannot be written; crash reports will be lost.".to_string())
+            },
+        });
+
+        let status = if checks.iter().any(|c| c.status == PreflightStatus::Fail) {
+            PreflightStatus::Fail
+        } else if checks.iter().any(|c| c.status == PreflightStatus::Warn) {
+            PreflightStatus::Warn
+        } else {
+            PreflightStatus::Ok
+        };
+
+        PreflightReport {
+            status,
+            checks,
+            generated_at: chrono::Local::now().to_rfc3339(),
+        }
+    }
+
+    fn webview2_version() -> Option<String> {
+        let root = std::path::PathBuf::from(r"C:\Program Files (x86)\Microsoft\EdgeWebView\Application");
+        let entries = std::fs::read_dir(root).ok()?;
+        let mut best: Option<String> = None;
+        for entry in entries.flatten() {
+            if entry.path().join("msedgewebview2.exe").exists() {
+                let name = entry.file_name().to_string_lossy().to_string();
+                if best.as_ref().map(|current| name > *current).unwrap_or(true) {
+                    best = Some(name);
+                }
+            }
+        }
+        best
+    }
+
+    #[cfg(target_os = "windows")]
+    fn monitor_count() -> i32 {
+        use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CMONITORS};
+        unsafe { GetSystemMetrics(SM_CMONITORS) }
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    fn monitor_count() -> i32 {
+        1
     }
 }

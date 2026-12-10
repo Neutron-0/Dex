@@ -12,6 +12,7 @@ import { VoiceSettingsSection } from './VoiceSettingsSection';
 import { ProviderSettingsSection } from './ProviderSettingsSection';
 import { LayaSettingsSection } from './LayaSettingsSection';
 import { CyberCatGallery } from '../pet/CyberCatGallery';
+import { SystemHealthSection } from './SystemHealthSection';
 
 export const SettingsView: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>({
@@ -99,6 +100,8 @@ export const SettingsView: React.FC = () => {
         />
 
         <CyberCatGallery />
+
+        <SystemHealthSection />
 
         {/* Hotkeys */}
         <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">

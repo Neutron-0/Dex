@@ -21,7 +21,7 @@ import {
   Loader2,
   Check,
 } from 'lucide-react';
-import type { ProviderHealth } from '../../types/onboarding';
+import type { PreflightReport, ProviderHealth } from '../../types/onboarding';
 
 const DEFAULT_MODELS: Record<string, string> = {
   grok: 'grok-2',
@@ -50,6 +50,15 @@ export const OnboardingWizard: React.FC = () => {
   const [modelName, setModelName] = useState('llama-3.3-70b-versatile');
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+
+  useEffect(() => {
+    if (currentStep !== 6) return;
+    tauriService
+      .runPreflight()
+      .then(setPreflight)
+      .catch(() => setPreflight(null));
+  }, [currentStep]);
 
   useEffect(() => {
     void fetchReport();
@@ -539,6 +548,35 @@ export const OnboardingWizard: React.FC = () => {
                   setting at any time in the Settings tab.
                 </p>
               </div>
+
+              {preflight && (
+                <div className="max-w-md mx-auto text-left p-3 rounded-2xl bg-[#171827] border border-[#26283d] space-y-1.5">
+                  <div className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold">
+                    Machine preflight — {preflight.status}
+                  </div>
+                  {preflight.checks.map((check) => (
+                    <div key={check.id} className="flex items-start gap-2 text-[11px]">
+                      <span
+                        className={
+                          check.status === 'ok'
+                            ? 'text-emerald-400 mt-0.5'
+                            : check.status === 'warn'
+                              ? 'text-amber-400 mt-0.5'
+                              : 'text-rose-400 mt-0.5'
+                        }
+                      >
+                        {check.status === 'ok' ? '✓' : check.status === 'warn' ? '!' : '×'}
+                      </span>
+                      <span className="text-gray-400">
+                        <span className="text-gray-300">{check.label}</span> — {check.detail}
+                        {check.advice && (
+                          <span className="block text-amber-300/80">{check.advice}</span>
+                        )}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </div>

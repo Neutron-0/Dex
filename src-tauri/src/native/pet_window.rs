@@ -86,6 +86,84 @@ pub fn clamp_position_to_monitors(
     }
 }
 
+/// Re-validate the pet against the current monitor topology and move it back
+/// into a visible work area when needed. Safe to call repeatedly: it only
+/// moves the window when the clamp actually changes the position.
+///
+/// Called on `ScaleFactorChanged` (moving between a 100 % and a 150 % display
+/// changes the physical size of the window) and by the topology watchdog when
+/// a monitor is added, removed, or resized.
+pub fn reclamp_pet_window(app: &AppHandle) -> Option<(i32, i32)> {
+    let win = app.get_webview_window("widget")?;
+    let pos = win.outer_position().ok()?;
+    let size = win.outer_size().ok()?;
+    let monitors = collect_monitor_work_areas(&win);
+    if monitors.is_empty() {
+        return None;
+    }
+    let (x, y) = clamp_position_to_monitors(
+        pos.x,
+        pos.y,
+        size.width as i32,
+        size.height as i32,
+        &monitors,
+    );
+    if (x, y) != (pos.x, pos.y) {
+        let _ = win.set_position(PhysicalPosition::new(x, y));
+        save_pet_position(x, y);
+        log::info!(
+            target: "pet",
+            "pet re-clamped after display change: ({}, {}) -> ({}, {})",
+            pos.x, pos.y, x, y
+        );
+    }
+    Some((x, y))
+}
+
+/// Signature of the monitor work-area set, used to detect topology changes.
+fn monitor_signature(monitors: &[WorkArea]) -> String {
+    monitors
+        .iter()
+        .map(|m| format!("{}:{}:{}x{}", m.left, m.top, m.width(), m.height()))
+        .collect::<Vec<_>>()
+        .join("|")
+}
+
+/// Watch for monitor/DPI topology changes and keep the pet reachable.
+///
+/// Runs on a small dedicated thread (5 s cadence) because Windows offers
+/// `WM_DISPLAYCHANGE`/`WM_DPICHANGED` to the window proc, which Tauri exposes
+/// only partially. Polling the work areas is cheap and catches dock/undock,
+/// projection, resolution changes and monitor hot-plug in every case.
+pub fn spawn_topology_watchdog(app: AppHandle) {
+    std::thread::spawn(move || {
+        let mut last = String::new();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            let Some(win) = app.get_webview_window("widget") else {
+                continue;
+            };
+            let monitors = collect_monitor_work_areas(&win);
+            let signature = monitor_signature(&monitors);
+            if signature.is_empty() {
+                continue;
+            }
+            if last.is_empty() {
+                last = signature;
+                continue;
+            }
+            if signature != last {
+                log::info!(
+                    target: "pet",
+                    "display topology changed ({} work areas)", monitors.len()
+                );
+                last = signature;
+                reclamp_pet_window(&app);
+            }
+        }
+    });
+}
+
 pub fn save_pet_position(x: i32, y: i32) {
     if let Some(db) = Database::shared() {
         if let Ok(json) = serde_json::to_string(&SavedPosition { x, y }) {
@@ -422,5 +500,67 @@ pub fn pet_window_geometry(app: &AppHandle) -> Result<PetGeometry, String> {
             work_w: ww,
             work_h: wh,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn area(left: i32, top: i32, right: i32, bottom: i32) -> WorkArea {
+        WorkArea { left, top, right, bottom }
+    }
+
+    #[test]
+    fn default_position_uses_bottom_right_of_work_area() {
+        let (x, y) = compute_default_pet_position(area(0, 0, 1920, 1040), 260, 320, 24);
+        assert_eq!((x, y), (1920 - 260 - 24, 1040 - 320 - 24));
+    }
+
+    #[test]
+    fn primary_monitor_second_in_list_is_respected() {
+        // Secondary display to the left of the primary: the pet parked there
+        // must stay put instead of being yanked to the primary.
+        let monitors = [
+            area(0, 0, 1920, 1040),
+            area(-2560, -200, 0, 1240),
+        ];
+        let (x, y) = clamp_position_to_monitors(-2000, 500, 260, 320, &monitors);
+        assert_eq!((x, y), (-2000, 500));
+    }
+
+    #[test]
+    fn fully_offscreen_position_falls_back_to_primary() {
+        let (x, y) = clamp_position_to_monitors(9000, 9000, 260, 320, &[area(0, 0, 1920, 1040)]);
+        assert_eq!((x, y), (1920 - 260 - 24, 1040 - 320 - 24));
+    }
+
+    #[test]
+    fn partially_visible_pet_is_kept_when_overlap_is_enough() {
+        // 100 px of the pet still on screen: user can grab it, keep it.
+        let (x, y) = clamp_position_to_monitors(1820, 500, 260, 320, &[area(0, 0, 1920, 1040)]);
+        assert_eq!((x, y), (1820, 500));
+    }
+
+    #[test]
+    fn tiny_overlap_snaps_back() {
+        // Only 10 px visible is not reachable enough.
+        let (x, y) = clamp_position_to_monitors(1910, 500, 260, 320, &[area(0, 0, 1920, 1040)]);
+        assert_eq!((x, y), (1920 - 260 - 24, 1040 - 320 - 24));
+    }
+
+    #[test]
+    fn dpi_scaled_monitor_geometry_keeps_pet_inside() {
+        // A 4K panel at 150 % reports a 2560x1440 logical work area.
+        let (x, y) = clamp_position_to_monitors(2540, 1400, 260, 320, &[area(0, 0, 2560, 1400)]);
+        assert_eq!((x, y), (2560 - 260 - 24, 1400 - 320 - 24));
+    }
+
+    #[test]
+    fn topology_signature_changes_with_layout() {
+        let a = [area(0, 0, 1920, 1040)];
+        let b = [area(0, 0, 1920, 1040), area(1920, 0, 3840, 1040)];
+        assert_ne!(monitor_signature(&a), monitor_signature(&b));
+        assert_eq!(monitor_signature(&a), monitor_signature(&a));
     }
 }

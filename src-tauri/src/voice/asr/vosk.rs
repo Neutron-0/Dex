@@ -41,19 +41,36 @@ impl VoskEngine {
             }
         }
         if !(self.model_path.exists() && self.model_path.join("am").exists()) {
+            log::warn!(
+                target: "voice",
+                "Vosk model missing at {}",
+                self.model_path.display()
+            );
             return Err(format!(
                 "Vosk model not found at {}. Please download it from Local Models tab.",
                 self.model_path.display()
             ));
         }
+        let started = std::time::Instant::now();
         let loaded = vosk::Model::new(self.model_path.to_str().unwrap_or_default());
         let mut guard = self.model.lock().map_err(|e| e.to_string())?;
         if guard.is_none() {
             *guard = loaded;
         }
         if guard.is_some() {
+            log::info!(
+                target: "voice",
+                "Vosk model loaded on demand from {} in {} ms",
+                self.model_path.display(),
+                started.elapsed().as_millis()
+            );
             Ok(())
         } else {
+            log::error!(
+                target: "voice",
+                "Vosk model failed to load from {}",
+                self.model_path.display()
+            );
             Err(format!(
                 "Failed to load Vosk model from {}",
                 self.model_path.display()

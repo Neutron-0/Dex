@@ -6,4 +6,4 @@ pub mod types;
 
 pub use diagnostics::EnvironmentInspector;
 pub use manager::OnboardingManager;
-pub use types::{EnvironmentReport, OnboardingStatus};
+pub use types::{EnvironmentReport, OnboardingStatus, PreflightCheck, PreflightReport, PreflightStatus};
