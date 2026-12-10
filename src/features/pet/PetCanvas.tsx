@@ -186,11 +186,14 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     (edgeSide === 'left' || edgeSide === 'right') &&
     (shownState === 'idle' || shownState === 'thinking' || shownState === 'listening');
   const src = sidePeek ? CYBERCAT_MINI_PEEK : cyberCatAsset(shownState, forcedState ? forcedMini : mini);
+  // Peek direction: the cat always faces INWARD (opposite the edge it
+  // clings to). The peek asset faces left natively, so the left edge
+  // mirrors it (face right) and the right edge uses it as-is (face left).
   const edgeTransform =
     edgeSide === 'left'
-      ? 'translateX(-16%)'
+      ? 'translateX(-16%) scaleX(-1)'
       : edgeSide === 'right'
-        ? 'translateX(16%) scaleX(-1)'
+        ? 'translateX(16%)'
         : edgeSide === 'bottom' && (shownState === 'sleeping' || shownState === 'idle')
           ? 'translateY(58%)'
           : edgeSide === 'bottom'
