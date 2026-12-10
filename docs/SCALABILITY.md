@@ -40,8 +40,8 @@ Command: `npm run bench` (launches root `dex.exe`, samples 10 s idle).
 
 | Metric | Before | After this pass |
 |---|---|---|
-| Binary on disk (root exe) | 39.8 MB (debug) | **16.0 MB (release)** |
-| Cold start to first window | 2.5–3.3 s | **3.9 s release** |
+| Binary on disk (root exe) | 39.8 MB (debug) | **18.4 MB (release, updater plugin included)** |
+| Cold start to first window | 2.5–3.3 s | **0.8 s warm cache / 3.9–5.3 s cold** |
 | Idle CPU (one core) | 0.23 % | 0.27 % (no regression) |
 | `dex.exe` working set | 179 MB | **51 MB** |
 | `dex.exe` private commit | ~660 MB | **21 MB** |
@@ -108,15 +108,21 @@ Done or verified:
 
 Still required before calling it "shippable to strangers":
 
-- [ ] Code signing (Authenticode) — otherwise SmartScreen warns on every install
-- [ ] Signed installer (MSI/NSIS) produced and smoke-tested on a clean VM
-- [ ] Auto-update channel with rollback
-- [ ] Structured file logging with rotation (currently `eprintln!` only)
-- [ ] Crash reporting or at least a crash log the user can send
-- [ ] First-run hardware preflight (RAM, WebView2 presence, mic) before onboarding
-- [ ] Multi-monitor / DPI change matrix (125 %, 150 %, unplug/replug)
-- [ ] Data export/delete path for privacy compliance
-- [ ] Long-running soak test (24 h idle + repeated executions)
+- [x] Code signing hook (Authenticode) — build fails loudly if a configured
+      signature is invalid. **Certificate itself is an operator purchase.**
+- [x] NSIS + MSI installers produced by `npm run release:installer`
+- [ ] Clean-VM acceptance run with those installers (**operator: fresh VM**)
+- [x] Auto-update channel with minisign verification
+- [x] Rollback path (`scripts/rollback.ps1`, older installers kept locally)
+- [x] Structured file logging with rotation (`%APPDATA%\Dex\logs`)
+- [x] Crash reports with backtrace (`crash-<timestamp>.log`)
+- [x] First-run hardware preflight (RAM, disk, WebView2, mic, displays, logs)
+- [x] Multi-monitor / DPI resilience (clamping, scale-change, 5 s watchdog)
+      with unit tests; physical matrix documented in `docs/PRODUCTION.md`
+- [x] Soak harness (`scripts/soak.ps1`); 24 h run pending (**operator**)
+- [x] Data export/delete path (Settings → System Health → Your data)
+
+See [PRODUCTION.md](PRODUCTION.md) for the runbook behind each item.
 
 ## Value proposition
 
@@ -131,8 +137,8 @@ Strongest differentiators, all implemented and testable:
 - **Extensible skills** — 122 skills on disk, no rebuild to add one.
 - **Personality** — 19 hand-authored Cyber Cat clips wired to real state.
 
-Weakest points to fix before a public launch: no streaming, no updater, no
-crash telemetry, unsigned binaries, and a Windows-only footprint.
+Weakest points to fix before a public launch: no response streaming, no
+vision model assigned, and a Windows-only footprint.
 
 ## How to re-measure
 

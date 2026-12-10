@@ -192,6 +192,8 @@ const probes = [
   ['list_models (local)', 'list_models', {}, r => Array.isArray(r)],
   ['get_language_profile', 'get_language_profile', {}, r => !!r],
   ['get_execution_history', 'get_execution_history', { limit: 3 }, r => Array.isArray(r)],
+  ['run_preflight', 'run_preflight', {}, r => Array.isArray(r?.checks) && r.checks.length >= 5],
+  ['get_log_directory', 'get_log_directory', {}, r => typeof r === 'string' && r.includes('Dex')],
 ];
 for (const [name, cmd, args, ok] of probes) {
   try {

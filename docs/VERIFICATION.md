@@ -46,18 +46,20 @@ $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS='--remote-debugging-port=9222'
 node scripts/smoke_cdp.mjs
 ```
 
-50 checks: settings load + provider validation (live Groq catalog) +
+52 checks: settings load + provider validation (live Groq catalog) +
 live inference (`test_model_connection`), settings save roundtrip (DPAPI),
 **all 19 Cyber Cat clips played on the pet via the bottom-bar picker** and
 verified by resulting `src`, TTS engine status + Piper speak/stop accepted,
 voice start→listening→stop state machine, system stats, window list,
 privacy policy/flags/egress validation, timeline, onboarding, environment
-report, context snapshot, skills list (122), local models, language
-profile, execution history, dictionary add/remove, a **real LLM execution
-to completion**, pet hide/show cycle. The script opens the dashboard with
-`show_main_window` first, which also proves lazy window creation works.
+report, preflight report (`run_preflight`: RAM/disk/WebView2/mic/display/log
+checks) and log directory, context snapshot, skills list (122), local models,
+language profile, execution history, dictionary add/remove, a **real LLM
+execution to completion**, pet hide/show cycle. The script opens the dashboard
+with `show_main_window` first, which also proves lazy window creation works.
 
-Latest run: **50/50 passed.**
+Latest run: **52/52 passed** on the release build (includes `run_preflight`
+and `get_log_directory` probes; single-instance also verified).
 
 ## Layer 3 — Manual checklist (hardware-in-the-loop)
 

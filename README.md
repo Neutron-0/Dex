@@ -1840,6 +1840,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md) | Independent feature-by-feature audit matrix with evidence |
 | [VERIFICATION.md](docs/VERIFICATION.md) | How everything is verified: `npm run verify`, CDP smoke tour, manual checklist |
 | [SCALABILITY.md](docs/SCALABILITY.md) | Measured footprint, scaling limits, low-end tuning, production checklist |
+| [PRODUCTION.md](docs/PRODUCTION.md) | Release runbook: signing, installers, updates, rollback, logs, preflight, soak tests |
 
 ---
 

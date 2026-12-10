@@ -1,0 +1,128 @@
+﻿# Build, sign, package and describe a Windows release.
+#
+# Produces:
+#   src-tauri/target/release/bundle/nsis/Dex_<version>_x64-setup.exe
+#   src-tauri/target/release/bundle/msi/Dex_<version>_x64_en-US.msi
+#   src-tauri/target/release/bundle/nsis/<name>.exe.sig                (updater signature)
+#   dist/releases/latest.json                                  (updater manifest)
+#
+# Authenticode signing runs after bundling (scripts\sign-windows.ps1) when
+# DEX_SIGN_PFX / DEX_SIGN_THUMBPRINT is set; see docs/PRODUCTION.md.
+# Updater payload signing uses TAURI_SIGNING_PRIVATE_KEY.
+#
+# Usage:
+#   powershell -File scripts/release_windows.ps1 -Version 0.3.1
+#   powershell -File scripts/release_windows.ps1 -Version 0.3.1 -SkipBuild
+
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$Version,
+    [switch]$SkipBuild
+)
+
+$ErrorActionPreference = 'Stop'
+$repoRoot = Split-Path -Parent $PSScriptRoot
+Set-Location $repoRoot
+
+$tag = "v$Version"
+$releasesDir = Join-Path $repoRoot 'dist\releases'
+
+if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
+    $defaultKey = Join-Path $env:USERPROFILE '.tauri\dex-updater.key'
+    if (Test-Path $defaultKey) {
+        $env:TAURI_SIGNING_PRIVATE_KEY = $defaultKey
+        Write-Host "[release] using updater key $defaultKey"
+        $passFile = Join-Path $env:USERPROFILE '.tauri\dex-updater.pass'
+        if (-not $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -and (Test-Path $passFile)) {
+            $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = (Get-Content $passFile -Raw).Trim()
+            Write-Host '[release] using updater key password from dex-updater.pass'
+        }
+    } else {
+        Write-Warning '[release] TAURI_SIGNING_PRIVATE_KEY is not set; updater artifacts cannot be signed.'
+    }
+}
+
+if (-not $SkipBuild) {
+    # Keep memory bounded on 8-16 GB machines (clippy/rustc are memory hungry).
+    if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '2' }
+    Write-Host "[release] building $tag"
+    npx tauri build --bundles nsis,msi
+    if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
+}
+
+$bundleRoot = Join-Path $repoRoot 'src-tauri\target\release\bundle'
+New-Item -ItemType Directory -Force -Path $releasesDir | Out-Null
+$nsis = Get-ChildItem -Path (Join-Path $bundleRoot 'nsis') -Filter '*setup.exe' -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+$msi = Get-ChildItem -Path (Join-Path $bundleRoot 'msi') -Filter '*.msi' -ErrorAction SilentlyContinue |
+    Sort-Object LastWriteTime -Descending | Select-Object -First 1
+
+if (-not $nsis) { throw 'no NSIS installer produced' }
+
+# Authenticode-sign the executable and both installers after bundling. Doing
+# this here (instead of via bundle.windows.signCommand) is deliberate: the
+# bundler invokes signing hooks from several working directories, including a
+# temporary one for the NSIS uninstaller, where a repo-relative script cannot
+# be resolved. Signing after the fact sees stable absolute paths.
+if ($env:DEX_SIGN_PFX -or $env:DEX_SIGN_THUMBPRINT) {
+    $signScript = Join-Path $repoRoot 'src-tauri\sign-windows.ps1'
+    $targets = @((Join-Path $repoRoot 'src-tauri\target\release\dex.exe'), $nsis.FullName)
+    if ($msi) { $targets += $msi.FullName }
+    foreach ($target in $targets) {
+        if (Test-Path $target) {
+            & powershell -NoProfile -ExecutionPolicy Bypass -File $signScript $target
+            if ($LASTEXITCODE -ne 0) { throw "signing failed for $target" }
+        }
+    }
+} else {
+    Write-Warning '[release] no Authenticode certificate configured; artifacts are unsigned.'
+}
+
+# Updater payload signature produced by createUpdaterArtifacts: the NSIS
+# installer itself is the payload and the `.sig` file holds the minisign
+# signature referenced by latest.json.
+# Cast to [string]: a bare Get-Content result carries PSPath/PSDrive note
+# properties that ConvertTo-Json would serialize instead of the text.
+$sigFile = "$($nsis.FullName).sig"
+$signature = if (Test-Path $sigFile) { ([string](Get-Content $sigFile -Raw)).Trim() } else { $null }
+
+$notes = ''
+$notesFile = Join-Path $repoRoot "docs\releases\$Version.md"
+if (Test-Path $notesFile) { $notes = [string](Get-Content $notesFile -Raw) }
+
+$baseUrl = "https://github.com/Neutron-0/Dex/releases/download/$tag"
+$latest = [ordered]@{
+    version   = $Version
+    notes     = $notes
+    pub_date  = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ')
+    platforms = [ordered]@{
+        'windows-x86_64' = [ordered]@{
+            signature = if ($signature) { $signature } else { '' }
+            url       = "$baseUrl/$([uri]::EscapeDataString($nsis.Name))"
+        }
+    }
+}
+
+$latestPath = Join-Path $releasesDir 'latest.json'
+# No BOM: the updater's JSON parser (serde_json) rejects UTF-8 BOMs, and
+# PowerShell 5.1's `-Encoding utf8` writes one.
+$jsonText = $latest | ConvertTo-Json -Depth 6
+[System.IO.File]::WriteAllText($latestPath, $jsonText, (New-Object System.Text.UTF8Encoding($false)))
+
+# Keep a copy of every artifact so a bad release can be rolled back locally.
+$staging = Join-Path $releasesDir $Version
+New-Item -ItemType Directory -Force -Path $staging | Out-Null
+Copy-Item $nsis.FullName $staging -Force
+if ($msi) { Copy-Item $msi.FullName $staging -Force }
+if (Test-Path $sigFile) { Copy-Item $sigFile $staging -Force }
+Copy-Item $latestPath $staging -Force
+
+Write-Host ''
+Write-Host "[release] installer : $($nsis.FullName) ($([math]::Round($nsis.Length / 1MB, 1)) MB)"
+if ($msi) { Write-Host "[release] msi       : $($msi.FullName) ($([math]::Round($msi.Length / 1MB, 1)) MB)" }
+Write-Host "[release] updater   : $(if ($signature) { "$sigFile (signed)" } else { 'missing signature (unsigned build?)' })"
+Write-Host "[release] manifest  : $latestPath"
+Write-Host ''
+Write-Host 'Next: attach the installer, msi, its .sig and latest.json to the GitHub release.'
+Write-Host "      gh release create $tag --title `"Dex $Version`" --notes-file docs/releases/$Version.md $staging/*"
+
