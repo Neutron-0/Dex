@@ -21,17 +21,31 @@ function check(name, ok, detail = '') {
 }
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 
-async function connectPage(wanted) {
+async function listPages() {
   const list = await (await fetch(`${BASE}/json/list`)).json();
   const pages = list.filter(t => t.type === 'page');
+  const out = [];
   for (const p of pages) {
     const c = await connect(p.webSocketDebuggerUrl);
     await c.send('Runtime.enable', {});
-    const size = await ev(c, `innerWidth + 'x' + innerHeight`);
-    if (size === wanted) return c;
-    c.ws.close();
+    const size = await ev(c, `innerWidth + 'x' + innerHeight`).catch(() => '');
+    out.push({ size, conn: c, url: p.url });
+  }
+  return out;
+}
+async function connectPage(wanted) {
+  for (const pg of await listPages()) {
+    if (pg.size === wanted) return pg.conn;
+    pg.conn.ws.close();
   }
   throw new Error(`no page ${wanted} found`);
+}
+async function findPage(predicate, label) {
+  for (const pg of await listPages()) {
+    if (predicate(pg.size)) return pg.conn;
+    pg.conn.ws.close();
+  }
+  throw new Error(`no ${label} page found`);
 }
 function connect(wsUrl) {
   return new Promise((res, rej) => {
@@ -53,8 +67,20 @@ async function ev(c, expr) {
 const inv = (cmd, argsExpr = '{}') => `window.__TAURI_INTERNALS__.invoke('${cmd}', ${argsExpr})`;
 
 const widget = await connectPage('260x320');
-const main = await connectPage('1280x844');
-console.log('connected to widget + main windows');
+// The dashboard is created lazily on first use (keeps idle memory low).
+await ev(widget, `(async () => await ${inv('show_main_window')})()`);
+let main = null;
+for (let i = 0; i < 24 && !main; i++) {
+  await sleep(500);
+  try {
+    main = await findPage((s) => {
+      const [w, h] = (s || '0x0').split('x').map(Number);
+      return w >= 900 && w <= 1400 && h >= 600 && h <= 940;
+    }, 'dashboard');
+  } catch { /* not created yet */ }
+}
+if (!main) throw new Error('dashboard window did not appear after show_main_window');
+console.log('connected to widget + dashboard (lazily created)');
 
 // ── Settings + provider ────────────────────────────────────────────────
 let settings;
