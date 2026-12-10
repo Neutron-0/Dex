@@ -15,21 +15,50 @@ pub struct VoskEngine {
 }
 
 impl VoskEngine {
+    /// Construct without touching the acoustic model. The model (and its
+    /// mmap/descriptor allocation) is loaded on first `warmup`/`transcribe`,
+    /// so app startup and idle memory do not pay for offline ASR until the
+    /// user actually speaks.
     pub fn new(model_path: PathBuf) -> Self {
-        let loaded = if model_path.exists() && model_path.join("am").exists() {
-            vosk::Model::new(model_path.to_str().unwrap_or_default())
-        } else {
-            None
-        };
         Self {
             model_path,
-            model: Mutex::new(loaded),
+            model: Mutex::new(None),
             cancel_flag: Arc::new(AtomicBool::new(false)),
         }
     }
 
     pub fn is_available(&self) -> bool {
         self.model.lock().map(|m| m.is_some()).unwrap_or(false)
+            || (self.model_path.exists() && self.model_path.join("am").exists())
+    }
+
+    /// Load the model on demand. Cheap no-op once loaded.
+    fn ensure_loaded(&self) -> Result<(), String> {
+        {
+            let guard = self.model.lock().map_err(|e| e.to_string())?;
+            if guard.is_some() {
+                return Ok(());
+            }
+        }
+        if !(self.model_path.exists() && self.model_path.join("am").exists()) {
+            return Err(format!(
+                "Vosk model not found at {}. Please download it from Local Models tab.",
+                self.model_path.display()
+            ));
+        }
+        let loaded = vosk::Model::new(self.model_path.to_str().unwrap_or_default());
+        let mut guard = self.model.lock().map_err(|e| e.to_string())?;
+        if guard.is_none() {
+            *guard = loaded;
+        }
+        if guard.is_some() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Failed to load Vosk model from {}",
+                self.model_path.display()
+            ))
+        }
     }
 
     pub fn reload_if_needed(&self, path: &std::path::Path) -> bool {
@@ -66,15 +95,7 @@ impl AsrEngine for VoskEngine {
     }
 
     fn warmup(&self) -> Result<(), String> {
-        let guard = self.model.lock().map_err(|e| e.to_string())?;
-        if guard.is_none() {
-            Err(format!(
-                "Vosk model not found at {}. Please download it from Local Models tab.",
-                self.model_path.display()
-            ))
-        } else {
-            Ok(())
-        }
+        self.ensure_loaded()
     }
 
     fn cancel(&self) {
@@ -88,6 +109,7 @@ impl AsrEngine for VoskEngine {
     ) -> Result<Transcript, String> {
         let start = Instant::now();
         self.cancel_flag.store(false, Ordering::SeqCst);
+        self.ensure_loaded()?;
 
         let guard = self.model.lock().map_err(|e| e.to_string())?;
         let model = guard

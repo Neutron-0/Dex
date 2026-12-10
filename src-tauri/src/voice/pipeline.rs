@@ -105,6 +105,12 @@ impl VoicePipeline {
         self.current_state.lock().unwrap().clone()
     }
 
+    /// Cheap synchronous check used by the 40 ms silence ticker so it can
+    /// sleep for longer while no session is listening (idle CPU/battery).
+    pub fn is_listening(&self) -> bool {
+        matches!(*self.current_state.lock().unwrap(), VoiceState::Listening)
+    }
+
     pub fn start_session(
         &mut self,
         mode: DictationMode,

@@ -15,15 +15,20 @@ use std::sync::Arc;
 
 pub struct MultiAsrEngine {
     vosk: Arc<VoskEngine>,
-    #[allow(dead_code)]
-    model_dir: PathBuf,
+    /// Resolved once at construction: probing the filesystem on every
+    /// transcribe/status call was unnecessary disk work per utterance.
+    offline_ready: bool,
 }
 
 impl MultiAsrEngine {
     pub fn new(model_dir: PathBuf) -> Self {
-        let resolved = Self::find_vosk_model_path().unwrap_or_else(|| model_dir.clone());
-        let vosk = Arc::new(VoskEngine::new(resolved.clone()));
-        Self { vosk, model_dir: resolved }
+        let resolved = Self::find_vosk_model_path().unwrap_or(model_dir);
+        let offline_ready = resolved.exists() && resolved.join("am").exists();
+        let vosk = Arc::new(VoskEngine::new(resolved));
+        Self {
+            vosk,
+            offline_ready,
+        }
     }
 
     /// Recursively and robustly locate any installed Vosk acoustic model on disk
@@ -66,7 +71,7 @@ impl MultiAsrEngine {
     }
 
     pub fn is_offline_ready(&self) -> bool {
-        Self::find_vosk_model_path().is_some()
+        self.offline_ready
     }
 }
 
@@ -90,8 +95,7 @@ impl AsrEngine for MultiAsrEngine {
     }
 
     fn warmup(&self) -> Result<(), String> {
-        if let Some(path) = Self::find_vosk_model_path() {
-            self.vosk.reload_if_needed(&path);
+        if self.offline_ready {
             self.vosk.warmup()
         } else {
             let settings = load_settings();
@@ -203,9 +207,9 @@ impl AsrEngine for MultiAsrEngine {
             }
         }
 
-        // Priority 2: Local offline Vosk Kaldi acoustic model
-        if let Some(path) = Self::find_vosk_model_path() {
-            self.vosk.reload_if_needed(&path);
+        // Priority 2: Local offline Vosk Kaldi acoustic model (loaded lazily
+        // on this first offline transcription, not at app startup).
+        if self.offline_ready {
             return self.vosk.transcribe(audio, options);
         }
 
