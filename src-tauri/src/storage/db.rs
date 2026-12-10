@@ -110,6 +110,21 @@ impl Database {
             [],
         ).map_err(|e| format!("Failed to create memories table: {e}"))?;
 
+        // Long-run health: indexes for the time-ordered reads the UI performs,
+        // and a retention cap so execution history cannot grow without bound
+        // for years-long installs (old rows carry no user value).
+        conn.execute_batch(
+            "CREATE INDEX IF NOT EXISTS idx_execution_history_created
+                 ON execution_history(created_at_ms DESC);
+             CREATE INDEX IF NOT EXISTS idx_memories_created
+                 ON memories(created_at_ms DESC);
+             DELETE FROM execution_history
+              WHERE id NOT IN (
+                  SELECT id FROM execution_history
+                   ORDER BY created_at_ms DESC LIMIT 1000
+              );",
+        ).map_err(|e| format!("Failed to create indexes / prune history: {e}"))?;
+
         Ok(())
     }
 
