@@ -1836,6 +1836,9 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [PRIVACY.md](docs/PRIVACY.md) | Capability permission decision matrix |
 | [PROACTIVE_AND_PET.md](docs/PROACTIVE_AND_PET.md) | Null Wisp mood FSM & 60s cooldown suggestions |
 | [SKILLS.md](docs/SKILLS.md) | Self-engineering skills system documentation |
+| [CYBER_CAT.md](docs/CYBER_CAT.md) | Cyber Cat clips (all 19), triggers, edge/taskbar physics |
+| [FEATURE_AUDIT.md](docs/FEATURE_AUDIT.md) | Independent feature-by-feature audit matrix with evidence |
+| [VERIFICATION.md](docs/VERIFICATION.md) | How everything is verified: `npm run verify`, CDP smoke tour, manual checklist |
 
 ---
 
