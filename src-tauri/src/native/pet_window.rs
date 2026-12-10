@@ -386,7 +386,7 @@ pub fn pet_window_geometry(app: &AppHandle) -> Result<PetGeometry, String> {
                 ..Default::default()
             };
             GetMonitorInfoW(monitor, &mut mi).ok().map_err(|e| e.to_string())?;
-            return Ok(PetGeometry {
+            Ok(PetGeometry {
                 x: rect.left,
                 y: rect.top,
                 width: rect.right - rect.left,
@@ -395,7 +395,7 @@ pub fn pet_window_geometry(app: &AppHandle) -> Result<PetGeometry, String> {
                 work_y: mi.rcWork.top,
                 work_w: mi.rcWork.right - mi.rcWork.left,
                 work_h: mi.rcWork.bottom - mi.rcWork.top,
-            });
+            })
         }
     }
 
