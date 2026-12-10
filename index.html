@@ -76,26 +76,7 @@
         }
       }
     </style>
-    <script>
-      // Decide the boot surface before any module is fetched. Must stay in
-      // sync with `shouldShowPetBootSurface` in petBootSurface.ts: the pet
-      // window is 260x320 logical px, while `main` (min 960x640) and the
-      // fullscreen `overlay` are always far larger. The query parameter is
-      // only present in browser previews (`?window=widget`).
-      (function () {
-        try {
-          var label = new URLSearchParams(window.location.search).get('window');
-          var w = window.innerWidth;
-          var h = window.innerHeight;
-          var small = w > 0 && h > 0 && w <= 480 && h <= 480;
-          if (label === 'widget' || (label === null && small)) {
-            document.documentElement.classList.add('dex-widget-boot');
-          }
-        } catch (e) {
-          /* boot styling must never break the app */
-        }
-      })();
-    </script>
+    <script src="/boot.js"></script>
   </head>
   <body class="bg-transparent text-[#c5c6c7] font-sans antialiased select-none overflow-hidden h-screen w-screen">
     <div id="root" class="h-full w-full"></div>

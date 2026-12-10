@@ -148,8 +148,12 @@ test('index.html paints the pet stand-in before the JS bundle can boot', () => {
   assert.match(html, /html\.dex-widget-boot/);
   assert.match(html, /<img[^>]*src="\/dex-boot-cat\.gif"/);
 
-  // The gate runs in <head>, before the body/module script is parsed.
-  const gateIndex = html.indexOf("classList.add('dex-widget-boot')");
+  // The gate runs from an external head script (CSP: no inline scripts),
+  // before the body/module script is parsed.
+  const boot = readFileSync('public/boot.js', 'utf8');
+  assert.match(html, /<script src="\/boot\.js"><\/script>/);
+  assert.match(boot, /classList\.add\('dex-widget-boot'\)/);
+  const gateIndex = html.indexOf('/boot.js');
   const markupIndex = html.indexOf('id="dex-boot-pet"');
   const moduleIndex = html.indexOf('/src/main.tsx');
   assert.ok(gateIndex > 0 && gateIndex < markupIndex, 'boot gate must run before the stand-in markup');
