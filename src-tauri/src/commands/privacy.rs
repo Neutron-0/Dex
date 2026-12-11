@@ -68,16 +68,35 @@ fn dex_data_dir() -> std::path::PathBuf {
 }
 
 /// Redact credentials from a serialized settings value before export.
+/// Walks nested objects/arrays: per-provider keys live under
+/// `providers.<id>.api_key`, which the old top-level-only pass leaked.
 fn redact_settings(raw: &str) -> String {
-    match serde_json::from_str::<serde_json::Value>(raw) {
-        Ok(mut value) => {
-            if let Some(obj) = value.as_object_mut() {
-                for key in ["api_key", "laya_api_key", "vision_api_key", "stt_api_key"] {
-                    if obj.contains_key(key) {
-                        obj.insert(key.to_string(), serde_json::Value::String("<redacted>".into()));
+    fn redact_value(v: &mut serde_json::Value) {
+        match v {
+            serde_json::Value::Object(map) => {
+                for (key, val) in map.iter_mut() {
+                    if matches!(
+                        key.as_str(),
+                        "api_key" | "laya_api_key" | "vision_api_key" | "stt_api_key"
+                    ) {
+                        *val = serde_json::Value::String("<redacted>".into());
+                    } else {
+                        redact_value(val);
                     }
                 }
             }
+            serde_json::Value::Array(items) => {
+                for item in items.iter_mut() {
+                    redact_value(item);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    match serde_json::from_str::<serde_json::Value>(raw) {
+        Ok(mut value) => {
+            redact_value(&mut value);
             serde_json::to_string_pretty(&value).unwrap_or_else(|_| raw.to_string())
         }
         Err(_) => raw.to_string(),
@@ -117,10 +136,13 @@ pub async fn export_user_data(destination: Option<String>) -> Result<String, Str
         std::fs::write(dir.join("settings.json"), "{}").map_err(|e| e.to_string())?;
     }
 
+    let gate = crate::privacy::PrivacyGate::shared();
     let history = serde_json::json!({
         "exported_at": snapshot.exported_at,
         "executions": snapshot.executions,
-        "memories": snapshot.memories.iter().map(|(k, v)| serde_json::json!({ "key": k, "value": v })).collect::<Vec<_>>(),
+        // Memory values are user facts that may contain pasted secrets;
+        // run them through the redactor like every other egress path.
+        "memories": snapshot.memories.iter().map(|(k, v)| serde_json::json!({ "key": k, "value": gate.sanitize_text(v) })).collect::<Vec<_>>(),
         "state": other_kv,
     });
     std::fs::write(

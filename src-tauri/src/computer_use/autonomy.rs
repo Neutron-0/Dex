@@ -139,12 +139,25 @@ impl AutonomyPolicy {
             // Tier 1: Reversible desktop/browser/memory interaction
             "focus_window"
             | "snap_window"
-            | "launch_app"
             | "scroll_mouse"
             | "click_som_number"
             | "browser_tabs"
             | "remember"
             | "voice_text_edit" => AutonomyTier::Tier1ReversibleInteraction,
+
+            // Launching by friendly alias is Tier1; launching an explicit
+            // path or protocol handler is arbitrary code execution -> Tier3.
+            "launch_app" => {
+                let name = ["app_name", "app", "name", "application"]
+                    .iter()
+                    .find_map(|k| args.get(*k).and_then(|v| v.as_str()))
+                    .unwrap_or("");
+                if name.contains('\\') || name.contains('/') || name.contains(':') {
+                    AutonomyTier::Tier3ExternallyConsequential
+                } else {
+                    AutonomyTier::Tier1ReversibleInteraction
+                }
+            }
 
             "browser_actuate" => {
                 let action_type = args

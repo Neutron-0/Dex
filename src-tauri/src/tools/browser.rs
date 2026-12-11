@@ -149,6 +149,14 @@ impl Tool for BrowserActuateTool {
         ToolCategory::Web
     }
 
+    fn requires_approval(&self, args: &serde_json::Value) -> bool {
+        // Click/type/navigate can exfiltrate or submit forms when driven by
+        // prompt-injected observations; evaluate runs arbitrary JS in the
+        // page origin. Scroll stays autonomous (read-only).
+        let action_type = args.get("action_type").and_then(|v| v.as_str()).unwrap_or("");
+        matches!(action_type, "click" | "type" | "navigate" | "evaluate")
+    }
+
     fn input_schema(&self) -> serde_json::Value {
         json!({
             "type": "object",

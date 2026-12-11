@@ -277,6 +277,49 @@ pub async fn fetch_url(url: &str) -> Result<String, String> {
         return Err("Invalid URL: only http:// and https:// URLs are supported".to_string());
     }
 
+    // SSRF guard: never fetch loopback/private/link-local targets. A
+    // prompt-injected goal used fetch_url to probe local services
+    // (Ollama, routers, cloud metadata 169.254.169.254) and exfiltrate
+    // responses through the LLM. Local dev servers are out of scope for
+    // the *web fetch* tool by design.
+    {
+        let after_scheme = clean_url.split_once("://").map(|(_, rest)| rest).unwrap_or(clean_url);
+        let host_part = after_scheme.rsplit('@').next().unwrap_or(after_scheme);
+        let host = if let Some(rest) = host_part.strip_prefix('[') {
+            rest.split(']').next().unwrap_or(rest)
+        } else {
+            host_part.split(['/', ':', '?', '#']).next().unwrap_or("")
+        };
+        let host_l = host.to_ascii_lowercase();
+        let blocked_name = host_l == "localhost" || host_l.ends_with(".localhost") || host_l.ends_with(".local");
+        let blocked_ip = host_l
+            .parse::<std::net::IpAddr>()
+            .map(|ip| match ip {
+                std::net::IpAddr::V4(v4) => {
+                    v4.is_loopback()
+                        || v4.is_private()
+                        || v4.is_link_local()
+                        || v4.is_unspecified()
+                        || v4.is_multicast()
+                        || v4.is_broadcast()
+                }
+                std::net::IpAddr::V6(v6) => {
+                    v6.is_loopback()
+                        || v6.is_unspecified()
+                        || v6.is_multicast()
+                        // fe80::/10 link-local + fc00::/7 unique-local
+                        || (v6.segments()[0] & 0xffc0) == 0xfe80
+                        || (v6.segments()[0] & 0xfe00) == 0xfc00
+                }
+            })
+            .unwrap_or(false);
+        if blocked_name || blocked_ip {
+            return Err(format!(
+                "Blocked: fetch_url may not target private/loopback address '{host}'"
+            ));
+        }
+    }
+
     let gate = crate::privacy::PrivacyGate::shared();
     gate.validate_egress(clean_url, clean_url)
         .map_err(|e| format!("Privacy policy blocked web request: {e}"))?;
@@ -306,6 +349,11 @@ pub async fn fetch_url(url: &str) -> Result<String, String> {
 /// Autonomous Deep Research Loop
 pub async fn deep_research_topic(topic: &str) -> Result<DeepResearchResult, String> {
     let start_time = Instant::now();
+    // Same egress gate as web_search: previously deep_research sent the
+    // topic to search engines even in strict local-only mode.
+    crate::privacy::PrivacyGate::shared()
+        .validate_egress(topic, "https://html.duckduckgo.com")
+        .map_err(|e| format!("Privacy policy blocked deep research: {e}"))?;
     let search_results = search_multi_engine(topic).await;
 
     // Collect top sources

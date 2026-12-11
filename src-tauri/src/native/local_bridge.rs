@@ -22,7 +22,14 @@ fn get_or_create_bridge_token() -> String {
         if path.exists() {
             if let Ok(tok) = std::fs::read_to_string(&path) {
                 let trimmed = tok.trim().to_string();
-                if trimmed.len() >= 16 {
+                // Only adopt a pre-existing token that matches the exact
+                // generated format (dex_ + 32 hex chars, from a UUID).
+                // Previously ANY string >= 16 chars was accepted, so a
+                // planted known token was adopted permanently.
+                let valid_format = trimmed.len() == 36
+                    && trimmed.starts_with("dex_")
+                    && trimmed[4..].chars().all(|c| c.is_ascii_hexdigit());
+                if valid_format {
                     return trimmed;
                 }
             }
@@ -71,7 +78,18 @@ impl LocalBridgeServer {
                         }
                     };
 
-                    while let Ok((mut socket, _)) = listener.accept().await {
+                    loop {
+                        // Survive transient accept errors: previously the
+                        // `while let Ok(...)` loop exited permanently on the
+                        // first error and the bridge died silently.
+                        let (mut socket, _) = match listener.accept().await {
+                            Ok(pair) => pair,
+                            Err(e) => {
+                                log::warn!(target: "bridge", "accept error (continuing): {e}");
+                                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                                continue;
+                            }
+                        };
                         let runtime = self.runtime.clone();
                         let token = self.auth_token.clone();
                         tokio::spawn(async move {
@@ -166,8 +184,56 @@ impl LocalBridgeServer {
                     }
                 });
             })
-            .expect("Failed to spawn dex-local-bridge thread");
+            .map_err(|e| {
+                log::error!(target: "bridge", "Failed to spawn dex-local-bridge thread: {e} (bridge disabled, app continues)")
+            })
+            .ok();
     }
+}
+
+/// Extract the host from a URI authority (strips userinfo, port, brackets).
+fn authority_host(authority: &str) -> &str {
+    let authority = authority.rsplit('@').next().unwrap_or(authority);
+    if let Some(rest) = authority.strip_prefix('[') {
+        // IPv6 literal: [::1]:port
+        return rest.split(']').next().unwrap_or(rest);
+    }
+    authority.split(['/', ':', '?', '#']).next().unwrap_or("")
+}
+
+/// Exact-host check for bridge Origin / Host validation. A prefix check
+/// previously accepted `http://localhost.evil.com` as a trusted origin.
+fn bridge_host_allowed(host: &str) -> bool {
+    matches!(
+        host.to_ascii_lowercase().as_str(),
+        "localhost" | "127.0.0.1" | "::1" | "tauri.localhost"
+    )
+}
+
+fn bridge_origin_allowed(origin: &str) -> bool {
+    let Some((scheme, authority)) = origin.split_once("://") else {
+        return false;
+    };
+    if !matches!(
+        scheme.to_ascii_lowercase().as_str(),
+        "http" | "https" | "tauri"
+    ) {
+        return false;
+    }
+    bridge_host_allowed(authority_host(authority))
+}
+
+/// Constant-time-ish string equality (no early exit on mismatch position).
+fn secrets_equal(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    let mut diff = (a.len() ^ b.len()) as u32;
+    let max = a.len().max(b.len());
+    for i in 0..max {
+        let x = if i < a.len() { a[i] } else { 0 };
+        let y = if i < b.len() { b[i] } else { 0 };
+        diff |= (x ^ y) as u32;
+    }
+    diff == 0
 }
 
 async fn handle_request(
@@ -192,6 +258,7 @@ async fn handle_request(
     // Parse HTTP headers
     let mut origin: Option<String> = None;
     let mut auth_header: Option<String> = None;
+    let mut host_header: Option<String> = None;
 
     for line in lines {
         if line.is_empty() || line == "\r" {
@@ -204,19 +271,27 @@ async fn handle_request(
                 origin = Some(val);
             } else if key == "authorization" || key == "x-dex-auth" {
                 auth_header = Some(val);
+            } else if key == "host" {
+                host_header = Some(val);
             }
         }
     }
 
-    // Validate origin: only trusted local/Tauri origins are accepted
+    // Host validation (anti DNS-rebinding): when present, the Host must be
+    // a loopback name. Browsers always send Host; direct local clients do too.
+    if let Some(ref h) = host_header {
+        if !bridge_host_allowed(authority_host(h)) {
+            return (
+                "403 Forbidden",
+                None,
+                json!({"error": "Untrusted Host header"}).to_string(),
+            );
+        }
+    }
+
+    // Validate origin: exact host allowlist (no prefix matching)
     let allowed_origin = if let Some(ref o) = origin {
-        let o_lower = o.to_ascii_lowercase();
-        if o_lower.starts_with("http://localhost")
-            || o_lower.starts_with("http://127.0.0.1")
-            || o_lower.starts_with("tauri://")
-            || o_lower.starts_with("https://tauri.")
-            || o_lower.starts_with("http://tauri.")
-        {
+        if bridge_origin_allowed(o) {
             Some(o.clone())
         } else {
             return (
@@ -241,7 +316,7 @@ async fn handle_request(
             } else {
                 auth.trim()
             };
-            provided == expected_token
+            secrets_equal(provided, expected_token)
         } else {
             false
         };
@@ -251,7 +326,7 @@ async fn handle_request(
                 "401 Unauthorized",
                 allowed_origin,
                 json!({
-                    "error": "Unauthorized: missing or invalid token. Provide 'X-Dex-Auth: <token>' or 'Authorization: Bearer <token>' header. Find your bridge token in AppData/Dex/bridge.token."
+                    "error": "Unauthorized: missing or invalid token. Provide 'X-Dex-Auth: <token>' or 'Authorization: Bearer <token>' header."
                 }).to_string(),
             );
         }
@@ -293,6 +368,21 @@ async fn handle_request(
         }
 
         ("GET", "/api/screenshot") => {
+            // Privacy gate: bridge screenshots must honor the same
+            // screen-capture toggle as in-app screenshot tools.
+            let gate_err = crate::privacy::PrivacyGate::shared()
+                .check_access(&crate::privacy::ContextRequest::new(
+                    crate::privacy::SignalType::ScreenCapture,
+                    crate::privacy::PurposeTag::DirectTool,
+                ))
+                .err()
+                .map(|e| e.to_string());
+            if let Some(e) = gate_err {
+                (
+                    "403 Forbidden",
+                    json!({"error": format!("Screen capture blocked by privacy policy: {e}")}).to_string(),
+                )
+            } else {
             match crate::native::screen_capture::capture_active_window_jpeg_base64() {
                 Ok((b64, len, x, y, w, h)) => (
                     "200 OK",
@@ -303,6 +393,7 @@ async fn handle_request(
                     }).to_string(),
                 ),
                 Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+            }
             }
         }
 

@@ -16,6 +16,15 @@ impl Tool for TakeScreenshotTool {
         json!({ "type": "object", "properties": {} })
     }
     async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        // Privacy gate: screenshots capture passwords, banking, messages.
+        // The policy toggle (default off) must be honored here — Tier0
+        // autonomous execution previously bypassed pin.shutter entirely.
+        crate::privacy::PrivacyGate::shared()
+            .check_access(&crate::privacy::ContextRequest::new(
+                crate::privacy::SignalType::ScreenCapture,
+                crate::privacy::PurposeTag::DirectTool,
+            ))
+            .map_err(|e| ToolError::PermissionDenied(format!("Screen capture blocked by privacy policy: {e}")))?;
         let (b64, len) = screen_capture::capture_screen_base64().map_err(ToolError::ExecutionFailed)?;
         let summary = format!("Screenshot captured ({} KB)", len / 1024);
         let ref_key = format!("screenshot_{}", chrono::Utc::now().timestamp_millis());

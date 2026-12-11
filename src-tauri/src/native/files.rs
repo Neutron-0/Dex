@@ -11,8 +11,47 @@ pub struct FileEntry {
     pub size_bytes: u64,
 }
 
+/// Paths the read_file tool must never expose to the model, even though it
+/// is nominally a local tool: a prompt-injected goal should not harvest
+/// credentials, Dex's own bridge token, or browser secret stores.
+fn is_sensitive_path(p: &Path) -> bool {
+    let lower = p.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
+    let segments: Vec<&str> = lower.split('\\').collect();
+    let file_name = segments.last().copied().unwrap_or("");
+
+    const DENY_NAMES: &[&str] = &[
+        "bridge.token",
+        "dex.db",
+        "id_rsa",
+        "id_ed25519",
+        "id_ecdsa",
+        "id_dsa",
+        "login data",
+        "cookies",
+        "credentials",
+        ".credentials.json",
+    ];
+    if DENY_NAMES.contains(&file_name) {
+        return true;
+    }
+    if file_name.ends_with(".pem")
+        || file_name.ends_with(".key")
+        || file_name.ends_with(".pfx")
+        || file_name.ends_with(".p12")
+        || file_name.ends_with(".keystore")
+    {
+        return true;
+    }
+    const DENY_SEGMENTS: &[&str] = &[".ssh", ".aws", ".gnupg", ".azure", ".config\\gcloud"];
+    segments.iter().any(|s| DENY_SEGMENTS.contains(s))
+        || DENY_SEGMENTS.iter().any(|d| lower.contains(d))
+}
+
 pub fn read_file(path: &str) -> Result<String, String> {
     let p = Path::new(path);
+    if is_sensitive_path(p) {
+        return Err(format!("Access to sensitive path '{path}' is blocked by policy"));
+    }
     if !p.exists() {
         return Err(format!("File '{path}' does not exist"));
     }

@@ -89,6 +89,14 @@ impl VlmPerceptionEngine {
         }
 
         // 3. Path C: Real Vision-Language Model (VLM) Visual Grounding
+        // Privacy gate: VLM grounding ships pixels to a (possibly cloud)
+        // vision model — honor the screen-capture toggle.
+        crate::privacy::PrivacyGate::shared()
+            .check_access(&crate::privacy::ContextRequest::new(
+                crate::privacy::SignalType::ScreenCapture,
+                crate::privacy::PurposeTag::AgentObservation,
+            ))
+            .map_err(|e| format!("Screen capture blocked by privacy policy: {e}"))?;
         let (b64_jpeg, _bytes, win_left, win_top, win_width, win_height) =
             screen_capture::capture_active_window_jpeg_base64()
                 .map_err(|e| format!("Failed to capture active window: {e}"))?;
@@ -156,7 +164,14 @@ impl VlmPerceptionEngine {
             badges.len()
         );
 
-        if let Ok((b64_jpeg, _, _, _, _, _)) = screen_capture::capture_active_window_jpeg_base64() {
+        let screen_allowed = crate::privacy::PrivacyGate::shared()
+            .check_access(&crate::privacy::ContextRequest::new(
+                crate::privacy::SignalType::ScreenCapture,
+                crate::privacy::PurposeTag::AgentObservation,
+            ))
+            .is_ok();
+        if screen_allowed {
+            if let Ok((b64_jpeg, _, _, _, _, _)) = screen_capture::capture_active_window_jpeg_base64() {
             let llm = LlmClient::from_settings();
             if llm.is_configured() {
                 let prompt = "Provide a concise 1-2 sentence description of what application and content is currently visible on this desktop screen.";
@@ -166,6 +181,7 @@ impl VlmPerceptionEngine {
                         desc = clean;
                     }
                 }
+            }
             }
         }
 

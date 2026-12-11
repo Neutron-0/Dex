@@ -358,7 +358,25 @@ impl SkillManager {
 
                                 if let Some(ref ep) = entry_point {
                                     let candidate = path.join(ep);
-                                    if candidate.exists() {
+                                    // Containment: entry points must be
+                                    // relative and resolve inside the skill
+                                    // directory (reject ../ and absolutes).
+                                    let ep_path = std::path::Path::new(ep);
+                                    let no_escape = ep_path.is_relative()
+                                        && !ep_path.components().any(|c| {
+                                            matches!(
+                                                c,
+                                                std::path::Component::ParentDir
+                                                    | std::path::Component::RootDir
+                                                    | std::path::Component::Prefix(_)
+                                            )
+                                        });
+                                    let within_skill_dir = no_escape
+                                        && matches!(
+                                            (candidate.canonicalize(), path.canonicalize()),
+                                            (Ok(c), Ok(base)) if c.starts_with(&base)
+                                        );
+                                    if within_skill_dir && candidate.exists() {
                                         resolved_script = candidate.to_string_lossy().to_string();
                                         if ep.ends_with(".js") {
                                             script_type = "javascript".to_string();

@@ -8,7 +8,13 @@ use super::types::DataSensitivity;
 pub struct SecretRedactor;
 
 fn is_secret_token(clean: &str) -> bool {
-    (clean.starts_with("sk-") && clean.len() >= 20)
+    // JWT: base64url header almost always starts with eyJ and the token has
+    // three dot-separated segments.
+    let is_jwt = clean.starts_with("eyJ")
+        && clean.len() >= 30
+        && clean.matches('.').count() >= 2;
+    is_jwt
+        || (clean.starts_with("sk-") && clean.len() >= 20)
         || (clean.starts_with("sk-ant-") && clean.len() >= 20)
         || (clean.starts_with("gsk_") && clean.len() >= 20)
         || (clean.starts_with("ghp_") && clean.len() >= 20)

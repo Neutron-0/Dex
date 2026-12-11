@@ -156,6 +156,15 @@ impl Tool for ComputerTool {
         ToolCategory::System
     }
 
+    fn requires_approval(&self, args: &serde_json::Value) -> bool {
+        // Input actuation (clicks/typing/keys/drag) must not run
+        // autonomously off the back of untrusted observations; only pure
+        // observation actions (screenshot — privacy-gated separately — and
+        // wait) are approval-free.
+        let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+        !matches!(action, "screenshot" | "wait")
+    }
+
     fn input_schema(&self) -> serde_json::Value {
         json!({
             "type": "object",
@@ -262,6 +271,12 @@ impl Tool for ComputerTool {
 
         match action {
             "screenshot" => {
+                crate::privacy::PrivacyGate::shared()
+                    .check_access(&crate::privacy::ContextRequest::new(
+                        crate::privacy::SignalType::ScreenCapture,
+                        crate::privacy::PurposeTag::DirectTool,
+                    ))
+                    .map_err(|e| ToolError::PermissionDenied(format!("Screen capture blocked by privacy policy: {e}")))?;
                 let (b64, len) = screen_capture::capture_screen_base64().map_err(ToolError::ExecutionFailed)?;
                 let hash = Self::compute_image_hash(b64.as_bytes());
 

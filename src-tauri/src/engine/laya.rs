@@ -260,33 +260,10 @@ impl LayaEngine {
         None
     }
 
-    /// Calibrated risk scoring for destructive or sensitive tool invocations
-    pub async fn score_tool_risk(&self, tool_name: &str, tool_args: &str) -> f32 {
-        let mut state = HashMap::new();
-        state.insert("tool_name".to_string(), tool_name.to_string());
-        state.insert("tool_args".to_string(), tool_args.to_string());
-
-        let mut questions = HashMap::new();
-        questions.insert(
-            "risk_score".to_string(),
-            LayaQuestion::Score {
-                instructions: "Rate the security risk of executing this tool action from 1 (completely safe) to 5 (dangerous destructive OS/file operation)".to_string(),
-                min: 1,
-                max: 5,
-                scale_description: Some("1=read-only/safe, 3=moderate mutation, 5=dangerous deletion/shell exec".to_string()),
-            },
-        );
-
-        let predictions = self.decide(state, questions).await;
-        if let Some(pred) = predictions.get("risk_score") {
-            if let Some(score) = pred.expected_score {
-                // Normalize 1..5 to 0.0..1.0
-                return ((score - 1.0) / 4.0).clamp(0.0, 1.0);
-            }
-        }
-
-        0.0
-    }
+    // NOTE: a previous `score_tool_risk` LLM scorer was removed — it had
+    // zero callers (approval gating is deterministic: tool policy +
+    // autonomy tiers) and its failure default of 0.0 (safe) made wiring it
+    // as a gate dangerous. Risk decisions must stay deterministic.
 
     /// Calibrated task intensity evaluation for model routing
     pub async fn evaluate_task_intensity(&self, prompt: &str) -> (bool, f32) {
@@ -365,7 +342,13 @@ impl LayaEngine {
                     let tool_name = state.get("tool_name").cloned().unwrap_or_default();
                     let tool_args = state.get("tool_args").cloned().unwrap_or_default().to_lowercase();
 
-                    let score: f32 = if tool_name == "execute_terminal" {
+                    let score: f32 = if matches!(
+                        tool_name.as_str(),
+                        "execute_terminal_command"
+                            | "terminal_create_session"
+                            | "terminal_send_input"
+                            | "execute_skill"
+                    ) {
                         if tool_args.contains("rm ") || tool_args.contains("remove-item") || tool_args.contains("del ") || tool_args.contains("format ") {
                             5.0
                         } else {
