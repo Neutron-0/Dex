@@ -61,6 +61,7 @@ jobs:
           echo "Version: $version"
 
       - name: Materialize signing secrets (if present)
+        id: secrets
         shell: pwsh
         env:
           UPDATER_KEY_CONTENT: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_CONTENT }}
@@ -70,9 +71,11 @@ jobs:
             $keyPath = Join-Path $env:RUNNER_TEMP 'dex-updater.key'
             Set-Content -Path $keyPath -Value $env:UPDATER_KEY_CONTENT -NoNewline
             echo "TAURI_SIGNING_PRIVATE_KEY=$keyPath" >> $env:GITHUB_ENV
+            echo "has_updater_key=true" >> $env:GITHUB_OUTPUT
             echo "Updater signing key materialized."
           } else {
-            echo "No updater signing secret configured; updater artifacts will be unsigned (latest.json signature empty)."
+            echo "has_updater_key=false" >> $env:GITHUB_OUTPUT
+            echo "::warning::No updater signing secret configured; updater artifacts will be disabled for this build."
           }
           if ($env:AZURE_METADATA_CONTENT) {
             $metaPath = Join-Path $env:RUNNER_TEMP 'azure-metadata.json'
@@ -80,6 +83,16 @@ jobs:
             echo "DEX_SIGN_AZURE_METADATA=$metaPath" >> $env:GITHUB_ENV
             echo "Azure Artifact Signing metadata materialized."
           }
+
+      - name: Disable updater artifacts when no signing key (CI only)
+        if: steps.secrets.outputs.has_updater_key != 'true'
+        shell: pwsh
+        run: |
+          $confPath = 'src-tauri/tauri.conf.json'
+          $conf = Get-Content $confPath -Raw | ConvertFrom-Json
+          $conf.bundle.createUpdaterArtifacts = $false
+          $conf | ConvertTo-Json -Depth 20 | Set-Content $confPath -Encoding utf8
+          echo "createUpdaterArtifacts=false (no updater signing key in secrets)"
 
       - name: Build, sign, bundle and stage release
         shell: pwsh
@@ -92,8 +105,13 @@ jobs:
           path: dist/releases/${{ env.VERSION }}/*
           if-no-files-found: error
 
+      - name: Warn when publishing is requested without updater signing
+        if: (github.ref_type == 'tag' || inputs.publish) && steps.secrets.outputs.has_updater_key != 'true'
+        shell: pwsh
+        run: echo "::warning::Publish requested but no TAURI_SIGNING_PRIVATE_KEY_CONTENT secret is configured; skipping GitHub release publish (artifacts are attached to this workflow run). Add the updater key secret to enable publishing with a valid latest.json."
+
       - name: Publish GitHub release
-        if: github.ref_type == 'tag' || inputs.publish
+        if: (github.ref_type == 'tag' || inputs.publish) && steps.secrets.outputs.has_updater_key == 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

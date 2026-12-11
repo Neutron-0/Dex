@@ -43,6 +43,14 @@ if (-not $env:TAURI_SIGNING_PRIVATE_KEY) {
 }
 
 if (-not $SkipBuild) {
+    # Fail fast (before a 15-minute build) if updater artifacts are enabled
+    # but no signing key is available: the bundler errors only at the very
+    # end, after producing bundles, with a cryptic message.
+    $confForCheck = Get-Content (Join-Path $repoRoot 'src-tauri\tauri.conf.json') -Raw | ConvertFrom-Json
+    if ($confForCheck.bundle.createUpdaterArtifacts -eq $true -and -not $env:TAURI_SIGNING_PRIVATE_KEY) {
+        throw "[release] bundle.createUpdaterArtifacts is enabled but TAURI_SIGNING_PRIVATE_KEY is not set (and no default key at ~/.tauri/dex-updater.key). Set the updater key env/secret, or set createUpdaterArtifacts=false for a build without updater artifacts."
+    }
+
     # Keep memory bounded on 8-16 GB machines (clippy/rustc are memory hungry).
     if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '2' }
     Write-Host "[release] building $tag"
