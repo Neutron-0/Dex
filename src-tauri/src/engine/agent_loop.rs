@@ -317,7 +317,6 @@ impl AgentTurnLoop {
                             dependency_type: DependencyType::ControlFlow,
                         });
                     }
-                    last_step_id = Some(step.id.clone());
                     execution.steps.push(step);
                     if let Some(ref active_map) = self.active_executions {
                         let mut active = active_map.write().await;
