@@ -266,7 +266,7 @@ impl Tool for MultiAppOrchestratorTool {
 
                 // 3. Switch to ChatGPT (either browser tab or app)
                 let cdp = CdpClient::default();
-                let mut submitted = false;
+                let submitted = false;
                 if cdp.is_available().await {
                     if let Ok(Some(tab)) = cdp.find_tab("chatgpt").await {
                         // Only count as switched on checked success; a failed
@@ -281,7 +281,6 @@ impl Tool for MultiAppOrchestratorTool {
                                             cdp.click_element(&ws_url, "button[data-testid='send-button'], button[aria-label='Send prompt']")
                                                 .await
                                                 .map_err(|e| ToolError::ExecutionFailed(format!("Prompt filled but send-button click failed: {e}")))?;
-                                            submitted = true;
                                             return Ok(ToolOutput::with_data(
                                                 "Successfully submitted error from Antigravity to active ChatGPT session",
                                                 json!({

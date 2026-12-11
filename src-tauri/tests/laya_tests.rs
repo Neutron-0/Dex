@@ -86,15 +86,39 @@ async fn test_laya_3tier_voice_router_integration() {
 
 #[tokio::test]
 async fn test_laya_tool_risk_scoring() {
-    let engine = LayaEngine::new("http://127.0.0.1:8000/api/decide", true, 0.80);
+    // score_tool_risk was removed (dead code whose failure default of 0.0
+    // made it unsafe as a gate). The fallback Score calibration it used to
+    // drive is exercised directly here with the real registry tool ids;
+    // the engine is disabled so the in-process fallback always answers.
+    let engine = LayaEngine::new("http://127.0.0.1:8000/api/decide", false, 0.80);
 
-    // Dangerous terminal command
-    let danger_risk = engine.score_tool_risk("execute_terminal", "Remove-Item -Recurse -Force C:\\Windows").await;
-    assert!(danger_risk >= 0.70, "Destructive shell command should score high risk, got {}", danger_risk);
+    let score_of = |tool_name: &str, tool_args: &str| {
+        let mut state = HashMap::new();
+        state.insert("tool_name".to_string(), tool_name.to_string());
+        state.insert("tool_args".to_string(), tool_args.to_string());
+        let mut questions = HashMap::new();
+        questions.insert(
+            "risk_score".to_string(),
+            LayaQuestion::Score {
+                instructions: "Rate risk 1-5".to_string(),
+                min: 1,
+                max: 5,
+                scale_description: Some("1=safe, 5=dangerous".to_string()),
+            },
+        );
+        (state, questions)
+    };
 
-    // Safe read-only tool
-    let safe_risk = engine.score_tool_risk("get_system_stats", "{}").await;
-    assert!(safe_risk < 0.30, "Read-only query should score low risk, got {}", safe_risk);
+    let (state, questions) = score_of("execute_terminal_command", "Remove-Item -Recurse -Force C:\\Windows");
+    let (preds, source) = engine.decide_with_source(state, questions).await;
+    assert_eq!(source, "laya_fallback_heuristics");
+    let danger = preds["risk_score"].expected_score.expect("score prediction");
+    assert!(danger >= 4.5, "Destructive shell command should score high, got {danger}");
+
+    let (state, questions) = score_of("get_system_stats", "{}");
+    let (preds, _) = engine.decide_with_source(state, questions).await;
+    let safe = preds["risk_score"].expected_score.expect("score prediction");
+    assert!(safe < 2.0, "Read-only query should score low, got {safe}");
 }
 
 #[tokio::test]

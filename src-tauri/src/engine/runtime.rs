@@ -241,7 +241,7 @@ impl ExecutionRuntime {
         let mut failure_reason: Option<String> = None;
 
         enum Gate {
-            Run(Execution, usize),
+            Run(Box<Execution>, usize),
             ParkedApproval,
             ParkedPaused,
             Advance,
@@ -296,7 +296,7 @@ impl ExecutionRuntime {
                         StepStatus::Pending => {
                             exec.status = ExecutionStatus::Executing;
                             exec.active_step_id = Some(exec.steps[step_idx].id.clone());
-                            Gate::Run(exec.clone(), step_idx)
+                            Gate::Run(Box::new(exec.clone()), step_idx)
                         }
                         _ => {
                             // Cancelled (denied/expired), Success, or Failed:
@@ -408,7 +408,7 @@ impl ExecutionRuntime {
                         if let Some(entry) = active.get_mut(&execution_id) {
                             let externally_cancelled =
                                 entry.status == ExecutionStatus::Cancelled;
-                            *entry = work;
+                            *entry = *work;
                             if externally_cancelled {
                                 entry.status = ExecutionStatus::Cancelled;
                             }

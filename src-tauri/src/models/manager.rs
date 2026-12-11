@@ -7,13 +7,16 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
+/// (percent, bytes_downloaded, total_bytes) per in-flight model download.
+type DownloadProgressMap = Arc<Mutex<HashMap<String, (f32, u64, u64)>>>;
+
 pub struct ModelManager {
     models_dir: PathBuf,
     active_model_id: RwLock<String>,
     active_downloads: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
     /// Last reported (percent, bytes_downloaded, total_bytes) per model id,
     /// so list_models reflects real progress instead of a fabricated 50%.
-    download_progress: Arc<Mutex<HashMap<String, (f32, u64, u64)>>>,
+    download_progress: DownloadProgressMap,
 }
 
 impl Default for ModelManager {

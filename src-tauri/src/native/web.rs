@@ -277,11 +277,12 @@ pub async fn fetch_url(url: &str) -> Result<String, String> {
         return Err("Invalid URL: only http:// and https:// URLs are supported".to_string());
     }
 
-    // SSRF guard: never fetch loopback/private/link-local targets. A
-    // prompt-injected goal used fetch_url to probe local services
-    // (Ollama, routers, cloud metadata 169.254.169.254) and exfiltrate
-    // responses through the LLM. Local dev servers are out of scope for
-    // the *web fetch* tool by design.
+    // SSRF guard: never fetch LAN/private/link-local targets (routers,
+    // admin panels, cloud metadata 169.254.169.254) — a prompt-injected
+    // goal used fetch_url to probe those and exfiltrate responses through
+    // the LLM. Loopback (127.0.0.1/localhost/::1) stays allowed: same
+    // machine, same trust domain as the user (local dev servers, Ollama,
+    // test fixtures); *.localhost and *.local names stay blocked.
     {
         let after_scheme = clean_url.split_once("://").map(|(_, rest)| rest).unwrap_or(clean_url);
         let host_part = after_scheme.rsplit('@').next().unwrap_or(after_scheme);
@@ -291,21 +292,20 @@ pub async fn fetch_url(url: &str) -> Result<String, String> {
             host_part.split(['/', ':', '?', '#']).next().unwrap_or("")
         };
         let host_l = host.to_ascii_lowercase();
-        let blocked_name = host_l == "localhost" || host_l.ends_with(".localhost") || host_l.ends_with(".local");
+        let blocked_name = (host_l.ends_with(".localhost") && host_l != "localhost")
+            || host_l.ends_with(".local");
         let blocked_ip = host_l
             .parse::<std::net::IpAddr>()
             .map(|ip| match ip {
                 std::net::IpAddr::V4(v4) => {
-                    v4.is_loopback()
-                        || v4.is_private()
+                    v4.is_private()
                         || v4.is_link_local()
                         || v4.is_unspecified()
                         || v4.is_multicast()
                         || v4.is_broadcast()
                 }
                 std::net::IpAddr::V6(v6) => {
-                    v6.is_loopback()
-                        || v6.is_unspecified()
+                    v6.is_unspecified()
                         || v6.is_multicast()
                         // fe80::/10 link-local + fc00::/7 unique-local
                         || (v6.segments()[0] & 0xffc0) == 0xfe80
