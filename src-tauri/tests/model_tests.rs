@@ -1,9 +1,6 @@
 //! Automated Test Suite for Phase 9: Hands-Free & Local Model Management
 
 use dex_lib::models::{ModelCatalog, ModelCategory, ModelManager, ModelStatus};
-use dex_lib::voice::events::{DictationMode, VoiceSessionType};
-use dex_lib::voice::asr::vosk::VoskEngine;
-use dex_lib::voice::VoicePipeline;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -94,18 +91,4 @@ fn test_model_warmup_validation() {
     assert!(res_ok.is_ok());
 
     let _ = std::fs::remove_dir_all(&temp_dir);
-}
-
-#[test]
-fn test_continuous_listening_dictation_mode() {
-    let asr = Arc::new(VoskEngine::new(PathBuf::from("models/mock-model")));
-    let (mut pipeline, _rx) = VoicePipeline::new(asr, -45.0, 600);
-
-    let session_id = pipeline.start_session(DictationMode::Continuous, VoiceSessionType::Dictation);
-    assert!(session_id.is_ok());
-
-    let state = pipeline.get_state();
-    assert_eq!(state, dex_lib::voice::events::VoiceState::Listening);
-
-    pipeline.cancel_session();
 }

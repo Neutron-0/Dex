@@ -172,3 +172,26 @@ async fn test_voice_pipeline_state_and_cancel() {
     pipeline.cancel_session();
     assert_eq!(pipeline.get_state(), VoiceState::Idle);
 }
+
+/// Hardware-dependent: constructs a real VoicePipeline and starts an actual
+/// audio capture session. On machines/runners without an audio input device
+/// WASAPI init can hard-crash the process (access violation in the audio
+/// worker), so this is opt-in locally: `cargo test --test voice_tests -- --ignored`.
+#[test]
+#[ignore = "requires a real audio input device (WASAPI); crashes headless CI runners"]
+fn test_continuous_listening_dictation_mode() {
+    use dex_lib::voice::asr::vosk::VoskEngine;
+    use dex_lib::voice::events::{DictationMode, VoiceSessionType};
+    use std::path::PathBuf;
+
+    let asr = Arc::new(VoskEngine::new(PathBuf::from("models/mock-model")));
+    let (mut pipeline, _rx) = VoicePipeline::new(asr, -45.0, 600);
+
+    let session_id = pipeline.start_session(DictationMode::Continuous, VoiceSessionType::Dictation);
+    assert!(session_id.is_ok());
+
+    let state = pipeline.get_state();
+    assert_eq!(state, dex_lib::voice::events::VoiceState::Listening);
+
+    pipeline.cancel_session();
+}

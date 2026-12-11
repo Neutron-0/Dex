@@ -55,7 +55,11 @@ impl VoicePipeline {
         hangover_ms: u32,
     ) -> (Self, broadcast::Receiver<VoiceEvent>) {
         let (event_tx, rx) = broadcast::channel(128);
-        let recorder = AudioCaptureHandle::new(None).ok();
+        // Lazy recorder: don't probe/open the audio device (worker thread +
+        // WASAPI init) until the first session actually starts. Eager init
+        // crashed headless CI runners with no audio endpoint and slowed
+        // app startup for users who never dictate.
+        let recorder = None;
 
         let settings = crate::state::settings::load_settings();
         let laya_engine = Arc::new(crate::engine::LayaEngine::new(
