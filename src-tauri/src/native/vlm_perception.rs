@@ -126,7 +126,7 @@ impl VlmPerceptionEngine {
                 target_description
             );
 
-            if let Ok(resp) = llm.complete_vision(&prompt, &b64_jpeg).await {
+            if let Ok(resp) = llm.complete_vision(&prompt, b64_jpeg).await {
                 let trimmed = resp.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
                     if v.get("found").and_then(|f| f.as_bool()).unwrap_or(true) {
