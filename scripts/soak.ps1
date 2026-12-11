@@ -10,7 +10,9 @@
 #   powershell -File scripts/soak.ps1 -Hours 2 -IntervalSeconds 30
 #   powershell -File scripts/soak.ps1 -ExecutionEveryMinutes 30
 #
-# Output: dist/soak/soak-<timestamp>.csv plus a summary on exit.
+# Output: release-output/soak/soak-<timestamp>.csv plus a summary on exit.
+# (release-output/, not dist/: Vite empties dist/ on every frontend build,
+# which deleted soak samples mid-run in an earlier attempt.)
 # Exit code 1 when the process dies, memory grows monotonically beyond the
 # thresholds, or handles grow without bound.
 
@@ -28,7 +30,7 @@ if (-not (Test-Path $Exe)) {
     throw "Dex executable not found at $Exe. Build it first (npm run release) or pass -Exe."
 }
 
-$outDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'dist\soak'
+$outDir = Join-Path (Split-Path -Parent $PSScriptRoot) 'release-output\soak'
 New-Item -ItemType Directory -Force -Path $outDir | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $csv = Join-Path $outDir "soak-$stamp.csv"
