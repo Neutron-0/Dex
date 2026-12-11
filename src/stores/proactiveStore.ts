@@ -1,7 +1,7 @@
 //! Proactive Assistance & Pet Presence Zustand Store
 
 import { create } from 'zustand';
-import { safeInvoke, safeListen } from '../services/tauriBridge';
+import { safeInvoke, listenOwned } from '../services/tauriBridge';
 import type { PetPresenceState, ProactiveSuggestion } from '../types/proactive';
 
 // Latest-wins sequencing for suggestion polls, plus tombstones for
@@ -27,12 +27,12 @@ interface ProactiveStoreState {
 
 export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
   // Listen for pet state IPC updates from backend
-  void safeListen<PetPresenceState>('pet:state', (event) => {
+  void listenOwned<PetPresenceState>('proactive-store:pet-state', 'pet:state', (event) => {
     set({ petState: event.payload });
   });
 
   // Listen for real-time proactive suggestions IPC updates from backend
-  void safeListen<ProactiveSuggestion[]>('proactive:suggestions', (event) => {
+  void listenOwned<ProactiveSuggestion[]>('proactive-store:suggestions', 'proactive:suggestions', (event) => {
     if (event.payload) {
       set({
         suggestions: event.payload.filter((s) => !dismissedSuggestionIds.has(s.id)),

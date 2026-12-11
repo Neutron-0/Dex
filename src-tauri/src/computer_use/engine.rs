@@ -5,7 +5,6 @@
 //! - Automatic staleness detection & re-observation
 //! - Post-action verification (`VerificationSpec`)
 //! - Bounded recovery (`max_retries`) without infinite loops
-//! - Persistent `TaskCheckpoint` support via SQLite `Database::shared()`
 //! - Secret-redacted `ExecutionTraceEntry` observability
 
 use super::perception::{
@@ -13,7 +12,6 @@ use super::perception::{
 };
 use crate::native::{browser_bridge::{BrowserAction, BrowserBridge}, screen_capture, win32};
 use crate::privacy::{ContextRequest, PrivacyGate, PurposeTag, SignalType};
-use crate::storage::Database;
 use crate::tools::computer::ComputerTool;
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -104,15 +102,6 @@ pub struct ActionOutcome {
     pub trace: ExecutionTraceEntry,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct TaskCheckpoint {
-    pub task_id: String,
-    pub goal: String,
-    pub completed_step_ids: Vec<String>,
-    pub last_observation_id: Option<String>,
-    pub updated_at_ms: u64,
-}
-
 pub struct ComputerUseEngine {
     perception: Arc<UnifiedPerceptionEngine>,
 }
@@ -132,16 +121,6 @@ impl ComputerUseEngine {
 
     pub fn perception(&self) -> &UnifiedPerceptionEngine {
         &self.perception
-    }
-
-    /// Persist a task checkpoint for resumable long-running workflows.
-    pub fn save_checkpoint(checkpoint: &TaskCheckpoint) -> Result<(), String> {
-        let Some(db) = Database::shared() else {
-            return Ok(());
-        };
-        let key = format!("checkpoint:{}", checkpoint.task_id);
-        let json = serde_json::to_string(checkpoint).map_err(|e| e.to_string())?;
-        db.set_kv(&key, &json)
     }
 
     /// Execute a single closed-loop `OBSERVE -> ACT -> VERIFY -> RECOVER` cycle.

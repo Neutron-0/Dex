@@ -1,7 +1,7 @@
 //! Voice Store — Reactive Projection of Voice Subsystem State
 
 import { create } from 'zustand';
-import { safeInvoke, safeListen } from '../services/tauriBridge';
+import { safeInvoke, listenOwned } from '../services/tauriBridge';
 import type {
   DictationMode,
   LanguageProfile,
@@ -262,6 +262,6 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
 }));
 
 // Initialize Global Tauri Event Listener for Voice
-void safeListen<VoiceEvent>('voice:event', (event) => {
+void listenOwned<VoiceEvent>('voice-store:event', 'voice:event', (event) => {
   useVoiceStore.getState().handleVoiceEvent(event.payload);
 });

@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { Mic, MicOff, X, Sparkles, AlertCircle, Bot } from 'lucide-react';
 
@@ -13,7 +13,16 @@ export const DictationHUD: React.FC = () => {
     error,
     stopDictation,
     cancelDictation,
+    reset,
   } = useVoiceStore();
+
+  // Auto-dismiss terminal cancelled/error states instead of leaving the
+  // HUD up forever (reset() previously had no callers).
+  useEffect(() => {
+    if (state !== 'cancelled' && state !== 'error') return;
+    const t = setTimeout(() => reset(), 4000);
+    return () => clearTimeout(t);
+  }, [state, reset]);
 
   if (state === 'idle') {
     return null;

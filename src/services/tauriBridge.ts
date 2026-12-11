@@ -8,16 +8,20 @@ export const isTauri = (): boolean => {
   return typeof window !== 'undefined' && ('__TAURI_INTERNALS__' in window || '__TAURI__' in window);
 };
 
-// In-memory mock state for web browser dev testing
+// In-memory mock state for web browser dev testing.
+// Shapes MUST match the Rust serde contracts (types/execution.ts):
+// ExecutionSummary {id, goal, status, created_at_ms, duration_ms,
+// step_count, has_error} — enforced by a shape test in frontend.test.mts.
 let mockExecutionCounter = 1;
 const mockHistory = [
   {
     id: 'exec_demo_1',
     goal: 'Analyze workspace structure and check system health',
     status: 'completed' as const,
-    created_at_utc: new Date(Date.now() - 3600000).toISOString(),
-    total_steps: 3,
-    completed_steps: 3,
+    created_at_ms: Date.now() - 3600000,
+    duration_ms: 3200,
+    step_count: 3,
+    has_error: false,
   },
 ];
 
@@ -44,47 +48,69 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'get_execution': {
       const execId = (args.executionId as string) || 'exec_1';
+      const now = Date.now();
       return {
         id: execId,
+        created_at_ms: now - 3200,
+        updated_at_ms: now,
         goal: 'Analyze workspace and monitor system resources',
         status: 'completed',
-        current_step: 3,
+        current_plan: null,
+        plan_history: [],
+        active_step_id: null,
+        final_answer: 'All subsystems operational.',
+        error: null,
         steps: [
           {
-            step_id: 'step_1',
+            id: 'step_1',
             step_number: 1,
+            plan_version: 1,
             intent: 'Inspect system statistics and resource pressure',
-            tool_id: 'get_system_stats',
-            arguments: {},
-            status: 'completed',
-            observation: {
-              success: true,
-              summary: 'CPU: 12.4% across 16 cores | RAM: 14.2 / 31.9 GB (44%) | Battery: 100% (Plugged)',
-            },
+            thought: 'Query Win32 kernel metrics first.',
+            tool_name: 'get_system_stats',
+            tool_arguments: {},
+            dependencies: [],
+            observation_summary: 'CPU: 12.4% across 16 cores | RAM: 14.2 / 31.9 GB (44%) | Battery: 100% (Plugged)',
+            payload_ref: null,
+            status: 'success',
+            requires_approval: false,
+            started_at_ms: now - 3000,
+            completed_at_ms: now - 2900,
+            error: null,
           },
           {
-            step_id: 'step_2',
+            id: 'step_2',
             step_number: 2,
+            plan_version: 1,
             intent: 'Query active workspace context and foreground window',
-            tool_id: 'get_context_snapshot',
-            arguments: {},
-            status: 'completed',
-            observation: {
-              success: true,
-              summary: 'Foreground: code.exe (Dex — VS Code) | Git: branch main @ 3df9324',
-            },
+            thought: 'Context snapshot after stats.',
+            tool_name: 'get_context_snapshot',
+            tool_arguments: {},
+            dependencies: [{ prerequisite_step_id: 'step_1', dependency_type: 'control_flow' }],
+            observation_summary: 'Foreground: code.exe (Dex — VS Code) | Git: branch main @ 3df9324',
+            payload_ref: null,
+            status: 'success',
+            requires_approval: false,
+            started_at_ms: now - 2800,
+            completed_at_ms: now - 2700,
+            error: null,
           },
           {
-            step_id: 'step_3',
+            id: 'step_3',
             step_number: 3,
+            plan_version: 1,
             intent: 'Summarize system readiness and assistant status',
-            tool_id: 'summarize',
-            arguments: {},
-            status: 'completed',
-            observation: {
-              success: true,
-              summary: 'All 10 subsystems operational with zero latency regression.',
-            },
+            thought: 'Synthesize findings.',
+            tool_name: 'summarize',
+            tool_arguments: {},
+            dependencies: [{ prerequisite_step_id: 'step_2', dependency_type: 'control_flow' }],
+            observation_summary: 'All 10 subsystems operational with zero latency regression.',
+            payload_ref: null,
+            status: 'success',
+            requires_approval: false,
+            started_at_ms: now - 2600,
+            completed_at_ms: now - 2500,
+            error: null,
           },
         ],
       } as unknown as T;
@@ -649,4 +675,32 @@ export async function safeListen<T>(event: string, handler: (event: { payload: T
 
   // In browser, return no-op unlisten
   return () => {};
+}
+
+/**
+ * Owned listener registration for app-lifetime store subscriptions.
+ *
+ * Store modules register exactly once at module load; the returned
+ * unlisten handle is retained in a globalThis-keyed registry so an HMR
+ * re-evaluation (dev) replaces the previous registration instead of
+ * stacking duplicates, and production has exactly one live handler per
+ * key for the process lifetime. Re-registering the same key tears the
+ * old subscription down first.
+ */
+const OWNED_LISTENERS_KEY = '__dexOwnedListeners';
+
+export async function listenOwned<T>(
+  key: string,
+  event: string,
+  handler: (event: { payload: T }) => void
+): Promise<void> {
+  const g = globalThis as unknown as { [k: string]: unknown };
+  let registry = g[OWNED_LISTENERS_KEY] as Map<string, UnlistenFn> | undefined;
+  if (!registry) {
+    registry = new Map<string, UnlistenFn>();
+    g[OWNED_LISTENERS_KEY] = registry;
+  }
+  registry.get(key)?.();
+  const unlisten = await safeListen<T>(event, handler);
+  registry.set(key, unlisten);
 }

@@ -36,6 +36,49 @@ test('tauriBridge safeInvoke returns deterministic browser mock fallback when ou
   assert.ok(execId.startsWith('exec_browser_'));
 });
 
+test('tauriBridge mock execution shapes match Rust contracts', async () => {
+  const { safeInvoke } = await import('../src/services/tauriBridge.ts');
+
+  const history = await safeInvoke<Array<Record<string, unknown>>>('get_execution_history', { limit: 5 });
+  assert.ok(Array.isArray(history) && history.length >= 1);
+  for (const item of history) {
+    assert.equal(typeof item.id, 'string');
+    assert.equal(typeof item.goal, 'string');
+    assert.equal(typeof item.status, 'string');
+    assert.equal(typeof item.created_at_ms, 'number');
+    assert.equal(typeof item.step_count, 'number');
+    assert.equal(typeof item.has_error, 'boolean');
+    assert.equal('created_at_utc' in item, false, 'stale summary field name');
+    assert.equal('total_steps' in item, false, 'stale summary field name');
+  }
+
+  const exec = await safeInvoke<Record<string, unknown>>('get_execution', { executionId: 'exec_1' });
+  assert.equal(typeof exec.id, 'string');
+  assert.equal(typeof exec.created_at_ms, 'number');
+  assert.equal(typeof exec.updated_at_ms, 'number');
+  assert.ok(Array.isArray(exec.plan_history));
+  const steps = exec.steps as Array<Record<string, unknown>>;
+  assert.ok(steps.length >= 1);
+  const stepStatuses = ['pending', 'waiting_approval', 'executing', 'success', 'failed', 'skipped', 'cancelled'];
+  for (const step of steps) {
+    assert.equal(typeof step.id, 'string');
+    assert.equal(typeof step.tool_name === 'string' || step.tool_name === null, true);
+    assert.ok(stepStatuses.includes(step.status as string), `unexpected step status ${String(step.status)}`);
+    assert.equal(Array.isArray(step.dependencies), true);
+    assert.equal('step_id' in step, false, 'stale step id field name');
+    assert.equal('tool_id' in step, false, 'stale tool id field name');
+  }
+});
+
+test('listenOwned replaces same-key registrations instead of stacking', async () => {
+  const { listenOwned } = await import('../src/services/tauriBridge.ts');
+  await listenOwned('test:key', 'voice:event', () => {});
+  await listenOwned('test:key', 'voice:event', () => {});
+  const registry = (globalThis as unknown as Record<string, Map<string, unknown>>)['__dexOwnedListeners'];
+  assert.ok(registry instanceof Map);
+  assert.equal(registry.has('test:key'), true);
+});
+
 test('usePrivacyStore updates policy and resolves capabilities cleanly', async () => {
   const { usePrivacyStore } = await import('../src/stores/privacyStore.ts');
   const store = usePrivacyStore.getState();

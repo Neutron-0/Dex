@@ -1,7 +1,7 @@
 //! Model Management Zustand Store
 
 import { create } from 'zustand';
-import { safeInvoke, safeListen } from '../services/tauriBridge';
+import { safeInvoke, listenOwned } from '../services/tauriBridge';
 import type { ModelDownloadProgress, ModelSpec } from '../types/models';
 
 interface ModelStoreState {
@@ -20,7 +20,7 @@ interface ModelStoreState {
 
 export const useModelStore = create<ModelStoreState>((set, get) => {
   // Listen for background download progress events
-  void safeListen<ModelDownloadProgress>('models:download_progress', (event) => {
+  void listenOwned<ModelDownloadProgress>('model-store:download-progress', 'models:download_progress', (event) => {
     const { model_id, percent } = event.payload;
     set((state) => ({
       downloadProgress: {

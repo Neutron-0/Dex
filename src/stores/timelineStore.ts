@@ -1,7 +1,7 @@
 //! Activity Timeline Store — Isolated Reactive Projection
 
 import { create } from 'zustand';
-import { safeInvoke, safeListen } from '../services/tauriBridge';
+import { safeInvoke, listenOwned } from '../services/tauriBridge';
 import type { ActivityItem } from '../types/activity';
 
 interface TimelineStoreState {
@@ -57,6 +57,6 @@ export const useTimelineStore = create<TimelineStoreState>((set) => ({
 }));
 
 // Initialize Global Tauri Event Listener for Activities
-void safeListen<ActivityItem>('activity:event', (event) => {
+void listenOwned<ActivityItem>('timeline-store:activity', 'activity:event', (event) => {
   useTimelineStore.getState().addActivity(event.payload);
 });

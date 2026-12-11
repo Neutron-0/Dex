@@ -12,7 +12,7 @@ use tokio::sync::RwLock;
 
 use super::events::ExecutionEvent;
 use super::llm::LlmClient;
-use super::state::{Execution, ExecutionPlan, ExecutionStep, ExecutionStatus, StepStatus};
+use super::state::{DependencyType, Execution, ExecutionDependency, ExecutionPlan, ExecutionStep, ExecutionStatus, StepStatus};
 use crate::tools::ToolRegistry;
 
 /// Loop detection state to prevent repetitive identical tool calls
@@ -143,7 +143,9 @@ impl AgentTurnLoop {
         let mut executed_tools_count = 0usize;
         let mut failed_tools_count = 0usize;
         let mut last_tool_failed = false;
-        let mut completed_step_ids: Vec<String> = Vec::new();
+        // Previous step id for ControlFlow dependency chaining (the field
+        // was serialized but always empty on the agent path).
+        let mut last_step_id: Option<String> = None;
         let autonomy = crate::computer_use::AutonomyPolicy::default();
 
         while turn_count < self.max_turns {
@@ -309,6 +311,13 @@ impl AgentTurnLoop {
                     step.status = StepStatus::Success;
                     step.observation_summary = Some(final_text.clone());
                     step.completed_at_ms = Some(now_ms);
+                    if let Some(prev) = &last_step_id {
+                        step.dependencies.push(ExecutionDependency {
+                            prerequisite_step_id: prev.clone(),
+                            dependency_type: DependencyType::ControlFlow,
+                        });
+                    }
+                    last_step_id = Some(step.id.clone());
                     execution.steps.push(step);
                     if let Some(ref active_map) = self.active_executions {
                         let mut active = active_map.write().await;
@@ -385,6 +394,13 @@ impl AgentTurnLoop {
                         Some(tool_args.clone()),
                         requires_approval,
                     );
+                    if let Some(prev) = &last_step_id {
+                        step.dependencies.push(ExecutionDependency {
+                            prerequisite_step_id: prev.clone(),
+                            dependency_type: DependencyType::ControlFlow,
+                        });
+                    }
+                    last_step_id = Some(step.id.clone());
                     step.started_at_ms = Some(now_ms);
 
                     let mut pushed_for_approval = false;
@@ -510,16 +526,6 @@ impl AgentTurnLoop {
                     let observation_text = match tool_result {
                         Ok(output) => {
                             last_tool_failed = false;
-                            completed_step_ids.push(step_id.clone());
-                            let _ = crate::computer_use::ComputerUseEngine::save_checkpoint(
-                                &crate::computer_use::TaskCheckpoint {
-                                    task_id: self.execution_id.clone(),
-                                    goal: self.goal.clone(),
-                                    completed_step_ids: completed_step_ids.clone(),
-                                    last_observation_id: None,
-                                    updated_at_ms: end_time,
-                                },
-                            );
                             let summary = output.summary.clone();
                             step.observation_summary = Some(summary.clone());
                             step.completed_at_ms = Some(end_time);

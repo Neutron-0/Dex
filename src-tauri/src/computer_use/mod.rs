@@ -11,7 +11,7 @@ pub mod perception;
 pub use autonomy::{AutonomyDecision, AutonomyPolicy, AutonomyTier};
 pub use engine::{
     ActionOutcome, ActionPrimitive, ActionRequest, ComputerUseEngine, ExecutionTraceEntry,
-    TaskCheckpoint, VerificationSpec,
+    VerificationSpec,
 };
 pub use perception::{
     DesktopObservation, GroundedTarget, MonitorMetrics, ObservedElement, PerceptionBackend,

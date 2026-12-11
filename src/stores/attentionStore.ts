@@ -1,7 +1,7 @@
 //! Attention Store — Reactive Projection of Attention Subsystem & Diagnostics
 
 import { create } from 'zustand';
-import { safeInvoke, safeListen } from '../services/tauriBridge';
+import { safeInvoke, listenOwned } from '../services/tauriBridge';
 import type { AttentionDecision, AttentionMode, DiagnosticSnapshot } from '../types/attention';
 
 interface AttentionStoreState {
@@ -57,6 +57,6 @@ export const useAttentionStore = create<AttentionStoreState>((set, get) => ({
 }));
 
 // Initialize Global Tauri Event Listener for Attention Decisions
-void safeListen<AttentionDecision>('attention:decision', (event) => {
+void listenOwned<AttentionDecision>('attention-store:decision', 'attention:decision', (event) => {
   useAttentionStore.getState().handleDecision(event.payload);
 });
