@@ -3,7 +3,13 @@
 > **A native Windows ambient AI agent whose living character is the interface, whose execution engine is the core operating system, and whose visual execution graph exposes what the agent is doing, why it is doing it, and what happens next.**
 
 <p align="center">
-  <strong>v0.3.0</strong> · Rust 2021 + Tauri 2 + React 19 + TypeScript 5.7 · 128 Tests Passing · 16 Subsystems Operational · 40 Native Tools · 71 IPC Commands
+  <a href="https://github.com/Neutron-0/Dex/actions/workflows/windows-ci.yml"><img src="https://github.com/Neutron-0/Dex/actions/workflows/windows-ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/Neutron-0/Dex/releases/latest"><img src="https://img.shields.io/github/v/release/Neutron-0/Dex" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Neutron-0/Dex" alt="License"></a>
+</p>
+
+<p align="center">
+  <strong>Rust 2021 + Tauri 2 + React 19 + TypeScript</strong> · local-first · offline-capable voice · visible execution with human approvals
 </p>
 
 ---
@@ -27,13 +33,13 @@
   in Settings → Voice with audition preview. Only assistant *responses* are
   spoken — progress narration stays visual. Groq Whisper handles cloud
   transcription when assigned and privacy policy allows; Vosk is offline ASR.
-- **Quick test without installing:** `dex.exe` in the project root is a
-  self-contained build (debug bundle with embedded frontend). Keep
-  `libvosk.dll`, `libgcc_s_seh-1.dll`, `libstdc++-6.dll` and
-  `libwinpthread-1.dll` next to it in the root — without them Windows
-  reports `libvosk.dll was not found`. For a per-user install use
-  `src-tauri\target\debug\bundle\nsis\Dex_0.3.0_x64-setup.exe`
-  (rebuild with `npx tauri build --debug`).
+- **Quick test without installing:** grab the NSIS installer from
+  [GitHub Releases](https://github.com/Neutron-0/Dex/releases/latest)
+  (per-user install, no admin prompt; MSI also available for managed
+  deployments). Developers can instead run `npm run release:installer`
+  locally — see [docs/PRODUCTION.md](docs/PRODUCTION.md). The portable
+  root `dex.exe` needs `libvosk.dll`, `libgcc_s_seh-1.dll`,
+  `libstdc++-6.dll` and `libwinpthread-1.dll` next to it.
 
 ---
 

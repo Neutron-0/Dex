@@ -1,0 +1,111 @@
+name: Release
+
+# Tag-driven release build: push a `vX.Y.Z` tag (matching docs/releases/X.Y.Z.md
+# notes) or dispatch manually with publish=false for a dry build.
+# Signing routes (all optional via secrets; unsigned build still succeeds):
+#   - DEX_SIGN_THUMBPRINT: thumbprint of a cert in the runner's CurrentUser\My
+#   - TAURI_SIGNING_PRIVATE_KEY_CONTENT + TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
+#     updater (minisign) key material, written to a temp file for the signer
+#   - DEX_SIGN_AZURE_METADATA_CONTENT: Azure Artifact Signing metadata.json
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publish a GitHub release (requires a matching v<version> tag)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      CARGO_BUILD_JOBS: "2"
+      DEX_SIGN_THUMBPRINT: ${{ secrets.DEX_SIGN_THUMBPRINT }}
+      TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: "1.97.1"
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Determine version
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          } else {
+            $pkg = Get-Content package.json -Raw | ConvertFrom-Json
+            $version = $pkg.version
+          }
+          echo "VERSION=$version" >> $env:GITHUB_ENV
+          echo "Version: $version"
+
+      - name: Materialize signing secrets (if present)
+        shell: pwsh
+        env:
+          UPDATER_KEY_CONTENT: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_CONTENT }}
+          AZURE_METADATA_CONTENT: ${{ secrets.DEX_SIGN_AZURE_METADATA_CONTENT }}
+        run: |
+          if ($env:UPDATER_KEY_CONTENT) {
+            $keyPath = Join-Path $env:RUNNER_TEMP 'dex-updater.key'
+            Set-Content -Path $keyPath -Value $env:UPDATER_KEY_CONTENT -NoNewline
+            echo "TAURI_SIGNING_PRIVATE_KEY=$keyPath" >> $env:GITHUB_ENV
+            echo "Updater signing key materialized."
+          } else {
+            echo "No updater signing secret configured; updater artifacts will be unsigned (latest.json signature empty)."
+          }
+          if ($env:AZURE_METADATA_CONTENT) {
+            $metaPath = Join-Path $env:RUNNER_TEMP 'azure-metadata.json'
+            Set-Content -Path $metaPath -Value $env:AZURE_METADATA_CONTENT -NoNewline
+            echo "DEX_SIGN_AZURE_METADATA=$metaPath" >> $env:GITHUB_ENV
+            echo "Azure Artifact Signing metadata materialized."
+          }
+
+      - name: Build, sign, bundle and stage release
+        shell: pwsh
+        run: ./scripts/release_windows.ps1 -Version $env:VERSION
+
+      - name: Upload workflow artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: dex-${{ env.VERSION }}
+          path: dist/releases/${{ env.VERSION }}/*
+          if-no-files-found: error
+
+      - name: Publish GitHub release
+        if: github.ref_type == 'tag' || inputs.publish
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "v$env:VERSION"
+          $notes = "docs/releases/$env:VERSION.md"
+          $files = Get-ChildItem "dist/releases/$env:VERSION" -File | ForEach-Object { $_.FullName }
+          if (gh release view $tag 2>$null) {
+            gh release upload $tag $files --clobber
+          } elseif (Test-Path $notes) {
+            gh release create $tag --title "Dex $env:VERSION" --notes-file $notes $files
+          } else {
+            gh release create $tag --title "Dex $env:VERSION" --generate-notes $files
+          }
+          gh release view $tag --json url,isDraft --jq '{url,isDraft}'
