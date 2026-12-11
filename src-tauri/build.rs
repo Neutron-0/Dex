@@ -31,5 +31,10 @@ fn main() {
         }
     }
 
-    tauri_build::build();
+    // Static VC runtime: no VC++ redistributable prerequisite on end-user
+    // machines (the deprecated STATIC_VCRUNTIME env mechanism warned on
+    // every build; this is its supported replacement in tauri-build 2.8).
+    let attrs = tauri_build::Attributes::new()
+        .windows_attributes(tauri_build::WindowsAttributes::new().static_vc_runtime(true));
+    tauri_build::try_build(attrs).expect("failed to run tauri-build");
 }
