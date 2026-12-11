@@ -51,7 +51,7 @@ impl ModelManager {
 
     /// List all catalog models with real-time disk installation status
     pub fn list_models(&self) -> Vec<ModelSpec> {
-        let active_id = self.active_model_id.read().unwrap().clone();
+        let active_id = self.active_model_id.read().unwrap_or_else(|e| e.into_inner()).clone();
         let mut models = ModelCatalog::get_standard_models();
 
         for model in &mut models {
@@ -59,7 +59,7 @@ impl ModelManager {
 
             // Check if downloading
             let is_downloading = {
-                let downloads = self.active_downloads.lock().unwrap();
+                let downloads = self.active_downloads.lock().unwrap_or_else(|e| e.into_inner());
                 downloads.contains_key(&model.id)
             };
 
@@ -107,7 +107,7 @@ impl ModelManager {
         }
 
         {
-            let mut active = self.active_model_id.write().unwrap();
+            let mut active = self.active_model_id.write().unwrap_or_else(|e| e.into_inner());
             *active = id.to_string();
         }
 
@@ -142,7 +142,7 @@ impl ModelManager {
         let cancel_flag = Arc::new(AtomicBool::new(false));
 
         {
-            let mut downloads = self.active_downloads.lock().unwrap();
+            let mut downloads = self.active_downloads.lock().unwrap_or_else(|e| e.into_inner());
             if downloads.contains_key(&id) {
                 return Err(format!("Model '{id}' is already downloading"));
             }
@@ -318,7 +318,7 @@ impl ModelManager {
 
         // Clean up active download tracking
         {
-            let mut downloads = self.active_downloads.lock().unwrap();
+            let mut downloads = self.active_downloads.lock().unwrap_or_else(|e| e.into_inner());
             downloads.remove(&id);
         }
 
@@ -330,7 +330,7 @@ impl ModelManager {
 
     /// Cancel a running download
     pub fn cancel_download(&self, id: &str) -> Result<(), String> {
-        let downloads = self.active_downloads.lock().unwrap();
+        let downloads = self.active_downloads.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(flag) = downloads.get(id) {
             flag.store(true, Ordering::Relaxed);
             Ok(())

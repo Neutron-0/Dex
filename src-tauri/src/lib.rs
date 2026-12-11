@@ -92,8 +92,9 @@ pub fn run() {
     let (mut voice_pipeline, mut voice_rx) = VoicePipeline::new(asr_engine, -45.0, 600);
     voice_pipeline.set_runtime(runtime_arc.clone());
 
+    let (cancel_flag, state_arc) = voice_pipeline.cancel_handles();
     let voice_handle = Arc::new(Mutex::new(voice_pipeline));
-    let voice_state = VoicePipelineHandle(voice_handle.clone());
+    let voice_state = VoicePipelineHandle(voice_handle.clone(), cancel_flag, state_arc);
 
     let timeline_state = timeline_store.clone();
     let diagnostics_state = diagnostics.clone();
@@ -104,7 +105,7 @@ pub fn run() {
     let personalization_state = personalization_manager.clone();
     let model_state = model_manager.clone();
     let proactive_state = proactive_engine.clone();
-    let skill_manager = Arc::new(tokio::sync::Mutex::new(SkillManager::new()));
+    let skill_manager = Arc::new(SkillManager::new());
     let skill_manager_state = SkillManagerHandle(skill_manager.clone());
     let native_tts = Arc::new(voice::NativeTtsEngine::new());
     let native_tts_state = NativeTtsHandle(native_tts);

@@ -91,7 +91,7 @@ impl SkillManager {
         if manifest_file.exists() {
             if let Ok(content) = fs::read_to_string(&manifest_file) {
                 if let Ok(parsed) = serde_json::from_str::<SkillsManifest>(&content) {
-                    *self.skills.lock().unwrap() = parsed.skills;
+                    *self.skills.lock().unwrap_or_else(|e| e.into_inner()) = parsed.skills;
                     self.ingest_catalog_skills();
                     return;
                 }
@@ -311,13 +311,13 @@ impl SkillManager {
             is_favorite: false,
         });
 
-        *self.skills.lock().unwrap() = presets;
+        *self.skills.lock().unwrap_or_else(|e| e.into_inner()) = presets;
         self.save_manifest();
     }
 
     pub fn save_manifest(&self) {
         let manifest = SkillsManifest {
-            skills: self.skills.lock().unwrap().clone(),
+            skills: self.skills.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         };
         if let Ok(json) = serde_json::to_string_pretty(&manifest) {
             let _ = fs::write(self.manifest_path(), json);
@@ -428,7 +428,7 @@ impl SkillManager {
             }
         }
 
-        let mut guard = self.skills.lock().unwrap();
+        let mut guard = self.skills.lock().unwrap_or_else(|e| e.into_inner());
         for skill in discovered {
             if !guard.iter().any(|s| s.id == skill.id) {
                 guard.push(skill);
@@ -467,7 +467,7 @@ impl SkillManager {
     }
 
     pub fn list_skills(&self) -> Vec<SkillDefinition> {
-        self.skills.lock().unwrap().clone()
+        self.skills.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn get_skill(&self, skill_id: &str) -> Option<SkillDefinition> {
@@ -482,7 +482,7 @@ impl SkillManager {
     /// Find matching skill for a user phrase with ultra-low latency (<1ms)
     pub fn find_matching_skill(&self, query: &str) -> Option<SkillDefinition> {
         let q = query.trim().to_lowercase();
-        let guard = self.skills.lock().unwrap();
+        let guard = self.skills.lock().unwrap_or_else(|e| e.into_inner());
 
         for skill in guard.iter() {
             for trigger in &skill.triggers {
@@ -516,7 +516,7 @@ impl SkillManager {
         if skill.script_type == "markdown_skill" {
             // Update statistics
             {
-                let mut guard = self.skills.lock().unwrap();
+                let mut guard = self.skills.lock().unwrap_or_else(|e| e.into_inner());
                 if let Some(item) = guard.iter_mut().find(|s| s.id == skill_id) {
                     item.last_executed_ms = Some(chrono::Utc::now().timestamp_millis() as u64);
                     item.execution_count += 1;
@@ -599,7 +599,7 @@ impl SkillManager {
 
         // Update statistics
         {
-            let mut guard = self.skills.lock().unwrap();
+            let mut guard = self.skills.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(item) = guard.iter_mut().find(|s| s.id == skill_id) {
                 item.last_executed_ms = Some(chrono::Utc::now().timestamp_millis() as u64);
                 item.execution_count += 1;
@@ -657,7 +657,7 @@ impl SkillManager {
         };
 
         {
-            let mut guard = self.skills.lock().unwrap();
+            let mut guard = self.skills.lock().unwrap_or_else(|e| e.into_inner());
             guard.retain(|s| s.id != id);
             guard.push(new_skill.clone());
         }

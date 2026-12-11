@@ -127,7 +127,7 @@ impl Tool for CodingAgentTool {
 
         match action {
             "list_sessions" => {
-                let list = self.sessions.lock().unwrap().values().cloned().collect::<Vec<_>>();
+                let list = self.sessions.lock().unwrap_or_else(|e| e.into_inner()).values().cloned().collect::<Vec<_>>();
                 Ok(ToolOutput::with_data(
                     format!("Total active coding sessions: {}", list.len()),
                     json!({ "sessions": list }),
@@ -180,7 +180,7 @@ impl Tool for CodingAgentTool {
                     exit_code: None,
                 };
 
-                self.sessions.lock().unwrap().insert(session_id.clone(), session.clone());
+                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.clone(), session.clone());
 
                 Ok(ToolOutput::with_data(
                     format!("Prepared isolated Git worktree at {}", worktree_dir.display()),
@@ -214,7 +214,7 @@ impl Tool for CodingAgentTool {
                     .unwrap_or_else(|| vec!["check".to_string()]);
 
                 let worktree_path = {
-                    let guard = self.sessions.lock().unwrap();
+                    let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                     let sess = guard.get(session_id).ok_or_else(|| {
                         ToolError::InvalidArguments(format!("Session '{session_id}' not found"))
                     })?;
@@ -236,7 +236,7 @@ impl Tool for CodingAgentTool {
 
                 // Update session state
                 {
-                    let mut guard = self.sessions.lock().unwrap();
+                    let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                     if let Some(s) = guard.get_mut(session_id) {
                         s.command = format!("{} {}", worker_bin, worker_args.join(" "));
                         s.status = "running".to_string();
@@ -278,7 +278,7 @@ impl Tool for CodingAgentTool {
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| ToolError::InvalidArguments("check_status requires 'session_id'".into()))?;
 
-                let guard = self.sessions.lock().unwrap();
+                let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                 let sess = guard.get(session_id).ok_or_else(|| {
                     ToolError::InvalidArguments(format!("Session '{session_id}' not found"))
                 })?;
@@ -296,7 +296,7 @@ impl Tool for CodingAgentTool {
                     .ok_or_else(|| ToolError::InvalidArguments("clean_worktree requires 'session_id'".into()))?;
 
                 let (worktree_path, branch) = {
-                    let guard = self.sessions.lock().unwrap();
+                    let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
                     let sess = guard.get(session_id).ok_or_else(|| {
                         ToolError::InvalidArguments(format!("Session '{session_id}' not found"))
                     })?;
@@ -317,7 +317,7 @@ impl Tool for CodingAgentTool {
 
                 let _ = std::fs::remove_dir_all(Path::new(&worktree_path));
 
-                self.sessions.lock().unwrap().remove(session_id);
+                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
 
                 Ok(ToolOutput::text(format!("Cleaned and removed worktree for session {session_id}")))
             }

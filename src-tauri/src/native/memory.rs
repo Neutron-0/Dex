@@ -16,7 +16,7 @@ fn get_memory_file_path() -> PathBuf {
 }
 
 pub fn load_memories() -> HashMap<String, String> {
-    let _guard = MEMORY_LOCK.lock().unwrap();
+    let _guard = MEMORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     
     // First try SQLite database
     if let Some(db) = Database::shared() {
@@ -38,7 +38,7 @@ pub fn load_memories() -> HashMap<String, String> {
 }
 
 pub fn save_memories(map: &HashMap<String, String>) -> Result<(), String> {
-    let _guard = MEMORY_LOCK.lock().unwrap();
+    let _guard = MEMORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     
     // Write to SQLite
     if let Some(db) = Database::shared() {

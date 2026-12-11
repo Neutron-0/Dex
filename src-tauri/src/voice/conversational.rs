@@ -42,8 +42,8 @@ impl ConversationalSessionManager {
     }
 
     pub fn bind_task_context(&self, task_id: Option<String>, goal: Option<String>) {
-        *self.active_task_id.lock().unwrap() = task_id;
-        *self.last_goal.lock().unwrap() = goal;
+        *self.active_task_id.lock().unwrap_or_else(|e| e.into_inner()) = task_id;
+        *self.last_goal.lock().unwrap_or_else(|e| e.into_inner()) = goal;
     }
 
     /// Barge-in interruption that stops speaking state and preserves active task context.
@@ -52,20 +52,20 @@ impl ConversationalSessionManager {
         new_instruction: Option<&str>,
     ) -> (bool, Option<String>, Option<String>) {
         let was_speaking = self.handle_user_speech_start();
-        let task_id = self.active_task_id.lock().unwrap().clone();
-        let prev_goal = self.last_goal.lock().unwrap().clone();
+        let task_id = self.active_task_id.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let prev_goal = self.last_goal.lock().unwrap_or_else(|e| e.into_inner()).clone();
         if let Some(instr) = new_instruction {
-            *self.last_goal.lock().unwrap() = Some(instr.to_string());
+            *self.last_goal.lock().unwrap_or_else(|e| e.into_inner()) = Some(instr.to_string());
         }
         (was_speaking, task_id, prev_goal)
     }
 
     pub fn get_state(&self) -> ConversationalState {
-        *self.state.lock().unwrap()
+        *self.state.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     pub fn set_state(&self, new_state: ConversationalState) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         *s = new_state;
         if new_state == ConversationalState::SpeakingResponse {
             self.is_speaking.store(true, Ordering::SeqCst);
@@ -90,17 +90,17 @@ impl ConversationalSessionManager {
     }
 
     pub fn complete_response(&self) {
-        let mut s = self.state.lock().unwrap();
+        let mut s = self.state.lock().unwrap_or_else(|e| e.into_inner());
         *s = ConversationalState::ListeningForFollowUp;
         self.is_speaking.store(false, Ordering::SeqCst);
-        *self.last_turn_time.lock().unwrap() = Instant::now();
+        *self.last_turn_time.lock().unwrap_or_else(|e| e.into_inner()) = Instant::now();
     }
 
     /// Check if follow-up listening window has expired
     pub fn check_timeout(&self) -> bool {
         let s = self.get_state();
         if s == ConversationalState::ListeningForFollowUp {
-            let last = *self.last_turn_time.lock().unwrap();
+            let last = *self.last_turn_time.lock().unwrap_or_else(|e| e.into_inner());
             if last.elapsed() > self.follow_up_timeout {
                 self.set_state(ConversationalState::Idle);
                 return true;

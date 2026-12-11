@@ -33,7 +33,7 @@ impl SomOverlayMap {
 
     /// Generate sequential Set-of-Mark numbered badges from extracted UI elements
     pub fn generate_badges(&self, elements: &[UiElementInfo]) -> Vec<SomBadge> {
-        let mut badges_guard = self.badges.lock().unwrap();
+        let mut badges_guard = self.badges.lock().unwrap_or_else(|e| e.into_inner());
         badges_guard.clear();
 
         let mut result = Vec::new();
@@ -66,12 +66,12 @@ impl SomOverlayMap {
 
     /// Retrieve target click coordinates for a given Set-of-Mark badge number
     pub fn get_badge_target(&self, badge_number: u32) -> Option<SomBadge> {
-        let guard = self.badges.lock().unwrap();
+        let guard = self.badges.lock().unwrap_or_else(|e| e.into_inner());
         guard.get(&badge_number).cloned()
     }
 
     pub fn clear(&self) {
-        let mut guard = self.badges.lock().unwrap();
+        let mut guard = self.badges.lock().unwrap_or_else(|e| e.into_inner());
         guard.clear();
     }
 }

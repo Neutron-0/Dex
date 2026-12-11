@@ -31,7 +31,7 @@ impl ActivityDeduplicator {
     /// If it is a duplicate within the window, increments occurrence count and returns None.
     pub fn process(&self, mut item: ActivityItem) -> Option<ActivityItem> {
         let key = format!("{}:{}:{}", item.title, item.summary, item.severity as u8);
-        let mut guard = self.entries.lock().unwrap();
+        let mut guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
 
         // Evict expired entries older than 3x window

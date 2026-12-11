@@ -8,7 +8,11 @@ use tauri::State;
 use tokio::sync::Mutex;
 
 #[derive(Clone)]
-pub struct VoicePipelineHandle(pub Arc<Mutex<VoicePipeline>>);
+pub struct VoicePipelineHandle(
+    pub Arc<Mutex<VoicePipeline>>,
+    pub Arc<std::sync::atomic::AtomicBool>,
+    pub Arc<std::sync::Mutex<VoiceState>>,
+);
 
 #[tauri::command]
 pub async fn start_dictation(
@@ -71,8 +75,22 @@ pub async fn stop_dictation(
 pub async fn cancel_dictation(
     voice: State<'_, VoicePipelineHandle>,
 ) -> Result<(), String> {
-    let mut pipeline = voice.0.lock().await;
-    pipeline.cancel_session();
+    // Fast path through the shared Arcs: the pipeline mutex may be held for
+    // the entire stop_session (ASR + LLM + tools), and cancel is precisely
+    // the operation that must not queue behind it.
+    voice.1.store(true, std::sync::atomic::Ordering::SeqCst);
+    {
+        let mut state = voice.2.lock().unwrap_or_else(|e| e.into_inner());
+        if !matches!(*state, VoiceState::Idle | VoiceState::Cancelled) {
+            *state = VoiceState::CancellationRequested;
+        }
+    }
+    // If the mutex is free, do the full synchronous teardown now; if stop
+    // processing is in flight it will observe the flag/state above at its
+    // next checkpoint and unwind through handle_cancelled.
+    if let Ok(mut pipeline) = voice.0.try_lock() {
+        pipeline.cancel_session();
+    }
     Ok(())
 }
 
@@ -80,8 +98,12 @@ pub async fn cancel_dictation(
 pub async fn get_voice_state(
     voice: State<'_, VoicePipelineHandle>,
 ) -> Result<VoiceState, String> {
-    let pipeline = voice.0.lock().await;
-    Ok(pipeline.get_state())
+    if let Ok(pipeline) = voice.0.try_lock() {
+        Ok(pipeline.get_state())
+    } else {
+        // Contended: answer from the shared state Arc instead of queueing.
+        Ok(voice.2.lock().unwrap_or_else(|e| e.into_inner()).clone())
+    }
 }
 
 #[tauri::command]

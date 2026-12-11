@@ -102,13 +102,21 @@ impl VoicePipeline {
     }
 
     pub fn get_state(&self) -> VoiceState {
-        self.current_state.lock().unwrap().clone()
+        self.current_state.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Shared handles for lock-free cancel/state fast paths (see
+    /// commands::voice::cancel_dictation). The pipeline mutex is held for
+    /// the whole stop_session processing (ASR + LLM + tools), so cancel
+    /// must be able to signal through these Arcs without queueing behind it.
+    pub fn cancel_handles(&self) -> (Arc<AtomicBool>, Arc<std::sync::Mutex<VoiceState>>) {
+        (self.cancel_requested.clone(), self.current_state.clone())
     }
 
     /// Cheap synchronous check used by the 40 ms silence ticker so it can
     /// sleep for longer while no session is listening (idle CPU/battery).
     pub fn is_listening(&self) -> bool {
-        matches!(*self.current_state.lock().unwrap(), VoiceState::Listening)
+        matches!(*self.current_state.lock().unwrap_or_else(|e| e.into_inner()), VoiceState::Listening)
     }
 
     pub fn start_session(
@@ -116,7 +124,7 @@ impl VoicePipeline {
         mode: DictationMode,
         session_type: VoiceSessionType,
     ) -> Result<String, String> {
-        let mut state_guard = self.current_state.lock().unwrap();
+        let mut state_guard = self.current_state.lock().unwrap_or_else(|e| e.into_inner());
         if *state_guard != VoiceState::Idle && *state_guard != VoiceState::Cancelled && *state_guard != VoiceState::Error {
             return Err("Voice session already in progress".to_string());
         }
@@ -136,9 +144,9 @@ impl VoicePipeline {
         recorder.start()?;
 
         *state_guard = VoiceState::Listening;
-        *self.current_session.lock().unwrap() = Some(session_id.clone());
-        *self.current_mode.lock().unwrap() = Some(mode.clone());
-        *self.current_type.lock().unwrap() = session_type;
+        *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session_id.clone());
+        *self.current_mode.lock().unwrap_or_else(|e| e.into_inner()) = Some(mode.clone());
+        *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = session_type;
 
         if mode == DictationMode::Toggle {
             self.silence_detector = Some(SilenceDetector::new(
@@ -174,7 +182,7 @@ impl VoicePipeline {
             let chunk = recorder.drain_new();
             if !chunk.is_empty() {
                 let (db, level) = recorder.get_live_level();
-                if let Some(ref session_id) = *self.current_session.lock().unwrap() {
+                if let Some(ref session_id) = *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) {
                     let _ = self.event_tx.send(VoiceEvent::AudioLevel {
                         session_id: session_id.clone(),
                         db,
@@ -191,14 +199,14 @@ impl VoicePipeline {
 
     pub async fn stop_session(&mut self) -> Result<Option<String>, String> {
         let (session_id, session_type) = {
-            let s_guard = self.current_session.lock().unwrap();
-            let t_guard = self.current_type.lock().unwrap();
+            let s_guard = self.current_session.lock().unwrap_or_else(|e| e.into_inner());
+            let t_guard = self.current_type.lock().unwrap_or_else(|e| e.into_inner());
             let sid = s_guard.clone().ok_or_else(|| "No active session to stop".to_string())?;
             (sid, *t_guard)
         };
 
         {
-            let mut state_guard = self.current_state.lock().unwrap();
+            let mut state_guard = self.current_state.lock().unwrap_or_else(|e| e.into_inner());
             if *state_guard != VoiceState::Listening {
                 return Ok(None);
             }
@@ -300,7 +308,7 @@ impl VoicePipeline {
         // BRANCH A: VOICE ASSISTANT MODE (Deterministic Router OR Engine)
         // -------------------------------------------------------------
         if session_type == VoiceSessionType::Assistant {
-            *self.current_state.lock().unwrap() = VoiceState::Routing;
+            *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Routing;
             let route_start = Instant::now();
             let routing = VoiceRouter::route_with_laya(&transcript.text, &self.laya_engine).await;
 
@@ -536,8 +544,8 @@ impl VoicePipeline {
 
     pub fn cancel_session(&mut self) {
         let (session_id, current_state) = {
-            let session_guard = self.current_session.lock().unwrap();
-            let state_guard = self.current_state.lock().unwrap();
+            let session_guard = self.current_session.lock().unwrap_or_else(|e| e.into_inner());
+            let state_guard = self.current_state.lock().unwrap_or_else(|e| e.into_inner());
             (session_guard.clone(), state_guard.clone())
         };
 
@@ -546,7 +554,7 @@ impl VoicePipeline {
         }
 
         self.cancel_requested.store(true, Ordering::SeqCst);
-        *self.current_state.lock().unwrap() = VoiceState::CancellationRequested;
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::CancellationRequested;
 
         if let Some(ref mut rec) = self.recorder {
             let _ = rec.stop();
@@ -881,7 +889,7 @@ impl VoicePipeline {
     }
 
     fn handle_cancelled(&mut self, session_id: &str, reason: &str) {
-        *self.current_state.lock().unwrap() = VoiceState::Cancelled;
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Cancelled;
         let _ = self.event_tx.send(VoiceEvent::Cancelled {
             session_id: session_id.to_string(),
             reason: reason.to_string(),
@@ -890,10 +898,10 @@ impl VoicePipeline {
     }
 
     fn reset_state(&mut self) {
-        *self.current_state.lock().unwrap() = VoiceState::Idle;
-        *self.current_session.lock().unwrap() = None;
-        *self.current_mode.lock().unwrap() = None;
-        *self.current_type.lock().unwrap() = VoiceSessionType::Dictation;
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Idle;
+        *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.current_mode.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = VoiceSessionType::Dictation;
         self.silence_detector = None;
         self.cancel_requested.store(false, Ordering::SeqCst);
     }

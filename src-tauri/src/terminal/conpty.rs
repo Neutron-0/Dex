@@ -47,7 +47,7 @@ impl TerminalSession {
 
     /// Read accumulated unread lines from scrollback
     pub fn read_output(&self, max_lines: Option<usize>) -> Vec<String> {
-        let buf = self.scrollback.read().unwrap();
+        let buf = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
         if let Some(limit) = max_lines {
             if buf.len() > limit {
                 buf[buf.len() - limit..].to_vec()
@@ -61,7 +61,7 @@ impl TerminalSession {
 
     /// Write raw input string to process stdin
     pub fn send_input(&self, input: &str) -> Result<(), String> {
-        let mut writer_lock = self.stdin_writer.lock().unwrap();
+        let mut writer_lock = self.stdin_writer.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref mut writer) = *writer_lock {
             writer.write_all(input.as_bytes()).map_err(|e| format!("Failed to write to terminal stdin: {e}"))?;
             if !input.ends_with('\n') {
@@ -69,7 +69,7 @@ impl TerminalSession {
             }
             writer.flush().map_err(|e| format!("Failed to flush terminal stdin: {e}"))?;
             
-            let mut sb = self.scrollback.write().unwrap();
+            let mut sb = self.scrollback.write().unwrap_or_else(|e| e.into_inner());
             push_capped(&mut sb, format!("> {}", input.trim_end()));
             Ok(())
         } else {
@@ -85,7 +85,7 @@ impl TerminalSession {
 
     /// Terminate process session and all spawned child processes
     pub fn kill(&self) {
-        let mut child_lock = self.child.lock().unwrap();
+        let mut child_lock = self.child.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref mut c) = *child_lock {
             let pid = c.id();
             #[cfg(target_os = "windows")]
@@ -97,7 +97,7 @@ impl TerminalSession {
             let _ = c.kill();
         }
         *child_lock = None;
-        let mut stdin_lock = self.stdin_writer.lock().unwrap();
+        let mut stdin_lock = self.stdin_writer.lock().unwrap_or_else(|e| e.into_inner());
         *stdin_lock = None;
     }
 }
@@ -195,7 +195,7 @@ impl ConPtyManager {
 
         if let Ok(mut child) = spawn_res {
             if let Some(stdin) = child.stdin.take() {
-                *session.stdin_writer.lock().unwrap() = Some(stdin);
+                *session.stdin_writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(stdin);
             }
 
             if let Some(stdout) = child.stdout.take() {
@@ -222,21 +222,21 @@ impl ConPtyManager {
                             line_acc = line_acc[pos + 1..].to_string();
                             let clean = strip_ansi(&line);
                             if !clean.trim().is_empty() {
-                                let mut b = sb_clone.write().unwrap();
+                                let mut b = sb_clone.write().unwrap_or_else(|e| e.into_inner());
                                 push_capped(&mut b, clean);
                             }
                         }
                         let prompt_candidate = line_acc.trim();
                         if !prompt_candidate.is_empty() && (prompt_candidate.ends_with(':') || prompt_candidate.ends_with('?') || prompt_candidate.ends_with('>')) {
                             let clean = strip_ansi(prompt_candidate);
-                            let mut b = sb_clone.write().unwrap();
+                            let mut b = sb_clone.write().unwrap_or_else(|e| e.into_inner());
                             push_capped(&mut b, clean);
                             line_acc.clear();
                         }
                     }
                     if !line_acc.trim().is_empty() {
                         let clean = strip_ansi(&line_acc);
-                        let mut b = sb_clone.write().unwrap();
+                        let mut b = sb_clone.write().unwrap_or_else(|e| e.into_inner());
                         push_capped(&mut b, clean);
                     }
                 });
@@ -266,26 +266,26 @@ impl ConPtyManager {
                             line_acc = line_acc[pos + 1..].to_string();
                             let clean = strip_ansi(&line);
                             if !clean.trim().is_empty() {
-                                let mut b = sb_clone.write().unwrap();
+                                let mut b = sb_clone.write().unwrap_or_else(|e| e.into_inner());
                                 push_capped(&mut b, format!("[stderr] {}", clean));
                             }
                         }
                     }
                     if !line_acc.trim().is_empty() {
                         let clean = strip_ansi(&line_acc);
-                        let mut b = sb_clone.write().unwrap();
+                        let mut b = sb_clone.write().unwrap_or_else(|e| e.into_inner());
                         push_capped(&mut b, format!("[stderr] {}", clean));
                     }
                 });
             }
 
-            *session.child.lock().unwrap() = Some(child);
+            *session.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
         } else {
-            let mut sb = session.scrollback.write().unwrap();
+            let mut sb = session.scrollback.write().unwrap_or_else(|e| e.into_inner());
             sb.push(format!("Dex ConPTY Multiplexer [{target_shell}] ready in {working_dir}"));
         }
 
-        let mut sessions = self.sessions.write().unwrap();
+        let mut sessions = self.sessions.write().unwrap_or_else(|e| e.into_inner());
         sessions.insert(session_id.clone(), session);
 
         Ok(TerminalSessionInfo {
@@ -300,17 +300,17 @@ impl ConPtyManager {
 
     /// Retrieve an existing session by ID
     pub fn get_session(&self, session_id: &str) -> Option<Arc<TerminalSession>> {
-        self.sessions.read().unwrap().get(session_id).cloned()
+        self.sessions.read().unwrap_or_else(|e| e.into_inner()).get(session_id).cloned()
     }
 
     /// List all registered terminal sessions
     pub fn list_sessions(&self) -> Vec<TerminalSessionInfo> {
-        let sessions = self.sessions.read().unwrap();
+        let sessions = self.sessions.read().unwrap_or_else(|e| e.into_inner());
         sessions.iter().map(|(id, sess)| {
-            let line_count = sess.scrollback.read().unwrap().len();
+            let line_count = sess.scrollback.read().unwrap_or_else(|e| e.into_inner()).len();
             // Reap-check: a child that has exited must not report alive.
             let is_alive = {
-                let mut child = sess.child.lock().unwrap();
+                let mut child = sess.child.lock().unwrap_or_else(|e| e.into_inner());
                 match child.as_mut() {
                     Some(c) => matches!(c.try_wait(), Ok(None)),
                     None => false,
@@ -332,7 +332,7 @@ impl ConPtyManager {
         // Remove under the map lock, then kill WITHOUT holding it —
         // kill() runs blocking taskkill and must not stall list/get/create.
         let sess = {
-            let mut sessions = self.sessions.write().unwrap();
+            let mut sessions = self.sessions.write().unwrap_or_else(|e| e.into_inner());
             sessions.remove(session_id)
         };
         if let Some(sess) = sess {

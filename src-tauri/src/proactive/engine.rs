@@ -103,7 +103,7 @@ impl ProactiveEngine {
     }
 
     fn update_pet_reaction(&self, item: &ActivityItem) {
-        let mut pet = self.pet_state.write().unwrap();
+        let mut pet = self.pet_state.write().unwrap_or_else(|e| e.into_inner());
         pet.last_reaction_utc = Utc::now().to_rfc3339();
 
         match item.status {
@@ -145,7 +145,7 @@ impl ProactiveEngine {
         ttl_seconds: u64,
     ) {
         // Enforce Cooldown
-        let mut cooldowns = self.cooldowns.lock().unwrap();
+        let mut cooldowns = self.cooldowns.lock().unwrap_or_else(|e| e.into_inner());
         let now = Instant::now();
 
         if let Some(last_fired) = cooldowns.get(rule_key) {
@@ -157,7 +157,7 @@ impl ProactiveEngine {
         cooldowns.insert(rule_key.to_string(), now);
 
         // Store suggestion (bounded to 20 items)
-        let mut suggestions = self.suggestions.write().unwrap();
+        let mut suggestions = self.suggestions.write().unwrap_or_else(|e| e.into_inner());
         suggestions.retain(|s| s.is_fresh());
 
         let suggestion = ProactiveSuggestion {
@@ -179,14 +179,14 @@ impl ProactiveEngine {
 
     /// Retrieve all fresh proactive suggestions
     pub fn get_suggestions(&self) -> Vec<ProactiveSuggestion> {
-        let mut suggestions = self.suggestions.write().unwrap();
+        let mut suggestions = self.suggestions.write().unwrap_or_else(|e| e.into_inner());
         suggestions.retain(|s| s.is_fresh());
         suggestions.clone()
     }
 
     /// Dismiss a proactive suggestion
     pub fn dismiss_suggestion(&self, id: &str) -> bool {
-        let mut suggestions = self.suggestions.write().unwrap();
+        let mut suggestions = self.suggestions.write().unwrap_or_else(|e| e.into_inner());
         let init_len = suggestions.len();
         suggestions.retain(|s| s.id != id);
         suggestions.len() < init_len
@@ -194,19 +194,19 @@ impl ProactiveEngine {
 
     /// Get current Pet Presence state
     pub fn get_pet_state(&self) -> PetPresenceState {
-        self.pet_state.read().unwrap().clone()
+        self.pet_state.read().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     /// Explicitly set pet mood
     pub fn set_pet_mood(&self, mood: &str) {
-        let mut pet = self.pet_state.write().unwrap();
+        let mut pet = self.pet_state.write().unwrap_or_else(|e| e.into_inner());
         pet.mood = mood.to_string();
         pet.last_reaction_utc = Utc::now().to_rfc3339();
     }
 
     /// Explicitly set pet speech bubble
     pub fn set_speech_bubble(&self, text: Option<String>) {
-        let mut pet = self.pet_state.write().unwrap();
+        let mut pet = self.pet_state.write().unwrap_or_else(|e| e.into_inner());
         pet.speech_bubble = text;
         pet.last_reaction_utc = Utc::now().to_rfc3339();
     }

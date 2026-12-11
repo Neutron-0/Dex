@@ -96,7 +96,7 @@ impl WakeWordEngine {
         }
 
         // 2. Cooldown check: prevent duplicate triggers within 1200ms
-        let mut last_det = self.last_detection.lock().unwrap();
+        let mut last_det = self.last_detection.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(prev) = *last_det {
             if prev.elapsed().as_millis() < 1200 {
                 return WakeWordResult {
@@ -109,7 +109,7 @@ impl WakeWordEngine {
         }
 
         // 3. Sliding audio buffer ingestion
-        let mut buf = self.audio_history.lock().unwrap();
+        let mut buf = self.audio_history.lock().unwrap_or_else(|e| e.into_inner());
         for &s in chunk {
             if buf.len() >= self.config.window_size_samples * 8 {
                 buf.pop_front();

@@ -3,16 +3,15 @@
 use crate::engine::llm::LlmClient;
 use crate::skills::{SkillDefinition, SkillExecutionResult, SkillManager};
 use std::sync::Arc;
-use tokio::sync::Mutex;
 use tauri::State;
 
-pub struct SkillManagerHandle(pub Arc<Mutex<SkillManager>>);
+pub struct SkillManagerHandle(pub Arc<SkillManager>);
 
 #[tauri::command]
 pub async fn list_skills(
     skills_state: State<'_, SkillManagerHandle>,
 ) -> Result<Vec<SkillDefinition>, String> {
-    let mgr = skills_state.0.lock().await;
+    let mgr = &skills_state.0;
     Ok(mgr.list_skills())
 }
 
@@ -21,7 +20,7 @@ pub async fn get_skill(
     skill_id: String,
     skills_state: State<'_, SkillManagerHandle>,
 ) -> Result<Option<SkillDefinition>, String> {
-    let mgr = skills_state.0.lock().await;
+    let mgr = &skills_state.0;
     Ok(mgr.get_skill(&skill_id))
 }
 
@@ -30,7 +29,7 @@ pub async fn read_skill_code(
     skill_id: String,
     skills_state: State<'_, SkillManagerHandle>,
 ) -> Result<String, String> {
-    let mgr = skills_state.0.lock().await;
+    let mgr = &skills_state.0;
     mgr.read_skill_code(&skill_id)
 }
 
@@ -40,7 +39,7 @@ pub async fn execute_skill(
     extra_args: Option<String>,
     skills_state: State<'_, SkillManagerHandle>,
 ) -> Result<SkillExecutionResult, String> {
-    let mgr = skills_state.0.lock().await;
+    let mgr = &skills_state.0;
     mgr.execute_skill(&skill_id, extra_args.as_deref()).await
 }
 
@@ -52,7 +51,7 @@ pub async fn learn_new_skill(
     script_code: String,
     skills_state: State<'_, SkillManagerHandle>,
 ) -> Result<SkillDefinition, String> {
-    let mgr = skills_state.0.lock().await;
+    let mgr = &skills_state.0;
     mgr.learn_new_skill(&name, &description, triggers, &script_code, "user")
 }
 
@@ -63,6 +62,6 @@ pub async fn self_engineer_skill(
     skills_state: State<'_, SkillManagerHandle>,
 ) -> Result<SkillDefinition, String> {
     let llm = LlmClient::from_settings();
-    let mgr = skills_state.0.lock().await;
+    let mgr = &skills_state.0;
     mgr.self_engineer_and_test(&intent, &instruction, &llm).await
 }
