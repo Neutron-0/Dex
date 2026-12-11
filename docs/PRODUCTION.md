@@ -44,8 +44,27 @@ must reach `Valid`.
 Current local test certificate: self-signed `CN=Dex (self-signed test)`
 (thumbprint in `%USERPROFILE%\.tauri\dex-codesign.thumb`, PFX/password
 backed up under `Documents\Dex-Release-Backup`). This proves the pipeline
-end-to-end but does **not** silence SmartScreen — replace it with a
-purchased OV/EV certificate for public distribution.
+end-to-end but does **not** silence SmartScreen.
+
+Public-trust signing routes, in preference order for this project:
+
+1. **SignPath Foundation** (signpath.org) — free CA-issued signing for
+   eligible open-source projects, applied in CI. Requires a public repo
+   and maintainer approval of the application (account creation cannot be
+   automated). This is the target route: zero certificate cost.
+2. **Azure Artifact Signing** — Microsoft-managed public-trust signing
+   (HSM-held keys, no hardware token to buy/ship/lose). Implemented in
+   `sign-windows.ps1` via `DEX_SIGN_AZURE_METADATA` (+ optional
+   `DEX_SIGN_AZURE_DLIB`). Needs an Azure subscription and one-time
+   identity validation; pricing is quota-based (see Azure pricing page).
+3. **Purchased OV/EV certificate** (PFX/thumbprint as below) — works
+   today with the existing script paths; EV tokens add shipping/loss risk
+   that managed signing avoids, so it is no longer the first choice.
+
+Until route 1 or 2 is active, releases ship with the self-signed test
+signature (pipeline-correct, SmartScreen may warn) — disclosed in the
+release notes. The updater's minisign verification is independent of
+Authenticode trust and works regardless.
 
 Configure one of these before `npm run release:installer`:
 
@@ -56,6 +75,10 @@ $env:DEX_SIGN_PASSWORD = '<password>'
 
 # B. Certificate already in CurrentUser\My (recommended on a build workstation)
 $env:DEX_SIGN_THUMBPRINT = '<sha1 thumbprint>'
+
+# C. Azure Artifact Signing (managed public trust)
+$env:DEX_SIGN_AZURE_METADATA = 'C:\secrets\azure-metadata.json'
+# optional: $env:DEX_SIGN_AZURE_DLIB = '...\azure-code-signing-dylib.dll'
 ```
 
 Optional: `$env:DEX_SIGN_TIMESTAMP` (defaults to DigiCert's RFC3161 URL).

@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# Bounded gate: frontend contract tests + typecheck, clippy, and the Rust
+# unit suite. The full local gate (`npm run verify`, incl. every integration
+# suite and the release build) remains the pre-release standard; CI keeps
+# the fast signal green on every change.
+
+jobs:
+  verify:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "2"
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Frontend contract tests
+        run: npm test
+
+      - name: TypeScript check
+        run: npx tsc --noEmit
+
+      - name: Secret scan
+        shell: pwsh
+        run: ./scripts/check-secrets.ps1
+
+      - name: Clippy (warnings denied)
+        run: cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
+
+      - name: Rust unit tests (lib)
+        run: cargo test --manifest-path src-tauri/Cargo.toml --lib

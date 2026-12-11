@@ -9,8 +9,17 @@
 #   $env:DEX_SIGN_PFX        path to a .pfx/.p12 code-signing certificate
 #   $env:DEX_SIGN_PASSWORD   its password
 #   $env:DEX_SIGN_THUMBPRINT SHA-1 thumbprint of a cert in CurrentUser\My
+#   $env:DEX_SIGN_AZURE_METADATA  Azure Artifact Signing metadata.json path
+#   $env:DEX_SIGN_AZURE_DLIB      path to azure-code-signing-dylib.dll
 # Optional:
 #   $env:DEX_SIGN_TIMESTAMP  RFC3161 timestamp URL (default: DigiCert)
+#
+# Signing routes (see docs/PRODUCTION.md):
+#   - Self-signed PFX/thumbprint: local pipeline testing only (untrusted).
+#   - Azure Artifact Signing: Microsoft-managed public-trust certs in HSMs,
+#     no hardware token; requires an Azure subscription + identity validation.
+#   - SignPath Foundation: free CA signing for eligible open-source projects
+#     via CI (application approval required; signs in GitHub Actions).
 #
 # Verify with:  Get-AuthenticodeSignature <file> | Format-List
 
@@ -29,10 +38,11 @@ if (-not (Test-Path -LiteralPath $FilePath)) {
 $thumbprint = $env:DEX_SIGN_THUMBPRINT
 $pfx = $env:DEX_SIGN_PFX
 $password = $env:DEX_SIGN_PASSWORD
+$azureMetadata = $env:DEX_SIGN_AZURE_METADATA
 $timestamp = if ($env:DEX_SIGN_TIMESTAMP) { $env:DEX_SIGN_TIMESTAMP } else { 'http://timestamp.digicert.com' }
 
-if (-not $thumbprint -and -not $pfx) {
-    Write-Host "[sign-windows] no certificate configured (DEX_SIGN_PFX / DEX_SIGN_THUMBPRINT); leaving unsigned: $FilePath"
+if (-not $thumbprint -and -not $pfx -and -not $azureMetadata) {
+    Write-Host "[sign-windows] no certificate configured (DEX_SIGN_PFX / DEX_SIGN_THUMBPRINT / DEX_SIGN_AZURE_METADATA); leaving unsigned: $FilePath"
     exit 0
 }
 
@@ -59,7 +69,26 @@ if (-not $signtool) {
 
 $signArgs = @('sign', '/fd', 'sha256', '/td', 'sha256', '/tr', $timestamp)
 
-if ($thumbprint) {
+if ($azureMetadata) {
+    # Azure Artifact Signing (managed public-trust signing, no local key
+    # material, no hardware token). Requires the Azure Code Signing dylib
+    # (DEX_SIGN_AZURE_DLIB or default install location) and a metadata.json
+    # produced by `az artifact-signing` / portal profile download.
+    $dlib = $env:DEX_SIGN_AZURE_DLIB
+    if (-not $dlib) {
+        $candidate = Join-Path $env:USERPROFILE '.azure\codesigning\azure-code-signing-dylib.dll'
+        if (Test-Path $candidate) { $dlib = $candidate }
+    }
+    if (-not $dlib -or -not (Test-Path $dlib)) {
+        Write-Error 'sign-windows: DEX_SIGN_AZURE_METADATA set but azure-code-signing-dylib.dll not found (set DEX_SIGN_AZURE_DLIB).'
+        exit 1
+    }
+    if (-not (Test-Path $azureMetadata)) {
+        Write-Error "sign-windows: Azure metadata file not found: $azureMetadata"
+        exit 1
+    }
+    $signArgs += @('/dlib', $dlib, '/dmdf', $azureMetadata)
+} elseif ($thumbprint) {
     $signArgs += @('/sha1', $thumbprint)
 } else {
     $signArgs += @('/f', $pfx)
