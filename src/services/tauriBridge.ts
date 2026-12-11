@@ -32,7 +32,8 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
   }
 
   // --- Browser Mock Fallback Implementation ---
-  console.info(`[Browser Dev Mock] Executing IPC command: '${cmd}'`, args);
+  // Never log raw args: they routinely contain API keys.
+  console.info(`[Browser Dev Mock] Executing IPC command: '${cmd}'`);
 
   switch (cmd) {
     case 'start_execution': {
@@ -98,13 +99,22 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'get_app_settings':
       return {
-        theme: 'dark',
-        voice_activation_key: 'F8',
-        assistant_activation_key: 'F9',
-        default_model: 'vosk-small-en-us',
-        vad_sensitivity: -45,
-        audio_hangover_ms: 600,
-        local_only_mode: true,
+        provider: 'groq',
+        model: 'llama-3.3-70b-versatile',
+        script_model: '',
+        vision_model: '',
+        research_model: '',
+        fast_model: '',
+        transcription_model: 'whisper-large-v3',
+        api_key: '',
+        base_url: 'https://api.groq.com/openai/v1',
+        providers: {},
+        persona: '',
+        auto_start: false,
+        voice_language: 'en-us',
+        hotkey: 'Ctrl+Shift+D',
+        voice_hotkey: 'Ctrl+Shift+V',
+        laya_enabled: false,
       } as unknown as T;
 
     case 'save_app_settings':
@@ -112,12 +122,12 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'get_system_stats':
       return {
-        cpu_usage: 8.5,
+        cpu_usage_pct: 8.5,
         memory_used_mb: 14200,
         memory_total_mb: 32768,
-        battery_percent: 100,
+        battery_pct: 100,
         is_charging: true,
-        uptime_seconds: 86400,
+        cpu_temp_c: 52,
       } as unknown as T;
 
     case 'list_desktop_windows':
@@ -216,16 +226,27 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       return undefined as unknown as T;
 
     case 'get_onboarding_status':
-      return { is_completed: true, completed_at_utc: new Date().toISOString(), version: 1 } as unknown as T;
+      return { is_completed: true, completed_at: new Date().toISOString(), current_step: 6, default_provider: 'groq' } as unknown as T;
 
     case 'get_environment_report':
       return {
-        os_version: 'Windows 11 x64',
-        cpu_cores: 16,
-        total_memory_mb: 32768,
-        has_microphone: true,
-        has_gpu: true,
-        is_supported: true,
+        audio_device_available: true,
+        audio_device_name: 'Mock Microphone',
+        hotkeys_registered: true,
+        vosk_model_ready: true,
+        vosk_model_path: 'models/vosk-model-small-en-us-0.15',
+        providers: [],
+        effective_capabilities: {
+          dictation_available: true,
+          voice_assistant_available: true,
+          local_planning_available: true,
+          cloud_planning_available: false,
+          agent_monitoring_available: true,
+          screen_tools_available: true,
+          offline_guaranteed: true,
+        },
+        cursor_detected: true,
+        claude_detected: false,
       } as unknown as T;
 
     case 'get_context_snapshot':
@@ -249,11 +270,14 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'get_personalization_profile':
       return {
-        preferred_case: 'auto',
-        app_casing_rules: {
-          'code.exe': 'camel_case',
-          'windowsterminal.exe': 'snake_case',
-        },
+        app_mappings: [
+          { process_name: 'code.exe', dev_case_mode: 'camel_case' },
+          { process_name: 'windowsterminal.exe', dev_case_mode: 'snake_case' },
+        ],
+        default_casing: 'auto',
+        auto_minimize_hud_after_dictation: false,
+        preferred_voice_tone: 'neutral',
+        updated_at_utc: new Date().toISOString(),
       } as unknown as T;
 
     case 'list_models':
@@ -264,8 +288,10 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
           category: 'asr',
           size_mb: 40,
           description: 'Ultra-fast offline acoustic model (< 50MB RAM)',
-          is_installed: true,
+          filename: 'vosk-model-small-en-us-0.15.zip',
+          download_url: 'https://alphacephei.com/vosk/models/vosk-model-small-en-us-0.15.zip',
           is_active: true,
+          status: { status: 'installed', details: { local_path: 'models/vosk-model-small-en-us-0.15', size_bytes: 42_000_000 } },
         },
         {
           id: 'vosk-en-us-0.22',
@@ -273,8 +299,10 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
           category: 'asr',
           size_mb: 1800,
           description: 'High accuracy technical transcription',
-          is_installed: false,
+          filename: 'vosk-model-en-us-0.22.zip',
+          download_url: 'https://alphacephei.com/vosk/models/vosk-model-en-us-0.22.zip',
           is_active: false,
+          status: { status: 'not_installed' },
         },
         {
           id: 'whisper-base-en-ggml',
@@ -282,8 +310,10 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
           category: 'asr',
           size_mb: 148,
           description: 'Quantized Whisper.cpp model',
-          is_installed: false,
+          filename: 'ggml-base.en.bin',
+          download_url: 'https://huggingface.co/ggerganov/whisper.cpp/resolve/main/ggml-base.en.bin',
           is_active: false,
+          status: { status: 'not_installed' },
         },
         {
           id: 'minicpm-v-2_6',
@@ -291,8 +321,10 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
           category: 'vision',
           size_mb: 5800,
           description: 'Local multimodal visual companion',
-          is_installed: false,
+          filename: 'minicpm-v-2_6.gguf',
+          download_url: 'https://huggingface.co/openbmb/MiniCPM-V-2_6-gguf/resolve/main/minicpm-v-2_6.gguf',
           is_active: false,
+          status: { status: 'not_installed' },
         },
       ] as unknown as T;
 
@@ -520,7 +552,7 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     }
 
     case 'tts_status':
-      return { piper_available: false, piper_path: null, sapi_available: true, edge_available: true } as unknown as T;
+      return { piper_available: false, piper_path: null, piper_voices: [], sapi_available: true, edge_available: true } as unknown as T;
 
     case 'speak_native_tts':
     case 'stop_native_tts':
@@ -566,9 +598,42 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'delete_user_data':
       return undefined as unknown as T;
 
-    default:
-      console.warn(`[Tauri Bridge] Unhandled IPC command fallback for '${cmd}'`);
+    case 'test_llm_connection':
+      // Honest preview behavior: there is no backend in browser preview, so
+      // a connection test must not claim success (previously this command
+      // was unhandled and returned undefined, which the wizard treated as a
+      // successful validation of any API key). The wizard's contract here
+      // is string-on-success / throw-on-failure.
+      throw new Error('Browser preview: no backend available to test the connection. Use the desktop app.');
+
+    case 'show_main_window':
+    case 'hide_main_window':
+    case 'show_pet_window':
+    case 'hide_pet_window':
+    case 'pet_drag_start':
+    case 'pet_drag_end':
       return undefined as unknown as T;
+
+    case 'toggle_main_window':
+    case 'toggle_pet_window':
+      return true as unknown as T;
+
+    case 'get_pet_window_info':
+      return {
+        exists: true,
+        visible: true,
+        always_on_top: true,
+        x: 1600,
+        y: 700,
+        width: 260,
+        height: 320,
+      } as unknown as T;
+
+    default:
+      // Fail loud instead of fake-succeeding with undefined: callers that
+      // treat a resolved promise as success (validation, saves, deletes)
+      // silently proceeded on unhandled commands in preview.
+      throw new Error(`[Browser Dev Mock] Unhandled IPC command '${cmd}' (no mock case implemented)`);
   }
 }
 

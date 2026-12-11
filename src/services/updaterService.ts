@@ -22,13 +22,26 @@ export interface UpdateProgress {
   phase: 'downloading' | 'installing' | 'done';
 }
 
+interface PendingUpdate {
+  info: UpdateInfo;
+  handle: Update;
+}
+
 function pendingUpdate(info: UpdateInfo): Update {
   // The plugin returns an `Update` handle that must be kept to install it.
-  const handle = (globalThis as unknown as { __dexUpdate?: Update }).__dexUpdate;
-  if (!handle) {
+  // The handle is paired with the info it was minted from: a second check
+  // overwrites the global, and installing must never silently install a
+  // different version than the one the UI displayed.
+  const pending = (globalThis as unknown as { __dexUpdate?: PendingUpdate }).__dexUpdate;
+  if (!pending) {
     throw new Error(`Update ${info.version} is no longer available; check again.`);
   }
-  return handle;
+  if (pending.info.version !== info.version || pending.handle.version !== info.version) {
+    throw new Error(
+      `Pending update changed (displayed ${info.version}, available ${pending.handle.version}); check again before installing.`
+    );
+  }
+  return pending.handle;
 }
 
 /** Returns update metadata when a newer signed release exists, else null. */
@@ -38,13 +51,14 @@ export async function checkForUpdate(): Promise<UpdateInfo | null> {
   }
   const update = await check();
   if (!update) return null;
-  (globalThis as unknown as { __dexUpdate?: Update }).__dexUpdate = update;
-  return {
+  const info: UpdateInfo = {
     version: update.version,
     currentVersion: update.currentVersion,
     date: update.date,
     body: update.body,
   };
+  (globalThis as unknown as { __dexUpdate?: PendingUpdate }).__dexUpdate = { info, handle: update };
+  return info;
 }
 
 /** Download + install the pending update, reporting progress. */

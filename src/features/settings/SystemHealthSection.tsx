@@ -92,6 +92,10 @@ export const SystemHealthSection: React.FC = () => {
       await relaunchApp();
     } catch (err) {
       setUpdateError(String(err));
+      // Clear progress so Install is re-enabled for a retry; previously a
+      // failed download left progress non-null and the button permanently
+      // disabled with no way to retry or re-check.
+      setProgress(null);
     }
   };
 

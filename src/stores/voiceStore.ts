@@ -53,6 +53,11 @@ const defaultProfile: LanguageProfile = {
   language: 'en',
 };
 
+// Synchronous single-flight for session starts: rapid double-presses (F8
+// keydown + global hotkey, double-clicks) both read state!=='listening'
+// before either await lands and used to double-start backend sessions.
+let startInFlight = false;
+
 export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   state: 'idle',
   mode: null,
@@ -73,22 +78,30 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   clearSomBadges: () => set({ somBadges: [] }),
 
   startDictation: async (mode = 'push_to_talk') => {
+    if (startInFlight) return;
+    startInFlight = true;
     try {
       set({ error: null, mode, sessionType: 'dictation', assistantFeedback: null, actionStatus: null });
       const sessionId = await safeInvoke<string>('start_dictation', { mode });
       set({ state: 'listening', sessionId });
     } catch (err: unknown) {
       set({ state: 'error', error: String(err) });
+    } finally {
+      startInFlight = false;
     }
   },
 
   startAssistant: async (mode = 'toggle') => {
+    if (startInFlight) return;
+    startInFlight = true;
     try {
       set({ error: null, mode, sessionType: 'assistant', assistantFeedback: null, actionStatus: null });
       const sessionId = await safeInvoke<string>('start_assistant', { mode });
       set({ state: 'listening', sessionId });
     } catch (err: unknown) {
       set({ state: 'error', error: String(err) });
+    } finally {
+      startInFlight = false;
     }
   },
 

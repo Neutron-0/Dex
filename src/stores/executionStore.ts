@@ -4,11 +4,16 @@ import { create } from 'zustand';
 import { Execution, ExecutionEvent, ExecutionPlan, ExecutionStatus, ExecutionStep, StepStatus } from '../types/execution';
 import { tauriService, isTauri } from '../services/tauri';
 
+// In-flight approval resolutions, keyed by execution:step, to make
+// double-clicks on Authorize/Reject idempotent.
+const approvalInFlight = new Set<string>();
+
 interface ExecutionStoreState {
   currentExecution: Execution | null;
   activeStepId: string | null;
   status: ExecutionStatus;
   isExecuting: boolean;
+  error: string | null;
   
   // Actions
   startExecution: (goal: string) => Promise<string>;
@@ -23,8 +28,15 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
   activeStepId: null,
   status: 'idle',
   isExecuting: false,
+  error: null,
 
   startExecution: async (goal: string) => {
+    // Single-flight: voice/chat/widget paths must not spawn competing
+    // executions whose terminal events clobber each other's UI state.
+    // (Thrown before any state mutation so a running execution is untouched.)
+    if (get().isExecuting) {
+      throw new Error('An execution is already in progress');
+    }
     try {
       set({ status: 'received', isExecuting: true });
       const executionId = await tauriService.startExecution(goal);
@@ -107,15 +119,31 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
   cancelExecution: async () => {
     const current = get().currentExecution;
     if (current) {
-      await tauriService.cancelExecution(current.id);
-      set({ status: 'cancelled', isExecuting: false });
+      try {
+        await tauriService.cancelExecution(current.id);
+        set({ status: 'cancelled', isExecuting: false });
+      } catch (e: unknown) {
+        // Backend cancel failed (e.g. already finished): stay truthful —
+        // keep the executing state and surface the error instead of
+        // optimistically showing "cancelled".
+        set({ error: String(e) });
+      }
     }
   },
 
   approveStep: async (stepId: string, approved: boolean) => {
     const current = get().currentExecution;
-    if (current) {
+    if (!current) return;
+    const flightKey = `${current.id}:${stepId}`;
+    if (approvalInFlight.has(flightKey)) return;
+    approvalInFlight.add(flightKey);
+    try {
       await tauriService.approveStep(current.id, stepId, approved);
+    } catch (e: unknown) {
+      set({ error: String(e) });
+      throw e;
+    } finally {
+      approvalInFlight.delete(flightKey);
     }
   },
 
@@ -326,14 +354,18 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
         break;
 
       case 'ApprovalRequested':
+        // Ignore approval events for executions that aren't current.
+        if (current && current.id !== payload.execution_id) break;
         set({ status: 'waiting_approval' });
         break;
 
       case 'ApprovalResolved':
+        if (current && current.id !== payload.execution_id) break;
         set({ status: 'executing' });
         break;
 
       case 'ExecutionCompleted':
+        if (current && current.id !== payload.execution_id) break;
         set({
           status: 'completed',
           isExecuting: false,
@@ -352,6 +384,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
         break;
 
       case 'ExecutionFailed':
+        if (current && current.id !== payload.execution_id) break;
         set({
           status: 'failed',
           isExecuting: false,
@@ -370,6 +403,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
         break;
 
       case 'ExecutionCancelled':
+        if (current && current.id !== payload.execution_id) break;
         set({ status: 'cancelled', isExecuting: false, activeStepId: null });
         break;
     }

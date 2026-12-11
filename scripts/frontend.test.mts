@@ -22,8 +22,11 @@ test('tauriBridge safeInvoke returns deterministic browser mock fallback when ou
   assert.equal(isTauri(), false);
 
   const settings = await safeInvoke<Record<string, unknown>>('get_app_settings');
-  assert.equal(settings.theme, 'dark');
-  assert.equal(settings.local_only_mode, true);
+  // Mock must match the real AppSettings contract (provider/model/api_key…),
+  // not the historical {theme, local_only_mode} placeholder shape.
+  assert.equal(settings.provider, 'groq');
+  assert.equal(settings.api_key, '');
+  assert.equal(typeof settings.base_url, 'string');
 
   const privacy = await safeInvoke<Record<string, unknown>>('get_privacy_policy');
   assert.equal(privacy.local_only_mode, true);

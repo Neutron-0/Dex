@@ -177,7 +177,15 @@ export const ChatView: React.FC = () => {
                         setActiveSpeakingId(null);
                       } else {
                         setActiveSpeakingId(msg.id);
-                        void ttsService.speak(msg.content);
+                        // Always clear the indicator when speech ends (or
+                        // never starts, e.g. status-narration filter):
+                        // previously it stuck on the "stop" icon forever.
+                        void ttsService
+                          .speak(msg.content)
+                          .catch(() => {})
+                          .finally(() => {
+                            setActiveSpeakingId((cur) => (cur === msg.id ? null : cur));
+                          });
                       }
                     }}
                     className="p-1 rounded hover:bg-[#23263b] text-gray-400 hover:text-cyan-300 transition-colors"

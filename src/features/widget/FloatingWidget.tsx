@@ -56,6 +56,18 @@ export const FloatingWidget: React.FC = () => {
   const isListening = voiceState === 'listening';
   const isBusy = voiceState === 'transcribing' || voiceState === 'routing';
 
+  // Speak each distinct response once: voice feedback (assistantFeedback)
+  // and the completed chat message usually carry the same text; speaking
+  // both (and re-speaking on transcript-dep effect re-runs) doubled audio.
+  const lastSpokenRef = React.useRef<{ text: string; at: number } | null>(null);
+  const speakOnce = React.useCallback((text: string) => {
+    const now = Date.now();
+    const last = lastSpokenRef.current;
+    if (last && last.text === text && now - last.at < 3000) return;
+    lastSpokenRef.current = { text, at: now };
+    void ttsService.speak(text).catch(() => {});
+  }, []);
+
   // Reactively update speech bubble & studio-grade human neural voice
   useEffect(() => {
     if (voiceError) {
@@ -65,7 +77,7 @@ export const FloatingWidget: React.FC = () => {
       setBubbleText(assistantFeedback);
       setShowBubble(true);
       // Speak using Edge Neural Voice (Studio Human Quality, zero subscription)
-      void ttsService.speak(assistantFeedback);
+      speakOnce(assistantFeedback);
       const timer = setTimeout(() => setShowBubble(false), 8000);
       return () => clearTimeout(timer);
     } else if (actionStatus) {
@@ -116,7 +128,7 @@ export const FloatingWidget: React.FC = () => {
       if (isFinal) {
         const p = transcript.trim();
         if (p) {
-          void startExecution(p);
+          void startExecution(p).catch(() => {});
           webSpeechService.stopListening();
         }
       }
@@ -132,7 +144,7 @@ export const FloatingWidget: React.FC = () => {
     if (lastMsg && lastMsg.role === 'assistant' && lastMsg.status === 'completed' && lastMsg.content) {
       setBubbleText(lastMsg.content);
       setShowBubble(true);
-      void ttsService.speak(lastMsg.content);
+      speakOnce(lastMsg.content);
       const timer = setTimeout(() => setShowBubble(false), 8000);
       return () => clearTimeout(timer);
     }
@@ -260,8 +272,11 @@ export const FloatingWidget: React.FC = () => {
   /** Magnetic snap: if a drag ends near an edge, settle flush against it. */
   const snapToEdgeIfNear = React.useCallback(async () => {
     if (!isTauri()) return;
+    const gen = dragGenRef.current;
     const g = await fetchGeometry();
     if (!g) return;
+    // A new drag started while fetching geometry: never yank the window.
+    if (gen !== dragGenRef.current) return;
     try {
       const win = getCurrentWebviewWindow();
       const THRESHOLD = 24;
@@ -317,15 +332,25 @@ export const FloatingWidget: React.FC = () => {
   // per-frame IPC to lag or freeze. Clip starts after a 3px threshold and
   // ends exactly on release (document up/cancel/blur or lost capture).
   const dragRef = React.useRef<{
+    pointerId: number;
     downScreenX: number;
     downScreenY: number;
     didDrag: boolean;
     started: boolean;
   } | null>(null);
+  // Incremented on every pointerdown; in-flight snap operations compare
+  // against it and abort if a new drag has begun.
+  const dragGenRef = React.useRef(0);
 
   const stopDragState = React.useCallback(() => {
     const d = dragRef.current;
-    if (d?.started) void safeInvoke('pet_drag_end');
+    if (d?.started) {
+      // Retry once: a rejected pet_drag_end would leave the backend
+      // cursor-polling drag thread moving the window forever.
+      void safeInvoke('pet_drag_end').catch(() => {
+        void safeInvoke('pet_drag_end').catch(() => {});
+      });
+    }
     const wasDrag = d?.didDrag ?? false;
     dragRef.current = null;
     setIsDraggingPet(false);
@@ -335,7 +360,7 @@ export const FloatingWidget: React.FC = () => {
   useEffect(() => {
     const onMove = (e: PointerEvent) => {
       const d = dragRef.current;
-      if (!d || d.didDrag) return;
+      if (!d || d.didDrag || e.pointerId !== d.pointerId) return;
       const dx = e.screenX - d.downScreenX;
       const dy = e.screenY - d.downScreenY;
       if (Math.abs(dx) <= 3 && Math.abs(dy) <= 3) return;
@@ -343,27 +368,38 @@ export const FloatingWidget: React.FC = () => {
       setIsDraggingPet(true);
       if (isTauri() && !d.started) {
         d.started = true;
-        void safeInvoke('pet_drag_start');
+        void safeInvoke('pet_drag_start').catch(() => {
+          // Backend drag never started: allow retry on a later move
+          // instead of believing the thread is running.
+          if (dragRef.current === d) d.started = false;
+        });
       }
     };
-    const onUp = () => stopDragState();
+    const onUp = (e: PointerEvent) => {
+      const d = dragRef.current;
+      if (d && e.pointerId !== d.pointerId) return;
+      stopDragState();
+    };
+    const onBlur = () => stopDragState();
     document.addEventListener('pointermove', onMove);
     document.addEventListener('pointerup', onUp);
     document.addEventListener('pointercancel', onUp);
-    window.addEventListener('blur', onUp);
+    window.addEventListener('blur', onBlur);
     return () => {
       document.removeEventListener('pointermove', onMove);
       document.removeEventListener('pointerup', onUp);
       document.removeEventListener('pointercancel', onUp);
-      window.removeEventListener('blur', onUp);
+      window.removeEventListener('blur', onBlur);
     };
   }, [stopDragState]);
 
   const handlePetPointerDown = (e: React.PointerEvent) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || !e.isPrimary || dragRef.current) return;
+    dragGenRef.current += 1;
     setShowAnimPicker(false);
     clearOverride();
     dragRef.current = {
+      pointerId: e.pointerId,
       downScreenX: e.screenX,
       downScreenY: e.screenY,
       didDrag: false,
@@ -425,7 +461,17 @@ export const FloatingWidget: React.FC = () => {
       {/* 2. Living Animated Character / Mascot (Draggable & Tap-to-Talk) */}
       <div
         onPointerDown={handlePetPointerDown}
-        onLostPointerCapture={() => { if (dragRef.current?.didDrag) stopDragState(); }}
+        onLostPointerCapture={() => {
+          const d = dragRef.current;
+          if (!d) return;
+          if (d.didDrag) {
+            stopDragState();
+          } else {
+            // Non-drag capture loss: clear the stale drag so the isPrimary/
+            // existing-drag guard can't block the next press forever.
+            dragRef.current = null;
+          }
+        }}
         onPointerUp={handlePetPointerUp}
         className={`relative flex items-center justify-center my-1 group ${isDraggingPet ? 'cursor-grabbing' : 'cursor-move'}`}
         title="Tap Dex to talk or drag to move!"

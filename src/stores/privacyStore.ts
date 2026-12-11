@@ -61,13 +61,17 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
   },
 
   updatePolicy: async (partialPolicy: Partial<PrivacyPolicy>) => {
+    const previous = get().policy;
+    const updated = { ...previous, ...partialPolicy };
+    set({ policy: updated });
     try {
-      const updated = { ...get().policy, ...partialPolicy };
-      set({ policy: updated });
       await safeInvoke('update_privacy_policy', { policy: updated });
       void get().fetchCapabilities();
     } catch (err: unknown) {
-      set({ error: String(err) });
+      // Roll back the optimistic update: the backend still holds the old
+      // policy, and showing the new one would misrepresent permissions
+      // (e.g. local-only appearing on while egress stays allowed).
+      set({ policy: previous, error: String(err) });
     }
   },
 

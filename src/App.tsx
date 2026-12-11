@@ -109,6 +109,7 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let cancelled = false;
 
     const setupListener = async () => {
       try {
@@ -119,6 +120,9 @@ export const App: React.FC = () => {
           processGraphEvent(event);
           processPetEvent(event);
         });
+        // Unmounted (incl. StrictMode double-mount) while subscribing:
+        // tear down immediately instead of leaking a duplicate listener.
+        if (cancelled && unlisten) unlisten();
       } catch (err) {
         console.warn('Tauri event listener not initialized (running in web browser preview mode):', err);
       }
@@ -127,6 +131,7 @@ export const App: React.FC = () => {
     setupListener();
 
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, [processExecutionEvent, processChatEvent, processGraphEvent, processPetEvent]);
@@ -134,8 +139,21 @@ export const App: React.FC = () => {
   // System-wide Native Global Hotkey Listener (F8 / F9 / Alt+V / Alt+A from anywhere in Windows)
   useEffect(() => {
     let unlisten: (() => void) | undefined;
+    let cancelled = false;
 
     const setupHotkeyListener = async () => {
+      // ONLY the widget window owns voice toggling. The backend broadcasts
+      // hotkey:trigger to every window; unguarded, widget+main+overlay each
+      // invoked start/stop on the shared pipeline and raced each other.
+      if (isTauri()) {
+        try {
+          const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
+          if (getCurrentWebviewWindow().label !== 'widget') return;
+        } catch {
+          return;
+        }
+      }
+      if (cancelled) return;
       try {
         unlisten = await safeListen<string>('hotkey:trigger', (event) => {
           const action = event.payload;
@@ -161,6 +179,7 @@ export const App: React.FC = () => {
             }
           }
         });
+        if (cancelled && unlisten) unlisten();
       } catch (err) {
         console.warn('Failed to register global hotkey listener:', err);
       }
@@ -169,15 +188,20 @@ export const App: React.FC = () => {
     void setupHotkeyListener();
 
     return () => {
+      cancelled = true;
       if (unlisten) unlisten();
     };
   }, []);
 
-  // Window Focus Fallback Keyboard Shortcuts
+  // Window Focus Fallback Keyboard Shortcuts (browser preview only — in the
+  // desktop build the native global hotkey broadcast above is the single
+  // toggle path; a per-window F8 handler here double-toggled when the
+  // dashboard itself had focus. Escape-cancel remains active everywhere.)
   // F8 / Alt+V: Dictation Toggle
   // F9 / Alt+A / Ctrl+Shift+A: Voice Assistant Toggle
   // Escape: Cancel active voice/execution
   useEffect(() => {
+    const browserPreview = !isTauri();
     const handleKeyDown = (e: KeyboardEvent) => {
       const {
         state: currentVoiceState,
@@ -188,7 +212,7 @@ export const App: React.FC = () => {
         cancelDictation,
       } = useVoiceStore.getState();
 
-      if (e.key === 'F8' || (e.altKey && e.key.toLowerCase() === 'v')) {
+      if (browserPreview && (e.key === 'F8' || (e.altKey && e.key.toLowerCase() === 'v'))) {
         e.preventDefault();
         if (currentVoiceState === 'listening' && currentSessionType === 'dictation') {
           void stopDictation();
@@ -196,9 +220,10 @@ export const App: React.FC = () => {
           void startDictation('toggle');
         }
       } else if (
-        e.key === 'F9' ||
+        browserPreview &&
+        (e.key === 'F9' ||
         (e.altKey && e.key.toLowerCase() === 'a') ||
-        (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a')
+        (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'a'))
       ) {
         e.preventDefault();
         if (currentVoiceState === 'listening' && currentSessionType === 'assistant') {

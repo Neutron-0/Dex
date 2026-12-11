@@ -30,28 +30,39 @@ export const SomOverlay: React.FC = () => {
   useEffect(() => {
     let unlistenHighlight: (() => void) | undefined;
     let unlistenPoint: (() => void) | undefined;
+    let cancelled = false;
+    const timers: ReturnType<typeof setTimeout>[] = [];
 
     const setupListeners = async () => {
       unlistenHighlight = await safeListen<HighlightTarget>('overlay:highlight', (event) => {
+        if (cancelled) return;
         const item = { ...event.payload, id: `hl-${Date.now()}-${Math.random()}` };
         setHighlights((prev) => [...prev, item]);
-        setTimeout(() => {
+        timers.push(setTimeout(() => {
           setHighlights((prev) => prev.filter((h) => h.id !== item.id));
-        }, 2000);
+        }, 2000));
       });
+      if (cancelled) {
+        unlistenHighlight?.();
+        return;
+      }
 
       unlistenPoint = await safeListen<PointTarget>('overlay:point', (event) => {
+        if (cancelled) return;
         const item = { ...event.payload, id: `pt-${Date.now()}-${Math.random()}` };
         setPoints((prev) => [...prev, item]);
-        setTimeout(() => {
+        timers.push(setTimeout(() => {
           setPoints((prev) => prev.filter((p) => p.id !== item.id));
-        }, 1500);
+        }, 1500));
       });
+      if (cancelled) unlistenPoint?.();
     };
 
     void setupListeners();
 
     return () => {
+      cancelled = true;
+      timers.forEach(clearTimeout);
       if (unlistenHighlight) unlistenHighlight();
       if (unlistenPoint) unlistenPoint();
     };

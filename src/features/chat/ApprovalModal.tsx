@@ -8,12 +8,25 @@ import { ShieldAlert, Check, X, Terminal } from 'lucide-react';
 export const ApprovalModal: React.FC = () => {
   const { approvalDialog, setApprovalDialog } = useChatStore();
   const { approveStep } = useExecutionStore();
+  const [pending, setPending] = React.useState(false);
+  const [error, setError] = React.useState<string | null>(null);
 
   if (!approvalDialog || !approvalDialog.isOpen) return null;
 
   const handleResolve = async (approved: boolean) => {
-    await approveStep(approvalDialog.stepId, approved);
-    setApprovalDialog(null);
+    if (pending) return;
+    setPending(true);
+    setError(null);
+    try {
+      await approveStep(approvalDialog.stepId, approved);
+      setApprovalDialog(null);
+    } catch (e: unknown) {
+      // Keep the dialog open on failure so the user can retry — closing it
+      // would strand the execution in WaitingApproval with no visible path.
+      setError(String(e));
+    } finally {
+      setPending(false);
+    }
   };
 
   return (
@@ -42,20 +55,24 @@ export const ApprovalModal: React.FC = () => {
           )}
         </div>
 
+        {error && <p className="text-xs text-rose-300">{error}</p>}
+
         <div className="flex items-center justify-end gap-2 pt-2">
           <button
             onClick={() => handleResolve(false)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-gray-300 bg-[#202234] hover:bg-[#2b2e45] transition-colors"
+            disabled={pending}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-gray-300 bg-[#202234] hover:bg-[#2b2e45] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <X className="w-3.5 h-3.5" />
             Reject
           </button>
           <button
             onClick={() => handleResolve(true)}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-white bg-amber-600 hover:bg-amber-500 transition-colors shadow-lg shadow-amber-600/30"
+            disabled={pending}
+            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-white bg-amber-600 hover:bg-amber-500 transition-colors shadow-lg shadow-amber-600/30 disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Check className="w-3.5 h-3.5" />
-            Authorize Action
+            {pending ? 'Resolving…' : 'Authorize Action'}
           </button>
         </div>
       </div>

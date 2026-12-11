@@ -21,8 +21,15 @@ export const MemoryView: React.FC = () => {
 
   const handleAddMemory = async () => {
     if (!newKey.trim() || !newValue.trim()) return;
-    setMemories([...memories, { key: newKey.trim(), value: newValue.trim() }]);
-    await startExecution(`remember key '${newKey.trim()}' with value '${newValue.trim()}'`);
+    const item = { key: newKey.trim(), value: newValue.trim() };
+    setMemories((prev) => [...prev, item]);
+    try {
+      await startExecution(`remember key '${item.key}' with value '${item.value}'`);
+    } catch {
+      // Roll back the optimistic entry so UI and backend stay in sync.
+      setMemories((prev) => prev.filter((m) => m.key !== item.key));
+      return;
+    }
     setNewKey('');
     setNewValue('');
   };
@@ -90,9 +97,9 @@ export const MemoryView: React.FC = () => {
 
       {/* Memory List */}
       <div className="flex-1 overflow-y-auto space-y-2">
-        {filtered.map((item, idx) => (
+        {filtered.map((item) => (
           <div
-            key={idx}
+            key={item.key}
             className="p-3.5 rounded-xl bg-[#141522] border border-[#24263a] flex items-center justify-between hover:border-[#343750] transition-colors"
           >
             <div>
@@ -103,8 +110,16 @@ export const MemoryView: React.FC = () => {
             </div>
             <button
               onClick={async () => {
-                setMemories(memories.filter((_, i) => i !== idx));
-                await startExecution(`forget key '${item.key}'`);
+                // Delete by key, not filtered-list index (the old index-based
+                // removal deleted the wrong memory while a search filter
+                // was active, diverging UI from backend).
+                const removed = item;
+                setMemories((prev) => prev.filter((m) => m.key !== removed.key));
+                try {
+                  await startExecution(`forget key '${removed.key}'`);
+                } catch {
+                  setMemories((prev) => [...prev, removed]);
+                }
               }}
               title="Delete memory"
               className="p-1.5 text-gray-500 hover:text-rose-400 hover:bg-[#202235] rounded-lg transition-colors cursor-pointer"
