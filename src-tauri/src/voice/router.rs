@@ -625,13 +625,9 @@ impl VoiceRouter {
         }
 
         // Action keywords anywhere in short queries
-        if lower.contains("screenshot") || lower.contains("recycle bin") || lower.contains("task manager")
+        lower.contains("screenshot") || lower.contains("recycle bin") || lower.contains("task manager")
             || lower.contains("lock screen") || lower.contains("sleep mode") || lower.contains("spotify")
-            || lower.contains("volume") || lower.contains("music") {
-            return true;
-        }
-
-        false
+            || lower.contains("volume") || lower.contains("music")
     }
 
     fn is_compound_utterance(lower: &str) -> bool {

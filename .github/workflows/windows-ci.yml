@@ -21,6 +21,10 @@ jobs:
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
         with:
+          # Pinned to the locally verified toolchain so CI clippy matches
+          # `npm run verify` exactly (floating stable drifted ahead and
+          # surfaced new lints). Bump deliberately, with a local verify.
+          toolchain: "1.97.1"
           components: clippy
 
       - name: Install frontend dependencies

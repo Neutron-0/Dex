@@ -33,6 +33,11 @@ pub fn capture_region_jpeg_base64(x: i32, y: i32, width: i32, height: i32) -> Re
     if width <= 0 || height <= 0 {
         return Err("Invalid screenshot dimensions".into());
     }
+    // Cap total pixels so width*height*4 allocations stay bounded and
+    // i32-overlap-free even for absurd virtual-screen rects.
+    if (width as i64).saturating_mul(height as i64) > 64_000_000 {
+        return Err("Screenshot dimensions too large".into());
+    }
 
     unsafe {
         let hdc_screen: HDC = GetDC(HWND(std::ptr::null_mut()));
@@ -76,7 +81,7 @@ pub fn capture_region_jpeg_base64(x: i32, y: i32, width: i32, height: i32) -> Re
         }
 
         let mut rgb_bytes = Vec::with_capacity((width * height * 3) as usize);
-        for chunk in raw_bytes.chunks_exact(4) {
+        for chunk in raw_bytes.as_chunks::<4>().0 {
             rgb_bytes.push(chunk[2]); // R (from BGR)
             rgb_bytes.push(chunk[1]); // G
             rgb_bytes.push(chunk[0]); // B
@@ -119,6 +124,11 @@ pub fn capture_active_window_jpeg_base64() -> Result<(String, usize, i32, i32, i
 pub fn capture_region_base64(x: i32, y: i32, width: i32, height: i32) -> Result<(String, usize), String> {
     if width <= 0 || height <= 0 {
         return Err("Invalid screenshot dimensions".into());
+    }
+    // Cap total pixels so width*height*4 allocations stay bounded and
+    // i32-overlap-free even for absurd virtual-screen rects.
+    if (width as i64).saturating_mul(height as i64) > 64_000_000 {
+        return Err("Screenshot dimensions too large".into());
     }
 
     unsafe {
@@ -163,7 +173,7 @@ pub fn capture_region_base64(x: i32, y: i32, width: i32, height: i32) -> Result<
         }
 
         // Convert BGRA to RGBA
-        for chunk in raw_bytes.chunks_exact_mut(4) {
+        for chunk in raw_bytes.as_chunks_mut::<4>().0 {
             chunk.swap(0, 2);
             chunk[3] = 255;
         }
