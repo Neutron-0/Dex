@@ -327,7 +327,22 @@ pub async fn validate_provider(
     base_url: String,
 ) -> ProviderValidationResult {
     let p = provider.to_lowercase();
-    let key = api_key.trim().to_string();
+    // Empty key = use the stored key for this provider (the settings DTO
+    // masks keys, so the UI legitimately sends empty for a saved key).
+    let key = if api_key.trim().is_empty() {
+        let stored = crate::state::settings::load_settings();
+        if stored.provider.to_lowercase() == p {
+            stored.api_key.clone()
+        } else {
+            stored
+                .providers
+                .get(&p)
+                .map(|c| c.api_key.clone())
+                .unwrap_or_default()
+        }
+    } else {
+        api_key.trim().to_string()
+    };
     // A Groq key (`gsk_…`) pasted while the xAI/Grok provider is selected
     // would otherwise be sent to api.x.ai and always rejected. Route it to
     // the Groq endpoint and say so in the result message.
@@ -476,6 +491,14 @@ pub async fn test_model_connection(
     let mut effective_url = base_url;
     if effective_key.trim().is_empty() || effective_url.trim().is_empty() {
         let app_settings = crate::state::settings::load_settings();
+        // Masked-DTO era: empty key means "use the stored key" — check the
+        // top-level active key as well as the per-provider snapshot.
+        if effective_key.trim().is_empty()
+            && app_settings.provider.to_lowercase() == provider.to_lowercase()
+            && !app_settings.api_key.trim().is_empty()
+        {
+            effective_key = app_settings.api_key.clone();
+        }
         if let Some(cfg) = app_settings.providers.get(&provider.to_lowercase()) {
             if effective_key.trim().is_empty() && !cfg.api_key.trim().is_empty() {
                 effective_key = cfg.api_key.clone();

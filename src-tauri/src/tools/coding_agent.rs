@@ -303,19 +303,54 @@ impl Tool for CodingAgentTool {
                     (sess.worktree_path.clone(), sess.branch.clone())
                 };
 
-                // Prune worktree via git worktree remove --force <path>
-                let _ = Command::new("git")
+                // Prune worktree via git worktree remove --force <path>.
+                // Failures are collected and reported: previously every
+                // step was `let _ =`-swallowed and success was claimed even
+                // when nothing was actually cleaned up.
+                let mut cleanup_errors: Vec<String> = Vec::new();
+
+                match Command::new("git")
                     .args(["worktree", "remove", "--force", &worktree_path])
                     .output()
-                    .await;
+                    .await
+                {
+                    Ok(out) if !out.status.success() => {
+                        cleanup_errors.push(format!(
+                            "git worktree remove failed: {}",
+                            String::from_utf8_lossy(&out.stderr).trim()
+                        ));
+                    }
+                    Ok(_) => {}
+                    Err(e) => cleanup_errors.push(format!("git worktree remove spawn failed: {e}")),
+                }
 
-                // Delete temporary branch
-                let _ = Command::new("git")
+                // Delete temporary branch (best effort: branch may already be gone)
+                match Command::new("git")
                     .args(["branch", "-D", &branch])
                     .output()
-                    .await;
+                    .await
+                {
+                    Ok(out) if !out.status.success() => {
+                        log::warn!(target: "coding_agent", "branch delete failed for {branch}: {}", String::from_utf8_lossy(&out.stderr).trim());
+                    }
+                    Ok(_) => {}
+                    Err(e) => log::warn!(target: "coding_agent", "branch delete spawn failed: {e}"),
+                }
 
-                let _ = std::fs::remove_dir_all(Path::new(&worktree_path));
+                if Path::new(&worktree_path).exists() {
+                    if let Err(e) = std::fs::remove_dir_all(Path::new(&worktree_path)) {
+                        cleanup_errors.push(format!("remove_dir_all failed: {e}"));
+                    }
+                }
+
+                // Only drop the session row when cleanup actually succeeded;
+                // on failure the session stays listed so the user/agent can retry.
+                if !cleanup_errors.is_empty() {
+                    return Err(ToolError::ExecutionFailed(format!(
+                        "clean_worktree incomplete for session {session_id}: {}",
+                        cleanup_errors.join("; ")
+                    )));
+                }
 
                 self.sessions.lock().unwrap_or_else(|e| e.into_inner()).remove(session_id);
 

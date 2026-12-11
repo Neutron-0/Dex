@@ -312,16 +312,20 @@ impl SkillManager {
         });
 
         *self.skills.lock().unwrap_or_else(|e| e.into_inner()) = presets;
-        self.save_manifest();
+        if let Err(e) = self.save_manifest() {
+            log::warn!(target: "skills", "failed to persist preset manifest: {e}");
+        }
     }
 
-    pub fn save_manifest(&self) {
+    pub fn save_manifest(&self) -> Result<(), String> {
         let manifest = SkillsManifest {
             skills: self.skills.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         };
-        if let Ok(json) = serde_json::to_string_pretty(&manifest) {
-            let _ = fs::write(self.manifest_path(), json);
-        }
+        let json = serde_json::to_string_pretty(&manifest)
+            .map_err(|e| format!("Failed to serialize skills manifest: {e}"))?;
+        fs::write(self.manifest_path(), json)
+            .map_err(|e| format!("Failed to write skills manifest: {e}"))?;
+        Ok(())
     }
 
     /// Ingest standard automation catalog markdown skills from native Dex skills directories
@@ -522,7 +526,7 @@ impl SkillManager {
                     item.execution_count += 1;
                 }
             }
-            self.save_manifest();
+            self.save_manifest()?;
 
             if skill.id == "dex_skill_spotify-player" || skill.id.contains("spotify") {
                 let res = crate::native::win32::launch_app("spotify");
@@ -605,7 +609,7 @@ impl SkillManager {
                 item.execution_count += 1;
             }
         }
-        self.save_manifest();
+        self.save_manifest()?;
 
         Ok(SkillExecutionResult {
             skill_id: skill_id.to_string(),
@@ -661,7 +665,7 @@ impl SkillManager {
             guard.retain(|s| s.id != id);
             guard.push(new_skill.clone());
         }
-        self.save_manifest();
+        self.save_manifest()?;
 
         Ok(new_skill)
     }

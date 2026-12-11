@@ -29,6 +29,10 @@ pub struct ProviderConfig {
     /// Embedding model, when the provider offers one.
     #[serde(default)]
     pub embedding_model: String,
+    /// DTO-only flag: true when a key is stored. The real key is never
+    /// serialized to the frontend (see commands::settings::get_app_settings).
+    #[serde(default)]
+    pub has_api_key: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +57,9 @@ pub struct AppSettings {
     /// Embedding model assignment.
     #[serde(default)]
     pub embedding_model: String,
+    /// DTO-only flag: true when a key is stored (never the key itself).
+    #[serde(default)]
+    pub has_api_key: bool,
     pub api_key: String,
     pub base_url: String,
     #[serde(default)]
@@ -98,6 +105,7 @@ impl Default for AppSettings {
                 transcription_model: String::new(),
                 tts_model: String::new(),
                 embedding_model: String::new(),
+                has_api_key: false,
             },
         );
         providers.insert(
@@ -113,6 +121,7 @@ impl Default for AppSettings {
                 transcription_model: String::new(),
                 tts_model: String::new(),
                 embedding_model: String::new(),
+                has_api_key: false,
             },
         );
         providers.insert(
@@ -128,6 +137,7 @@ impl Default for AppSettings {
                 transcription_model: String::new(),
                 tts_model: String::new(),
                 embedding_model: String::new(),
+                has_api_key: false,
             },
         );
         providers.insert(
@@ -143,6 +153,7 @@ impl Default for AppSettings {
                 transcription_model: String::new(),
                 tts_model: String::new(),
                 embedding_model: String::new(),
+                has_api_key: false,
             },
         );
         providers.insert(
@@ -158,6 +169,7 @@ impl Default for AppSettings {
                 transcription_model: String::new(),
                 tts_model: String::new(),
                 embedding_model: String::new(),
+                has_api_key: false,
             },
         );
         providers.insert(
@@ -173,6 +185,7 @@ impl Default for AppSettings {
                 transcription_model: String::new(),
                 tts_model: String::new(),
                 embedding_model: String::new(),
+                has_api_key: false,
             },
         );
 
@@ -186,6 +199,7 @@ impl Default for AppSettings {
             transcription_model: String::new(),
             tts_model: String::new(),
             embedding_model: String::new(),
+            has_api_key: false,
             api_key: String::new(),
             base_url: "https://api.groq.com/openai/v1".to_string(),
             providers,
@@ -258,6 +272,11 @@ pub fn load_settings() -> AppSettings {
     // provider-aware Heavy defaults in llm.rs for non-Groq providers
     // (DeepSeek/custom users got llama-3.3 sent to their endpoint -> 404).
     // Empty means "unassigned" and llm.rs resolves provider defaults.
+
+    settings.has_api_key = !settings.api_key.trim().is_empty();
+    for cfg in settings.providers.values_mut() {
+        cfg.has_api_key = !cfg.api_key.trim().is_empty();
+    }
 
     settings
 }
@@ -387,8 +406,9 @@ fn dpapi_unprotect(blob: &[u8]) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// Encrypt an API key for storage. Empty values stay empty; encryption
-/// failure falls back to the supplied value rather than losing a credential.
+/// Encrypt an API key for storage. Empty values stay empty. Encryption
+/// failure fails closed: the key is dropped (user re-enters it) rather
+/// than silently persisted as plaintext.
 pub fn encrypt_api_key(key: &str) -> String {
     use base64::Engine;
     if key.is_empty() || key.starts_with(DPAPI_PREFIX) {
@@ -396,7 +416,10 @@ pub fn encrypt_api_key(key: &str) -> String {
     }
     match dpapi_protect(key.as_bytes()) {
         Some(blob) => format!("{}{}", DPAPI_PREFIX, base64::engine::general_purpose::STANDARD.encode(blob)),
-        None => key.to_string(),
+        None => {
+            log::error!(target: "settings", "DPAPI encryption failed; refusing to store API key in plaintext (key dropped)");
+            String::new()
+        }
     }
 }
 
@@ -425,7 +448,30 @@ fn map_api_keys(settings: &mut AppSettings, f: fn(&str) -> String) {
 }
 
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
-    let mut encrypted = settings.clone();
+    // Preserve-on-empty: the IPC DTO masks stored keys (api_key arrives
+    // empty when untouched), so an empty field means "keep the stored
+    // key", never "clear it". A user who wants to replace a key pastes a
+    // new one; there is deliberately no clear-via-empty path.
+    let mut merged = settings.clone();
+    let existing = load_settings();
+    if merged.api_key.trim().is_empty() && !existing.api_key.trim().is_empty() {
+        merged.api_key = existing.api_key.clone();
+    }
+    for (name, cfg) in merged.providers.iter_mut() {
+        if cfg.api_key.trim().is_empty() {
+            if let Some(old) = existing.providers.get(name) {
+                if !old.api_key.trim().is_empty() {
+                    cfg.api_key = old.api_key.clone();
+                }
+            }
+        }
+    }
+    merged.has_api_key = !merged.api_key.trim().is_empty();
+    for cfg in merged.providers.values_mut() {
+        cfg.has_api_key = !cfg.api_key.trim().is_empty();
+    }
+
+    let mut encrypted = merged;
     map_api_keys(&mut encrypted, encrypt_api_key);
     if let Some(db) = crate::storage::Database::shared() {
         if let Ok(json) = serde_json::to_string(&encrypted) {

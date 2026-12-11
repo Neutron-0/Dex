@@ -63,6 +63,13 @@ pub enum AgentDecision {
         thought: String,
         text: String,
     },
+    /// Model emitted JSON-shaped output that failed to parse. The loop
+    /// feeds a correction observation back instead of treating the blob
+    /// as a successful final answer (which silently skipped the goal).
+    InvalidFormat {
+        thought: String,
+        text: String,
+    },
 }
 
 /// The master multi-turn ReAct agent loop
@@ -204,6 +211,23 @@ impl AgentTurnLoop {
             }
 
             match decision {
+                AgentDecision::InvalidFormat { thought, text } => {
+                    last_tool_failed = true;
+                    let _ = self.event_tx.send(ExecutionEvent::DecisionMade {
+                        execution_id: self.execution_id.clone(),
+                        thought: thought.clone(),
+                        action: "invalid_format".to_string(),
+                        timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+                    });
+                    messages.push(json!({
+                        "role": "user",
+                        "content": format!(
+                            "ERROR: Your previous response was not valid decision JSON and no tool was executed. Respond with ONLY the JSON object (\"thought\" + \"action\"/\"action_input\", or \"thought\" + \"final_answer\") and no surrounding prose. Malformed output began: {}",
+                            crate::utils::truncate_str(&text, 300)
+                        )
+                    }));
+                    continue;
+                }
                 AgentDecision::FinalAnswer { thought, text } => {
                     if last_tool_failed && turn_count + 1 < self.max_turns {
                         messages.push(json!({
@@ -653,19 +677,45 @@ pub fn parse_agent_decision(raw: &str) -> AgentDecision {
         trimmed.to_string()
     };
 
-    // If there's an embedded JSON object within text
-    let candidate = if let Some(start) = json_candidate.find('{') {
-        if let Some(end) = json_candidate.rfind('}') {
-            if end > start {
-                &json_candidate[start..=end]
-            } else {
-                json_candidate.as_str()
+    // Extract the first balanced JSON object (first '{' to its matching
+    // '}'). The previous first-'{'..last-'}' span swallowed trailing prose
+    // braces and made valid tool JSON unparseable.
+    let candidate: &str = match json_candidate.find('{') {
+        Some(start) => {
+            let mut depth: i32 = 0;
+            let mut in_str = false;
+            let mut escaped = false;
+            let mut end: Option<usize> = None;
+            for (off, c) in json_candidate[start..].char_indices() {
+                if in_str {
+                    if escaped {
+                        escaped = false;
+                    } else if c == '\\' {
+                        escaped = true;
+                    } else if c == '"' {
+                        in_str = false;
+                    }
+                    continue;
+                }
+                match c {
+                    '"' => in_str = true,
+                    '{' | '[' => depth += 1,
+                    '}' | ']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = Some(start + off + c.len_utf8());
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
             }
-        } else {
-            json_candidate.as_str()
+            match end {
+                Some(e) => &json_candidate[start..e],
+                None => &json_candidate[start..],
+            }
         }
-    } else {
-        json_candidate.as_str()
+        None => json_candidate.as_str(),
     };
 
     if let Ok(v) = serde_json::from_str::<Value>(candidate) {
@@ -700,6 +750,19 @@ pub fn parse_agent_decision(raw: &str) -> AgentDecision {
                 tool_args: args,
             };
         }
+    }
+
+    // JSON-shaped but unparseable: report InvalidFormat so the loop can
+    // feed a correction back. Falling through to plain-text FinalAnswer
+    // silently "completed" goals whose tool call never parsed or ran.
+    let looks_like_decision_json = candidate.contains("\"action\"")
+        || candidate.contains("\"tool_name\"")
+        || candidate.contains("\"final_answer\"");
+    if looks_like_decision_json {
+        return AgentDecision::InvalidFormat {
+            thought: "Malformed JSON decision".to_string(),
+            text: candidate.to_string(),
+        };
     }
 
     // 2. Fallback ReAct text parsing:

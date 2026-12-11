@@ -1,5 +1,6 @@
 export interface ProviderConfig {
   api_key: string;
+  has_api_key?: boolean;
   base_url: string;
   default_model: string;
   script_model: string;
@@ -68,6 +69,7 @@ export interface AppSettings {
   tts_model?: string;
   embedding_model?: string;
   api_key: string;
+  has_api_key?: boolean;
   base_url: string;
   providers?: Record<string, ProviderConfig>;
   persona: string;

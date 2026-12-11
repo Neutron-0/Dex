@@ -132,9 +132,21 @@ impl LayaEngine {
         state: HashMap<String, String>,
         questions: HashMap<String, LayaQuestion>,
     ) -> HashMap<String, LayaPrediction> {
+        self.decide_with_source(state, questions).await.0
+    }
+
+    /// Like [`Self::decide`], but also reports how this specific call was
+    /// answered ("laya_server" | "laya_fallback_heuristics") instead of
+    /// forcing callers to read a process-global outcome that concurrent
+    /// calls overwrite.
+    pub async fn decide_with_source(
+        &self,
+        state: HashMap<String, String>,
+        questions: HashMap<String, LayaQuestion>,
+    ) -> (HashMap<String, LayaPrediction>, &'static str) {
         if !self.enabled {
             mark_fallback_outcome();
-            return self.fallback_calibrate(&state, &questions);
+            return (self.fallback_calibrate(&state, &questions), "laya_fallback_heuristics");
         }
 
         // Server unreachable recently: go straight to calibrated fallback
@@ -143,7 +155,7 @@ impl LayaEngine {
             let until = *laya_cooldown_cell().lock().unwrap_or_else(|e| e.into_inner());
             if std::time::Instant::now() < until {
                 mark_fallback_outcome();
-                return self.fallback_calibrate(&state, &questions);
+                return (self.fallback_calibrate(&state, &questions), "laya_fallback_heuristics");
             }
         }
 
@@ -163,7 +175,7 @@ impl LayaEngine {
             Ok(response) if response.status().is_success() => {
                 if let Ok(data) = response.json::<LayaDecisionResponse>().await {
                     LAYA_LAST_OUTCOME.store(1, std::sync::atomic::Ordering::Relaxed);
-                    return data.predictions;
+                    return (data.predictions, "laya_server");
                 }
             }
             _ => {}
@@ -175,7 +187,7 @@ impl LayaEngine {
         mark_fallback_outcome();
 
         // Calibrated zero-cost fallback
-        self.fallback_calibrate(&state, &questions)
+        (self.fallback_calibrate(&state, &questions), "laya_fallback_heuristics")
     }
 
     /// Directly probe the remote Laya HTTP endpoint without falling back to local heuristics.
@@ -218,6 +230,16 @@ impl LayaEngine {
 
     /// High-speed intent classification for the 3-Tier Voice Router
     pub async fn classify_voice_intent(&self, transcript: &str) -> Option<(String, f32)> {
+        self.classify_voice_intent_with_source(transcript)
+            .await
+            .map(|(intent, conf, _)| (intent, conf))
+    }
+
+    /// Like [`Self::classify_voice_intent`], plus the per-call source label.
+    pub async fn classify_voice_intent_with_source(
+        &self,
+        transcript: &str,
+    ) -> Option<(String, f32, &'static str)> {
         let mut state = HashMap::new();
         state.insert("transcript".to_string(), transcript.to_string());
 
@@ -248,11 +270,11 @@ impl LayaEngine {
             },
         );
 
-        let predictions = self.decide(state, questions).await;
+        let (predictions, source) = self.decide_with_source(state, questions).await;
         if let Some(pred) = predictions.get("intent") {
             if let Some(choice) = &pred.selected_choice {
                 if pred.confidence >= self.confidence_threshold {
-                    return Some((choice.clone(), pred.confidence));
+                    return Some((choice.clone(), pred.confidence, source));
                 }
             }
         }

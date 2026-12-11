@@ -303,7 +303,7 @@ pub async fn evaluate_intensity_with_laya(prompt: &str, laya_engine: &crate::eng
         return TaskIntensity::Heavy;
     }
     let (is_heavy, conf) = laya_engine.evaluate_task_intensity(prompt).await;
-    if is_heavy && conf >= 0.75 {
+    if is_heavy && conf >= laya_engine.confidence_threshold {
         TaskIntensity::Heavy
     } else {
         TaskIntensity::Light
@@ -574,7 +574,15 @@ impl LlmClient {
             if system_context.is_empty() { "No extra context." } else { system_context }
         );
 
-        self.complete_chat(&system_prompt, user_query).await
+        // Dispatch through the Fast role (falls back to Light/primary when
+        // unassigned) so assigning a fast model in Settings actually speeds
+        // up spoken conversational answers.
+        let model_name = self.resolve_model_for_role(TaskRole::Fast);
+        let messages = vec![
+            json!({ "role": "system", "content": system_prompt }),
+            json!({ "role": "user", "content": user_query }),
+        ];
+        self.complete_messages_with_model(&messages, &model_name).await
     }
 
     /// Analyze an image using the active Vision model

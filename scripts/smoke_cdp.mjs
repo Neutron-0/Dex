@@ -87,7 +87,7 @@ let settings;
 try {
   settings = await ev(widget, `(async () => await ${inv('get_app_settings')})()`);
   check('get_app_settings (migrated provider/model)', settings.provider && settings.model, `${settings.provider}/${settings.model}`);
-  check('api key present (value never printed)', (settings.api_key || '').length > 10, `len=${(settings.api_key || '').length}`);
+  check('api key present, masked in DTO (value never leaves backend)', settings.has_api_key === true && (settings.api_key || '') === '', `has=${settings.has_api_key}`);
 } catch (e) { check('get_app_settings', false, e.message); }
 
 try {

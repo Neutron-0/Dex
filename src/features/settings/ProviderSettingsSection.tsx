@@ -173,7 +173,7 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
 
   const runValidation = useCallback(async () => {
     const current = settingsRef.current;
-    if (!current.api_key.trim() && current.provider !== 'ollama') {
+    if (!current.api_key.trim() && !current.has_api_key && current.provider !== 'ollama') {
       setValidation({
         status: 'not_configured',
         message: 'Paste an API key first — validation runs automatically after you paste.',
@@ -397,7 +397,11 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
             onChange={(e) => setSettings((prev) => ({ ...prev, api_key: e.target.value }))}
             onPaste={() => scheduleValidation()}
             onBlur={() => scheduleValidation()}
-            placeholder="Paste provider API key here..."
+            placeholder={
+              settings.has_api_key && !settings.api_key
+                ? 'Saved key — paste to replace it'
+                : 'Paste provider API key here...'
+            }
             className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 focus:outline-none focus:border-violet-500 font-mono text-xs"
           />
         </div>
@@ -405,7 +409,7 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         <div className="pt-1 flex flex-wrap items-center gap-2.5">
           <button
             type="button"
-            disabled={validating || (!settings.api_key.trim() && settings.provider !== 'ollama')}
+            disabled={validating || (!settings.api_key.trim() && !settings.has_api_key && settings.provider !== 'ollama')}
             onClick={() => void runValidation()}
             className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 text-violet-300 text-xs font-medium border border-violet-500/40 transition-colors disabled:opacity-50 cursor-pointer"
           >
