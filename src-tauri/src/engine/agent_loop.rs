@@ -180,7 +180,7 @@ impl AgentTurnLoop {
                         tokio::time::sleep(std::time::Duration::from_millis(200)).await;
                         let status = {
                             let active = active_map.read().await;
-                            active.get(&self.execution_id).map(|e| e.status.clone())
+                            active.get(&self.execution_id).map(|e| e.status)
                         };
                         match status {
                             Some(ExecutionStatus::Paused) => continue,

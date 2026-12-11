@@ -153,6 +153,7 @@ fn test_e2e_privacy_gate_lockdown() {
         allow_cloud_egress: false,
         allow_telemetry: false,
         local_only_mode: true,
+        allow_bridge_actuation: false,
         max_egress_sensitivity: dex_lib::privacy::DataSensitivity::Public,
         retention_days: 0,
     });

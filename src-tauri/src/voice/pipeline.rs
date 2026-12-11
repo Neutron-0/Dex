@@ -197,6 +197,38 @@ impl VoicePipeline {
         false
     }
 
+    /// Compatibility wrapper (integration tests drive deterministic actions
+    /// directly on the pipeline): build a short-lived StopContext from
+    /// cloned services and delegate.
+    pub async fn execute_deterministic_action(
+        &mut self,
+        action: DeterministicAction,
+    ) -> Result<String, String> {
+        let ctx = StopContext {
+            session_id: String::new(),
+            session_type: VoiceSessionType::Dictation,
+            recorder: None,
+            asr: Arc::clone(&self.asr),
+            injector: self.injector.clone(),
+            profile: self.profile.clone(),
+            dictionary: self.dictionary.clone(),
+            runtime: self.runtime.clone(),
+            tools: Arc::clone(&self.tools),
+            event_tx: self.event_tx.clone(),
+            current_state: Arc::clone(&self.current_state),
+            current_session: Arc::clone(&self.current_session),
+            current_mode: Arc::clone(&self.current_mode),
+            current_type: Arc::clone(&self.current_type),
+            cancel_requested: Arc::clone(&self.cancel_requested),
+            vad_threshold_db: self.vad_threshold_db,
+            last_injected_len: self.last_injected_len,
+            laya_engine: Arc::clone(&self.laya_engine),
+        };
+        let result = ctx.execute_deterministic_action(action).await;
+        self.last_injected_len = ctx.last_injected_len;
+        result
+    }
+
     /// Phase 1 of stop (brief &mut, no processing): claim the session,
     /// flip state to Transcribing, and hand the recorder + cloned services
     /// to a StopContext that runs the long ASR/LLM/tool processing WITHOUT
@@ -231,7 +263,7 @@ impl VoicePipeline {
             session_type,
             recorder,
             asr: Arc::clone(&self.asr),
-            injector: TextInjector::new(InjectionMode::Paste),
+            injector: self.injector.clone(),
             profile: self.profile.clone(),
             dictionary: self.dictionary.clone(),
             runtime: self.runtime.clone(),

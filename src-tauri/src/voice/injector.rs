@@ -17,6 +17,7 @@ pub enum InjectionMode {
     Paste,
 }
 
+#[derive(Clone)]
 pub struct TextInjector {
     mode: InjectionMode,
     restore_grace_ms: u64,
