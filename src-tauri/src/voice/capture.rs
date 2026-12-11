@@ -20,8 +20,15 @@ pub struct StreamResampler {
 
 impl StreamResampler {
     pub fn new(from_hz: u32, to_hz: u32) -> Self {
+        // Guard against 0 Hz reports: step inf/NaN would loop forever
+        // inside the audio callback holding the shared buffer lock.
+        let step = if from_hz == 0 || to_hz == 0 {
+            1.0
+        } else {
+            (from_hz as f64 / to_hz as f64).clamp(0.1, 10.0)
+        };
         Self {
-            step: from_hz as f64 / to_hz as f64,
+            step,
             pos: 1.0,
             prev: 0.0,
         }
@@ -33,7 +40,7 @@ impl StreamResampler {
     }
 
     pub fn process(&mut self, input: &[f32], out: &mut Vec<f32>) {
-        if input.is_empty() {
+        if input.is_empty() || !self.step.is_finite() || self.step <= 0.0 {
             return;
         }
         let n = input.len();
@@ -139,8 +146,8 @@ impl AudioCaptureHandle {
             .map_err(|e| format!("Failed to spawn audio worker thread: {e}"))?;
 
         let (shared, stream_dead) = init_rx
-            .recv()
-            .map_err(|e| format!("Failed to initialize audio capture worker: {e}"))??;
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| format!("Timed out initializing audio capture worker: {e}"))??;
 
         Ok(Self {
             cmd_tx,
@@ -159,9 +166,11 @@ impl AudioCaptureHandle {
         self.cmd_tx
             .send(AudioCommand::Start(resp_tx))
             .map_err(|e| format!("Audio worker channel send error: {e}"))?;
+        // Bounded wait: a hung/panicked worker thread must not block the
+        // caller (which holds the voice pipeline mutex) forever.
         resp_rx
-            .recv()
-            .map_err(|e| format!("Audio worker channel recv error: {e}"))?
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| format!("Audio worker did not respond to start: {e}"))?
     }
 
     pub fn stop(&self) -> Result<Vec<f32>, String> {
@@ -170,14 +179,19 @@ impl AudioCaptureHandle {
             .send(AudioCommand::Stop(resp_tx))
             .map_err(|e| format!("Audio worker channel send error: {e}"))?;
         resp_rx
-            .recv()
-            .map_err(|e| format!("Audio worker channel recv error: {e}"))?
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .map_err(|e| format!("Audio worker did not respond to stop: {e}"))?
     }
 
     pub fn drain_new(&self) -> Vec<f32> {
         if let Ok(mut guard) = self.shared.lock() {
-            let new = guard.samples[guard.drained..].to_vec();
-            guard.drained = guard.samples.len();
+            let drained = guard.drained.min(guard.samples.len());
+            let new = guard.samples[drained..].to_vec();
+            // Actually drop the drained prefix: previously samples only
+            // grew (~230 MB/hour of recording) because drained moved but
+            // the Vec was never truncated until stop.
+            guard.samples.drain(..drained);
+            guard.drained = 0;
             new
         } else {
             Vec::new()

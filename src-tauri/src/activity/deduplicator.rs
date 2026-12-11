@@ -41,8 +41,9 @@ impl ActivityDeduplicator {
         if let Some(entry) = guard.get_mut(&key) {
             if now.duration_since(entry.last_seen) < self.window {
                 entry.occurrences += 1;
-                entry.last_seen = now;
-                // Suppressed duplicate
+                // Fixed window: do NOT refresh last_seen on duplicates,
+                // otherwise a steady stream of repeats suppresses forever
+                // and never ages out.
                 return None;
             } else {
                 // New distinct burst after window expired
@@ -69,9 +70,9 @@ impl ActivityDeduplicator {
 
     /// Get aggregated count for a given item key
     pub fn get_occurrence_count(&self, title: &str, summary: &str) -> u32 {
-        let guard = self.entries.lock().unwrap();
-        for (k, entry) in guard.iter() {
-            if k.starts_with(title) && k.contains(summary) {
+        let guard = self.entries.lock().unwrap_or_else(|e| e.into_inner());
+        for entry in guard.values() {
+            if entry.item.title == title && entry.item.summary == summary {
                 return entry.occurrences;
             }
         }

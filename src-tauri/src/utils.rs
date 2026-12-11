@@ -60,6 +60,40 @@ pub fn truncate_with_ellipsis(s: &str, max_bytes: usize) -> String {
     }
 }
 
+/// Find `needle` inside `haystack` case-insensitively, returning byte ranges
+/// `(start, end)` that are valid indices into the ORIGINAL haystack.
+///
+/// Lowercasing a whole string first and reusing its byte indices on the
+/// original panics when a character's lowercase expands/contracts
+/// (e.g. 'İ' → 'i̇', Kelvin sign → 'k'). This matches on per-char lowercase
+/// expansions mapped back to original byte boundaries instead.
+pub fn find_case_insensitive(haystack: &str, needle: &str) -> Option<(usize, usize)> {
+    if needle.is_empty() {
+        return Some((0, 0));
+    }
+    let mut hay: Vec<(char, usize, usize)> = Vec::new();
+    for (b, c) in haystack.char_indices() {
+        let e = b + c.len_utf8();
+        for lc in c.to_lowercase() {
+            hay.push((lc, b, e));
+        }
+    }
+    let needle_lower: Vec<char> = needle.chars().flat_map(|c| c.to_lowercase()).collect();
+    if needle_lower.is_empty() || needle_lower.len() > hay.len() {
+        return None;
+    }
+    for i in 0..=(hay.len() - needle_lower.len()) {
+        if hay[i..i + needle_lower.len()]
+            .iter()
+            .zip(&needle_lower)
+            .all(|((h, _, _), n)| h == n)
+        {
+            return Some((hay[i].1, hay[i + needle_lower.len() - 1].2));
+        }
+    }
+    None
+}
+
 /// Strictly determine whether a destination URL targets the local loopback interface or IPC.
 ///
 /// Rejects bypasses like `https://localhost.evil.com` or `https://evil.com/?q=127.0.0.1`.
@@ -132,5 +166,23 @@ mod tests {
         assert!(!is_local_url("https://evil.com/127.0.0.1"));
         assert!(!is_local_url("https://api.groq.com/openai/v1"));
         assert!(!is_local_url("not-a-url"));
+    }
+
+    #[test]
+    fn find_case_insensitive_unicode_expansion() {
+        // 'İ' (U+0130) lowercases to two chars; indices must stay valid
+        // in the original string instead of panicking mid-char.
+        let s = "\u{130}stanbul Final Answer: done";
+        let (start, end) = find_case_insensitive(s, "final answer:").expect("marker");
+        assert_eq!(&s[start..end], "Final Answer:");
+        assert_eq!(s[end..].trim(), "done");
+
+        let s2 = "a\u{212a}b ACTION: thing"; // Kelvin sign before marker
+        let (start, end) = find_case_insensitive(s2, "action:").expect("marker");
+        assert_eq!(&s2[start..end], "ACTION:");
+
+        assert_eq!(find_case_insensitive("hello", "HELLO"), Some((0, 5)));
+        assert_eq!(find_case_insensitive("hello", "bye"), None);
+        assert_eq!(find_case_insensitive("hello", ""), Some((0, 0)));
     }
 }

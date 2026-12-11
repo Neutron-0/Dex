@@ -59,10 +59,13 @@ impl Tool for ExecuteTerminalTool {
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'command' argument".into()))?;
 
         let cwd_opt = args.get("cwd").and_then(|v| v.as_str());
+        // Clamp LLM-supplied timeout: unbounded (or huge) values turn the
+        // approval gate into a multi-minute stall and invite abuse.
         let timeout_ms = args
             .get("timeout_ms")
             .and_then(|v| v.as_u64())
-            .unwrap_or(30_000);
+            .unwrap_or(30_000)
+            .clamp(100, 120_000);
 
         let start_time = Instant::now();
 
@@ -84,6 +87,9 @@ impl Tool for ExecuteTerminalTool {
         }
 
         let timeout_dur = Duration::from_millis(timeout_ms);
+        // kill_on_drop: a bare timeout() around output() drops the future
+        // but leaves the child running (orphaned shell/side effects).
+        cmd.kill_on_drop(true);
         let output_res = tokio::time::timeout(timeout_dur, cmd.output()).await;
 
         let duration_ms = start_time.elapsed().as_millis() as u64;

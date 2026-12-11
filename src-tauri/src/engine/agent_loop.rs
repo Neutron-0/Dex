@@ -13,7 +13,7 @@ use tokio::sync::RwLock;
 use super::events::ExecutionEvent;
 use super::llm::LlmClient;
 use super::state::{Execution, ExecutionPlan, ExecutionStep, ExecutionStatus, StepStatus};
-use crate::tools::{ToolOutput, ToolRegistry};
+use crate::tools::ToolRegistry;
 
 /// Loop detection state to prevent repetitive identical tool calls
 #[derive(Debug, Clone, Default)]
@@ -182,6 +182,27 @@ impl AgentTurnLoop {
             // Parse model decision
             let decision = parse_agent_decision(&llm_output);
 
+            // Re-check cancellation after the LLM await: the user may have
+            // cancelled while the model was thinking; without this the
+            // returned ToolCall executes anyway (side effects after cancel).
+            {
+                let cancelled_now = execution.status == ExecutionStatus::Cancelled
+                    || match &self.active_executions {
+                        Some(active_map) => {
+                            let active = active_map.read().await;
+                            active
+                                .get(&self.execution_id)
+                                .map(|e| e.status == ExecutionStatus::Cancelled)
+                                .unwrap_or(false)
+                        }
+                        None => false,
+                    };
+                if cancelled_now {
+                    execution.status = ExecutionStatus::Cancelled;
+                    return Err("Execution was cancelled by user".to_string());
+                }
+            }
+
             match decision {
                 AgentDecision::FinalAnswer { thought, text } => {
                     if last_tool_failed && turn_count + 1 < self.max_turns {
@@ -189,14 +210,20 @@ impl AgentTurnLoop {
                             "role": "user",
                             "content": "SYSTEM VERIFICATION GATE: Your previous tool call failed and has not been recovered. Either run a recovery/verification step or explicitly explain the verified failure in your Final Answer."
                         }));
-                        last_tool_failed = false;
+                        // Do NOT clear last_tool_failed here: it clears only
+                        // when a later tool call succeeds. Clearing on gate
+                        // trigger made the gate one-shot — a repeated
+                        // FinalAnswer on the next turn was accepted.
                         continue;
                     }
 
-                    let final_text = if failed_tools_count > 0 && executed_tools_count == failed_tools_count {
+                    let final_text = if failed_tools_count > 0 {
                         format!(
-                            "{}\n\n[Execution Evidence: 0/{} tool actions succeeded; {} failed]",
-                            text, executed_tools_count, failed_tools_count
+                            "{}\n\n[Execution Evidence: {}/{} tool actions succeeded; {} failed]",
+                            text,
+                            executed_tools_count.saturating_sub(failed_tools_count),
+                            executed_tools_count,
+                            failed_tools_count
                         )
                     } else {
                         text
@@ -229,6 +256,7 @@ impl AgentTurnLoop {
                         let mut active = active_map.write().await;
                         if let Some(e) = active.get_mut(&self.execution_id) {
                             e.steps = execution.steps.clone();
+                                    e.payload_store = execution.payload_store.clone();
                             e.final_answer = Some(final_text.clone());
                         }
                     }
@@ -315,6 +343,7 @@ impl AgentTurnLoop {
                                 if let Some(e) = active.get_mut(&self.execution_id) {
                                     e.status = ExecutionStatus::WaitingApproval;
                                     e.steps = execution.steps.clone();
+                                    e.payload_store = execution.payload_store.clone();
                                 }
                             }
 
@@ -337,8 +366,13 @@ impl AgentTurnLoop {
                                 let decision_opt = {
                                     let active = active_map.read().await;
                                     active.get(&self.execution_id).and_then(|e| {
+                                        // Cancelled execution must abort NOW:
+                                        // outer None takes the cancel arm below.
+                                        // (Previously this returned Some(None),
+                                        // which slept in the poll loop until
+                                        // the 300s deadline.)
                                         if e.status == ExecutionStatus::Cancelled {
-                                            Some(None)
+                                            None
                                         } else {
                                             e.steps.iter().find(|s| s.id == step_id).map(|s| match s.status {
                                                 StepStatus::Pending => Some(true),
@@ -373,36 +407,48 @@ impl AgentTurnLoop {
                         }
                     }
 
-                    step.status = StepStatus::Executing;
-
-                    let _ = self.event_tx.send(ExecutionEvent::StepStarted {
-                        execution_id: self.execution_id.clone(),
-                        step_id: step_id.clone(),
-                        step_number: turn_count,
-                        tool_name: Some(tool_name.clone()),
-                        intent: step.intent.clone(),
-                        timestamp_ms: now_ms,
-                    });
-
-                    let _ = self.event_tx.send(ExecutionEvent::ToolCalled {
-                        execution_id: self.execution_id.clone(),
-                        step_id: step_id.clone(),
-                        tool_name: tool_name.clone(),
-                        args_summary: tool_args.to_string(),
-                        timestamp_ms: now_ms,
-                    });
-
-                    // Execute tool in registry (only if approved or no approval required)
-                    let tool_result: Result<ToolOutput, crate::tools::ToolError> = if let Some(reason) = approval_denied {
-                        Err(crate::tools::ToolError::PermissionDenied(reason))
+                    // Denied approvals never start the step: no Executing
+                    // status, no StepStarted/ToolCalled events, and the step
+                    // is not counted as executed/failed tool usage.
+                    let was_denied = approval_denied.is_some();
+                    let (tool_result, end_time) = if let Some(reason) = approval_denied {
+                        step.status = StepStatus::Cancelled;
+                        step.error = Some(reason.clone());
+                        let et = chrono::Utc::now().timestamp_millis() as u64;
+                        step.completed_at_ms = Some(et);
+                        (Err(crate::tools::ToolError::PermissionDenied(reason)), et)
                     } else {
-                        self.tools.execute(&tool_name, tool_args.clone()).await
+                        step.status = StepStatus::Executing;
+                        step.started_at_ms = Some(now_ms);
+
+                        let _ = self.event_tx.send(ExecutionEvent::StepStarted {
+                            execution_id: self.execution_id.clone(),
+                            step_id: step_id.clone(),
+                            step_number: turn_count,
+                            tool_name: Some(tool_name.clone()),
+                            intent: step.intent.clone(),
+                            timestamp_ms: now_ms,
+                        });
+
+                        let _ = self.event_tx.send(ExecutionEvent::ToolCalled {
+                            execution_id: self.execution_id.clone(),
+                            step_id: step_id.clone(),
+                            tool_name: tool_name.clone(),
+                            args_summary: tool_args.to_string(),
+                            timestamp_ms: now_ms,
+                        });
+
+                        // Execute tool in registry (only if approved or no approval required)
+                        let r = self.tools.execute(&tool_name, tool_args.clone()).await;
+                        let et = chrono::Utc::now().timestamp_millis() as u64;
+                        (r, et)
                     };
 
-                    let end_time = chrono::Utc::now().timestamp_millis() as u64;
-                    let duration_ms = end_time.saturating_sub(now_ms);
+                    let duration_ms = end_time.saturating_sub(step.started_at_ms.unwrap_or(now_ms));
 
-                    executed_tools_count += 1;
+                    if !was_denied {
+                        executed_tools_count += 1;
+                    }
                     let observation_text = match tool_result {
                         Ok(output) => {
                             last_tool_failed = false;
@@ -456,11 +502,16 @@ impl AgentTurnLoop {
                             summary
                         }
                         Err(e) => {
-                            failed_tools_count += 1;
-                            last_tool_failed = true;
+                            if !was_denied {
+                                failed_tools_count += 1;
+                                last_tool_failed = true;
+                            }
                             let err_msg = e.to_string();
                             step.completed_at_ms = Some(end_time);
-                            step.status = StepStatus::Failed;
+                            // Denied steps stay Cancelled (not Failed).
+                            if !was_denied {
+                                step.status = StepStatus::Failed;
+                            }
                             step.error = Some(err_msg.clone());
 
                             let _ = self.event_tx.send(ExecutionEvent::StepFailed {
@@ -486,6 +537,7 @@ impl AgentTurnLoop {
                         let mut active = active_map.write().await;
                         if let Some(e) = active.get_mut(&self.execution_id) {
                             e.steps = execution.steps.clone();
+                                    e.payload_store = execution.payload_store.clone();
                         }
                     }
 
@@ -655,30 +707,31 @@ pub fn parse_agent_decision(raw: &str) -> AgentDecision {
     // Action: ...
     // Action Input: ...
     // Final Answer: ...
-    let lower = trimmed.to_lowercase();
-    if lower.contains("final answer:") {
-        if let Some(idx) = lower.find("final answer:") {
-            let thought = if idx > 0 {
-                trimmed[..idx].trim().trim_start_matches("Thought:").trim().to_string()
-            } else {
-                "Final answer reached".to_string()
-            };
-            let answer = trimmed[idx + 13..].trim().to_string();
-            return AgentDecision::FinalAnswer {
-                thought,
-                text: answer,
-            };
-        }
+    // NOTE: marker search must run on the original string via the
+    // boundary-safe finder — indices taken from a lowercased copy panic
+    // on length-changing lowercase mappings (İ, Kelvin sign, …).
+    if let Some((idx, marker_end)) = crate::utils::find_case_insensitive(trimmed, "final answer:") {
+        let thought = if idx > 0 {
+            trimmed[..idx].trim().trim_start_matches("Thought:").trim().to_string()
+        } else {
+            "Final answer reached".to_string()
+        };
+        let answer = trimmed[marker_end..].trim().to_string();
+        return AgentDecision::FinalAnswer {
+            thought,
+            text: answer,
+        };
     }
 
-    if lower.contains("action:") {
-        let action_idx = lower.find("action:").unwrap();
+    if let Some((action_idx, action_end)) = crate::utils::find_case_insensitive(trimmed, "action:") {
         let thought = trimmed[..action_idx].trim().trim_start_matches("Thought:").trim().to_string();
-        let rest = &trimmed[action_idx + 7..].trim();
+        let rest = &trimmed[action_end..].trim();
 
-        let (tool_name, args_str) = if let Some(input_idx) = rest.to_lowercase().find("action input:") {
+        let (tool_name, args_str) = if let Some((input_idx, input_end)) =
+            crate::utils::find_case_insensitive(rest, "action input:")
+        {
             let name = rest[..input_idx].trim();
-            let input = rest[input_idx + 13..].trim();
+            let input = rest[input_end..].trim();
             (name, input)
         } else {
             (*rest, "{}")

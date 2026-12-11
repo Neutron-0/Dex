@@ -1,7 +1,10 @@
 //! Step Executor
 //!
-//! Executes steps asynchronously, enforces approval gates, invokes tools,
-//! and collects observations.
+//! Executes steps asynchronously, invokes tools, and collects observations.
+//! Approval gating lives in the runtime loop (WaitingApproval parking) and
+//! the planner (effective approval computation); as defense in depth this
+//! executor refuses to run a step that is still marked WaitingApproval or
+//! was Cancelled (denied), even if a caller bypasses the loop's checks.
 
 use super::events::ExecutionEvent;
 use super::state::{Execution, StepStatus};
@@ -30,7 +33,16 @@ impl Executor {
         event_tx: &Sender<ExecutionEvent>,
     ) -> Result<String, String> {
         let step = execution.steps.get_mut(step_idx).ok_or_else(|| "Invalid step index".to_string())?;
-        
+
+        // Defense in depth: never execute an unapproved or denied step,
+        // even if a caller bypasses the runtime loop's parking checks.
+        if matches!(step.status, StepStatus::WaitingApproval | StepStatus::Cancelled) {
+            return Err(format!(
+                "Refusing to execute step {} in state {:?} (approval gate)",
+                step.step_number, step.status
+            ));
+        }
+
         // Mark started
         let start_time = chrono::Utc::now().timestamp_millis() as u64;
         step.started_at_ms = Some(start_time);

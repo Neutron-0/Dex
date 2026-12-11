@@ -22,7 +22,7 @@ impl TimelineStore {
     pub fn new(max_capacity: usize) -> Self {
         let storage_path = dirs::config_dir().map(|p| p.join("Dex").join("timeline.json"));
 
-        let initial_items = if let Some(ref path) = storage_path {
+        let mut initial_items = if let Some(ref path) = storage_path {
             if path.exists() {
                 fs::read_to_string(path)
                     .ok()
@@ -35,6 +35,8 @@ impl TimelineStore {
         } else {
             VecDeque::new()
         };
+        // Enforce capacity on load too (oversized/corrupt snapshot file).
+        initial_items.truncate(max_capacity);
 
         Self {
             max_capacity,
@@ -64,7 +66,7 @@ impl TimelineStore {
         // Debounce disk writes to at most once every 5 seconds or 20 events to avoid disk thrashing
         let now = chrono::Utc::now().timestamp_millis() as u64;
         let last = self.last_saved_ms.load(Ordering::Relaxed);
-        let count = self.pending_count.fetch_add(1, Ordering::Relaxed);
+        let count = self.pending_count.fetch_add(1, Ordering::Relaxed) + 1;
 
         if now.saturating_sub(last) >= 5000 || count >= 20 {
             self.last_saved_ms.store(now, Ordering::Relaxed);
@@ -86,6 +88,8 @@ impl TimelineStore {
     pub fn clear(&self) {
         if let Ok(mut guard) = self.items.write() {
             guard.clear();
+            self.pending_count.store(0, Ordering::Relaxed);
+            self.last_saved_ms.store(0, Ordering::Relaxed);
             self.save_snapshot_locked(&guard);
         }
     }
@@ -95,7 +99,7 @@ impl TimelineStore {
             if let Some(parent) = path.parent() {
                 let _ = fs::create_dir_all(parent);
             }
-            let list: Vec<ActivityItem> = items.iter().take(100).cloned().collect();
+            let list: Vec<ActivityItem> = items.iter().take(self.max_capacity).cloned().collect();
             if let Ok(json) = serde_json::to_string(&list) {
                 let _ = fs::write(path, json);
             }

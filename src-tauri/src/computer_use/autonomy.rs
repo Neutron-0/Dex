@@ -211,24 +211,40 @@ impl AutonomyPolicy {
             return false;
         };
 
-        let norm_target = abs_target.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
-        // Reject explicit parent-traversal segments if not canonicalized
-        if path_str.contains("..") {
-            if let (Ok(canon_t), true) = (std::fs::canonicalize(&abs_target), true) {
-                let ct = canon_t.to_string_lossy().to_ascii_lowercase();
-                return self.authorized_workspaces.iter().any(|ws| {
-                    std::fs::canonicalize(ws)
-                        .map(|c| ct.starts_with(&c.to_string_lossy().to_ascii_lowercase()))
-                        .unwrap_or(false)
-                });
-            }
-            return false;
-        }
-
+        // Component-wise containment: a raw string-prefix check would let
+        // workspace "D:\Vault\Dex" authorize sibling "D:\Vault\Dex-backup".
+        let norm_target = Self::normalize_for_containment(&abs_target);
         self.authorized_workspaces.iter().any(|ws| {
-            let norm_ws = ws.to_ascii_lowercase().replace('/', "\\");
+            let norm_ws = Self::normalize_for_containment(std::path::Path::new(ws));
             norm_target.starts_with(&norm_ws)
         })
+    }
+
+    /// Best-effort absolute normalization for containment checks: resolve
+    /// symlinks/canonical form when the path exists (or its parent does),
+    /// otherwise resolve `.`/`..` lexically. Result is compared with
+    /// `Path::starts_with` (component-wise, separator-safe).
+    fn normalize_for_containment(path: &std::path::Path) -> std::path::PathBuf {
+        use std::path::Component;
+        if let Ok(canon) = std::fs::canonicalize(path) {
+            return canon;
+        }
+        if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+            if let Ok(canon_parent) = std::fs::canonicalize(parent) {
+                return canon_parent.join(name);
+            }
+        }
+        let mut out = std::path::PathBuf::new();
+        for comp in path.components() {
+            match comp {
+                Component::CurDir => {}
+                Component::ParentDir => {
+                    out.pop();
+                }
+                other => out.push(other.as_os_str()),
+            }
+        }
+        out
     }
 
     fn contains_tier4_destructive_pattern(args: &Value) -> bool {

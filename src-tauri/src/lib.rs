@@ -169,45 +169,32 @@ pub fn run() {
             let mut exec_rx = runtime_state.subscribe();
 
             let app_bus = activity_bus.clone();
-            let app_timeline = timeline_store.clone();
             let app_dedup = deduplicator.clone();
-            let app_policy = attention_policy.clone();
-            let app_diag = diagnostics.clone();
-            let app_proactive = proactive_engine.clone();
 
-            // Background event bridge: Rust broadcast channels -> Tauri webview event streams
+            // Background event bridge: Rust broadcast channels -> Tauri webview event streams.
+            // Execution-originated activities are normalized + deduplicated here and
+            // published to the activity bus; the bus bridge below owns timeline,
+            // attention policy, proactive processing and IPC emission. (This block
+            // previously did all of that itself AND published — every activity was
+            // processed and emitted twice.)
             tauri::async_runtime::spawn(async move {
-                while let Ok(event) = exec_rx.recv().await {
+                loop {
+                    let event = match exec_rx.recv().await {
+                        Ok(ev) => ev,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                            log::warn!(target: "events", "execution event bridge lagged by {n}, dropping backlog");
+                            continue;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    };
                     // 1. Emit direct execution event to Graph and Chat
                     let _ = app_handle.emit("execution:event", &event);
 
                     // 2. Normalize to user-facing milestone Activity
                     if let Some(item) = ActivityNormalizer::normalize_execution_event(&event) {
-                        // 3. Deduplicate rapid identical events
+                        // 3. Deduplicate rapid identical events, then hand to bus bridge
                         if let Some(deduped) = app_dedup.process(item) {
-                            // 4. Record to Bounded Timeline Store
-                            app_timeline.record(deduped.clone());
-                            app_bus.publish(deduped.clone());
-
-                            // 5. Evaluate Attention Policy
-                            let snap = app_diag.get_snapshot();
-                            let (decision, explanation) = app_policy.evaluate(
-                                &deduped,
-                                snap.current_mode,
-                                snap.current_state,
-                            );
-
-                            let was_suppressed = matches!(decision, AttentionDecision::ActivityOnly);
-                            app_diag.record_decision(explanation, was_suppressed);
-
-                            // 6. Evaluate Proactive Suggestions & Pet Reaction
-                            app_proactive.process_activity(&deduped, snap.current_mode);
-
-                            // 7. Emit Activity, Attention, Pet state, and Suggestions IPC events
-                            let _ = app_handle.emit("activity:event", &deduped);
-                            let _ = app_handle.emit("attention:decision", &decision);
-                            let _ = app_handle.emit("pet:state", &app_proactive.get_pet_state());
-                            let _ = app_handle.emit("proactive:suggestions", &app_proactive.get_suggestions());
+                            app_bus.publish(deduped);
                         }
                     }
                 }
@@ -221,7 +208,15 @@ pub fn run() {
             let bus_diag = diagnostics.clone();
             let bus_proactive = proactive_engine.clone();
             tauri::async_runtime::spawn(async move {
-                while let Ok(item) = bus_rx.recv().await {
+                loop {
+                    let item = match bus_rx.recv().await {
+                        Ok(item) => item,
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                            log::warn!(target: "events", "activity bus bridge lagged by {n}, dropping backlog");
+                            continue;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    };
                     bus_timeline.record(item.clone());
                     let snap = bus_diag.get_snapshot();
                     let (decision, explanation) = bus_policy.evaluate(
@@ -253,8 +248,17 @@ pub fn run() {
 
             let app_handle_voice = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                while let Ok(event) = voice_rx.recv().await {
-                    let _ = app_handle_voice.emit("voice:event", &event);
+                loop {
+                    match voice_rx.recv().await {
+                        Ok(event) => {
+                            let _ = app_handle_voice.emit("voice:event", &event);
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
+                            log::warn!(target: "events", "voice event bridge lagged by {n}, dropping backlog");
+                            continue;
+                        }
+                        Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                    }
                 }
             });
 

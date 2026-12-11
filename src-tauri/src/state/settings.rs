@@ -253,9 +253,11 @@ pub fn load_settings() -> AppSettings {
         settings.model = "meta-llama/llama-3.3-70b-instruct".to_string();
     }
 
-    if settings.script_model.trim().is_empty() {
-        settings.script_model = "llama-3.3-70b-versatile".to_string();
-    }
+    // NOTE: script_model is intentionally NOT force-filled here. It used to
+    // be defaulted to Groq's slug for every provider, which shadowed the
+    // provider-aware Heavy defaults in llm.rs for non-Groq providers
+    // (DeepSeek/custom users got llama-3.3 sent to their endpoint -> 404).
+    // Empty means "unassigned" and llm.rs resolves provider defaults.
 
     settings
 }

@@ -270,16 +270,34 @@ impl NativeTtsEngine {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
 
-        let mut child = cmd
-            .spawn()
-            .map_err(|e| format!("Failed to spawn Piper TTS: {e}"))?;
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                self.is_speaking.store(false, Ordering::SeqCst);
+                return Err(format!("Failed to spawn Piper TTS: {e}"));
+            }
+        };
         if let Some(mut stdin) = child.stdin.take() {
             use tokio::io::AsyncWriteExt;
             let _ = stdin.write_all(clean_text.as_bytes()).await;
         }
-        let status = child.wait().await.map_err(|e| format!("Piper TTS failed: {e}"))?;
+        let status = match tokio::time::timeout(std::time::Duration::from_secs(30), child.wait()).await {
+            Ok(Ok(s)) => s,
+            Ok(Err(e)) => {
+                self.is_speaking.store(false, Ordering::SeqCst);
+                let _ = tokio::fs::remove_file(&wav_path).await;
+                return Err(format!("Piper TTS failed: {e}"));
+            }
+            Err(_) => {
+                let _ = child.kill().await;
+                self.is_speaking.store(false, Ordering::SeqCst);
+                let _ = tokio::fs::remove_file(&wav_path).await;
+                return Err("Piper TTS synthesis timed out after 30s".to_string());
+            }
+        };
         if !status.success() || !wav_path.exists() {
             self.is_speaking.store(false, Ordering::SeqCst);
+            let _ = tokio::fs::remove_file(&wav_path).await;
             return Err("Piper TTS synthesis failed (empty output)".to_string());
         }
 
@@ -292,10 +310,16 @@ impl NativeTtsEngine {
         );
         let mut player = tokio::process::Command::new("powershell");
         player.args(["-NoProfile", "-NonInteractive", "-Command", &ps_command]);
-        let mut player_child = player
-            .spawn()
-            .map_err(|e| format!("Failed to start audio playback: {e}"))?;
-        if let Some(pid) = player_child.id() {
+        let mut player_child = match player.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                self.is_speaking.store(false, Ordering::SeqCst);
+                let _ = tokio::fs::remove_file(&wav_path).await;
+                return Err(format!("Failed to start audio playback: {e}"));
+            }
+        };
+        let my_pid = player_child.id();
+        if let Some(pid) = my_pid {
             self.current_pid.store(pid, Ordering::SeqCst);
         }
         let is_speaking_flag = self.is_speaking.clone();
@@ -303,8 +327,17 @@ impl NativeTtsEngine {
         let wav_for_cleanup = wav_path.clone();
         tokio::spawn(async move {
             let _ = player_child.wait().await;
-            is_speaking_flag.store(false, Ordering::SeqCst);
-            current_pid_slot.store(0, Ordering::SeqCst);
+            // Only clear shared state if it still refers to THIS playback;
+            // a newer speak() may have replaced it (PID clobber race).
+            let still_mine = match my_pid {
+                Some(pid) => current_pid_slot
+                    .compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok(),
+                None => true,
+            };
+            if still_mine {
+                is_speaking_flag.store(false, Ordering::SeqCst);
+            }
             let _ = tokio::fs::remove_file(wav_for_cleanup).await;
         });
         Ok(())
@@ -358,9 +391,16 @@ impl NativeTtsEngine {
         let mut cmd = tokio::process::Command::new("powershell");
         cmd.args(["-NoProfile", "-NonInteractive", "-Command", &ps_command]);
 
-        let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn TTS speech: {e}"))?;
+        let mut child = match cmd.spawn() {
+            Ok(c) => c,
+            Err(e) => {
+                self.is_speaking.store(false, Ordering::SeqCst);
+                return Err(format!("Failed to spawn TTS speech: {e}"));
+            }
+        };
 
-        if let Some(pid) = child.id() {
+        let my_pid = child.id();
+        if let Some(pid) = my_pid {
             self.current_pid.store(pid, Ordering::SeqCst);
         }
 
@@ -369,8 +409,16 @@ impl NativeTtsEngine {
 
         tokio::spawn(async move {
             let _ = child.wait().await;
-            is_speaking_flag.store(false, Ordering::SeqCst);
-            current_pid_slot.store(0, Ordering::SeqCst);
+            // See piper_speak: don't clobber a newer playback's PID/state.
+            let still_mine = match my_pid {
+                Some(pid) => current_pid_slot
+                    .compare_exchange(pid, 0, Ordering::SeqCst, Ordering::SeqCst)
+                    .is_ok(),
+                None => true,
+            };
+            if still_mine {
+                is_speaking_flag.store(false, Ordering::SeqCst);
+            }
         });
 
         Ok(())

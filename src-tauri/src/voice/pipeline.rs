@@ -209,8 +209,16 @@ impl VoicePipeline {
         let finalization_start = Instant::now();
 
         let raw_samples = match self.recorder.as_mut() {
-            Some(rec) => rec.stop()?,
-            None => return Err("Recorder unavailable".to_string()),
+            Some(rec) => match rec.stop() {
+                Ok(samples) => samples,
+                Err(e) => return Err(self.fail_session(&session_id, e)),
+            },
+            None => {
+                return Err(self.fail_session(
+                    &session_id,
+                    "Recorder unavailable".to_string(),
+                ))
+            }
         };
 
         metrics.capture_finalization_ms = finalization_start.elapsed().as_millis() as u64;
@@ -242,7 +250,7 @@ impl VoicePipeline {
         let audio_vec = trimmed_audio.to_vec();
         let cancel_flag = Arc::clone(&self.cancel_requested);
 
-        let transcript_result = tokio::task::spawn_blocking(move || {
+        let transcript_result = match tokio::task::spawn_blocking(move || {
             if cancel_flag.load(Ordering::SeqCst) {
                 return Err("Cancelled before ASR decode".to_string());
             }
@@ -250,7 +258,15 @@ impl VoicePipeline {
             asr_engine.transcribe(&audio_vec, &opts)
         })
         .await
-        .map_err(|e| format!("ASR worker task panicked: {e}"))?;
+        {
+            Ok(r) => r,
+            Err(e) => {
+                return Err(self.fail_session(
+                    &session_id,
+                    format!("ASR worker task panicked: {e}"),
+                ))
+            }
+        };
 
         metrics.asr_ms = asr_start.elapsed().as_millis() as u64;
 
@@ -300,7 +316,10 @@ impl VoicePipeline {
                     });
 
                     // Execute validated tool
-                    let summary = self.execute_deterministic_action(action).await?;
+                    let summary = match self.execute_deterministic_action(action).await {
+                        Ok(s) => s,
+                        Err(e) => return Err(self.fail_session(&session_id, e)),
+                    };
                     let duration_ms = route_start.elapsed().as_millis() as u64;
 
                     let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
@@ -325,7 +344,10 @@ impl VoicePipeline {
 
                         if let Some(ref runtime) = self.runtime {
                             let mut rx = runtime.subscribe();
-                            let exec_id = runtime.start_execution(prompt.clone()).await?;
+                            let exec_id = match runtime.start_execution(prompt.clone()).await {
+                                Ok(id) => id,
+                                Err(e) => return Err(self.fail_session(&session_id, e)),
+                            };
 
                             let mut final_answer_str = format!("Completed task: {prompt}");
                             let wait_start = Instant::now();
@@ -347,6 +369,11 @@ impl VoicePipeline {
                                     })) if execution_id == exec_id => {
                                         final_answer_str = format!("Command failed: {error}");
                                         break;
+                                    }
+                                    Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
+                                        // Fell behind: resubscribe fresh instead
+                                        // of busy-looping on the dead receiver.
+                                        rx = runtime.subscribe();
                                     }
                                     _ => {}
                                 }
@@ -411,7 +438,10 @@ impl VoicePipeline {
 
                     if !answered {
                         if let Some(ref runtime) = self.runtime {
-                            let exec_id = runtime.start_execution(prompt.clone()).await?;
+                            let exec_id = match runtime.start_execution(prompt.clone()).await {
+                                Ok(id) => id,
+                                Err(e) => return Err(self.fail_session(&session_id, e)),
+                            };
                             let duration_ms = route_start.elapsed().as_millis() as u64;
 
                             let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
@@ -485,9 +515,9 @@ impl VoicePipeline {
 
         // 5. Text Injection into active window
         let inject_start = Instant::now();
-        self.injector
-            .inject(&formatted_text)
-            .map_err(|e| format!("Text injection failed: {e}"))?;
+        if let Err(e) = self.injector.inject(&formatted_text) {
+            return Err(self.fail_session(&session_id, format!("Text injection failed: {e}")));
+        }
         metrics.injection_ms = inject_start.elapsed().as_millis() as u64;
 
         self.last_injected_len = formatted_text.chars().count();
@@ -866,5 +896,18 @@ impl VoicePipeline {
         *self.current_type.lock().unwrap() = VoiceSessionType::Dictation;
         self.silence_detector = None;
         self.cancel_requested.store(false, Ordering::SeqCst);
+    }
+
+    /// Reset state, emit a VoiceEvent::Error, and return the error string
+    /// for propagation. Every error exit from stop_session must go through
+    /// here — bare `?` left the state machine stuck in Routing/Transcribing
+    /// and bricked voice ("already in progress") until restart.
+    fn fail_session(&mut self, session_id: &str, err: String) -> String {
+        self.reset_state();
+        let _ = self.event_tx.send(VoiceEvent::Error {
+            session_id: Some(session_id.to_string()),
+            error: err.clone(),
+        });
+        err
     }
 }

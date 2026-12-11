@@ -218,6 +218,27 @@ impl ComputerUseEngine {
             }
 
             last_error = Some(format!("Verification failed: {detail}"));
+
+            // The primitive WAS dispatched successfully; only verification
+            // failed (often just UI lag). Re-dispatching typing/paste/hotkey/
+            // click primitives would duplicate input — type the text twice,
+            // submit the message twice, double-click. Surface unverified
+            // instead of retrying non-idempotent actions.
+            if matches!(
+                req.primitive,
+                ActionPrimitive::TypeText { .. }
+                    | ActionPrimitive::PasteText
+                    | ActionPrimitive::SendHotkey { .. }
+                    | ActionPrimitive::KeyPressRelease { .. }
+                    | ActionPrimitive::ClickElement { .. }
+                    | ActionPrimitive::DoubleClick { .. }
+                    | ActionPrimitive::RightClick { .. }
+            ) {
+                last_error = Some(format!(
+                    "Dispatched but verification failed (not retried to avoid duplicate input): {detail}"
+                ));
+                break;
+            }
         }
 
         let dur = started.elapsed().as_millis() as u64;
@@ -324,8 +345,18 @@ impl ComputerUseEngine {
                     }
                 }
                 if button.as_deref() == Some("right") {
+                    // Was: background_click (posts LEFT button messages in
+                    // both branches) — right-click actually left-clicked.
                     win32::move_cursor_to(grounded.center_x, grounded.center_y);
-                    ComputerTool::background_click(grounded.center_x, grounded.center_y)
+                    #[cfg(target_os = "windows")]
+                    unsafe {
+                        use windows::Win32::UI::Input::KeyboardAndMouse::{
+                            mouse_event, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP,
+                        };
+                        mouse_event(MOUSEEVENTF_RIGHTDOWN, 0, 0, 0, 0);
+                        mouse_event(MOUSEEVENTF_RIGHTUP, 0, 0, 0, 0);
+                    }
+                    Ok(())
                 } else {
                     ComputerTool::background_click(grounded.center_x, grounded.center_y)
                 }

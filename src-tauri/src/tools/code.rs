@@ -256,6 +256,10 @@ pub fn apply_fuzzy_patch(original: &str, patch: &str) -> Result<(String, usize),
         for part in parts.iter().skip(1) {
             let sep_idx = part.find("=======").ok_or_else(|| "Malformed patch: missing '=======' in hunk".to_string())?;
             let end_idx = part.find(">>>>>>> REPLACE").ok_or_else(|| "Malformed patch: missing '>>>>>>> REPLACE' in hunk".to_string())?;
+            // Marker order matters: slicing with start > end panics.
+            if end_idx < sep_idx + 7 {
+                return Err("Malformed patch: '>>>>>>> REPLACE' appears before '=======' in hunk".to_string());
+            }
 
             let search_chunk = part[..sep_idx].trim_start_matches('\n').trim_end_matches('\n');
             let replace_chunk = part[sep_idx + 7..end_idx].trim_start_matches('\n').trim_end_matches('\n');
@@ -274,8 +278,9 @@ pub fn apply_fuzzy_patch(original: &str, patch: &str) -> Result<(String, usize),
             let mut matched_start = None;
             let mut matched_end = None;
 
-            if !search_lines.is_empty() {
-                for i in 0..=current_lines.len().saturating_sub(search_lines.len()) {
+            if !search_lines.is_empty() && search_lines.len() <= current_lines.len() {
+                let last_start = current_lines.len() - search_lines.len();
+                for i in 0..=last_start {
                     let mut matches = true;
                     for (j, s_line) in search_lines.iter().enumerate() {
                         if current_lines[i + j].trim() != *s_line {
@@ -347,5 +352,21 @@ mod tests {
         let (res, count) = apply_fuzzy_patch(code, patch).unwrap();
         assert_eq!(count, 1);
         assert!(res.contains("let c = 3;"));
+    }
+
+    #[test]
+    fn test_apply_fuzzy_patch_search_longer_than_file_errors_not_panics() {
+        let code = "only one line\n";
+        let patch = "<<<<<<< SEARCH\nline a\nline b\nline c\n=======\nreplacement\n>>>>>>> REPLACE";
+        let res = apply_fuzzy_patch(code, patch);
+        assert!(res.is_err(), "oversized SEARCH block must error, not panic");
+    }
+
+    #[test]
+    fn test_apply_fuzzy_patch_reversed_markers_errors_not_panics() {
+        let code = "fn f() {}\n";
+        let patch = "<<<<<<< SEARCH\nfn f() {}\n>>>>>>> REPLACE\n=======\nfn g() {}\n";
+        let res = apply_fuzzy_patch(code, patch);
+        assert!(res.is_err(), "out-of-order markers must error, not panic");
     }
 }

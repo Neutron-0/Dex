@@ -147,6 +147,10 @@ impl ExecutionRuntime {
             if let Some(exec) = active.get_mut(&execution_id) {
                 exec.steps = temp_exec.steps;
                 exec.current_plan = temp_exec.current_plan;
+                // Tool payloads (screenshots, large observations) were
+                // dropped by this sync — get_payload always returned None
+                // for agent-loop executions.
+                exec.payload_store = temp_exec.payload_store;
 
                 let end_time = chrono::Utc::now().timestamp_millis() as u64;
                 let duration_ms = end_time.saturating_sub(exec.created_at_ms);
@@ -220,113 +224,235 @@ impl ExecutionRuntime {
     }
 
     /// Background step execution loop.
+    ///
+    /// Snapshot-based: the active-executions lock is held only briefly to
+    /// decide state and merge results — never across tool execution or
+    /// replanning — so cancel/approve/get stay responsive while a tool runs.
+    /// (The previous implementation held the write lock for the whole step.)
     async fn run_loop(&self, execution_id: String) {
-        let mut step_idx = 0;
-        let max_steps = 10;
+        let mut step_idx = 0usize;
+        let max_steps = 10usize;
         let mut last_observation = String::new();
+        let mut replans = 0usize;
+        const MAX_REPLANS: usize = 2;
+        const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
+        let mut waiting_since: Option<tokio::time::Instant> = None;
+        let mut last_failed = false;
+        let mut failure_reason: Option<String> = None;
+
+        enum Gate {
+            Run(Execution, usize),
+            ParkedApproval,
+            ParkedPaused,
+            Advance,
+            Done,
+        }
 
         loop {
-            // Check state
-            let (step_to_run, is_paused, is_waiting_approval) = {
+            // --- brief lock: decide next action, snapshot if runnable ---
+            let gate = {
                 let mut active = self.active_executions.write().await;
-                let exec = match active.get_mut(&execution_id) {
-                    Some(e) => e,
-                    None => break,
-                };
-
-                if exec.status == ExecutionStatus::Cancelled || exec.status == ExecutionStatus::Failed {
+                let Some(exec) = active.get_mut(&execution_id) else {
                     break;
-                }
-
-                if exec.status == ExecutionStatus::Paused {
-                    (None, true, false)
+                };
+                if matches!(
+                    exec.status,
+                    ExecutionStatus::Cancelled | ExecutionStatus::Failed | ExecutionStatus::Completed
+                ) {
+                    Gate::Done
+                } else if exec.status == ExecutionStatus::Paused {
+                    Gate::ParkedPaused
                 } else if step_idx >= exec.steps.len() {
-                    (None, false, false)
+                    Gate::Done
                 } else {
-                    let step = &mut exec.steps[step_idx];
-                    if step.status == StepStatus::WaitingApproval {
-                        let already_waiting = exec.status == ExecutionStatus::WaitingApproval;
-                        exec.status = ExecutionStatus::WaitingApproval;
-                        if !already_waiting {
-                            let _ = self.event_tx.send(ExecutionEvent::ApprovalRequested {
-                                execution_id: execution_id.clone(),
-                                step_id: step.id.clone(),
-                                tool_name: step.tool_name.clone().unwrap_or_else(|| "action".to_string()),
-                                description: step.intent.clone(),
-                                args_json: step
-                                    .tool_arguments
-                                    .as_ref()
-                                    .map(|v| serde_json::to_string_pretty(v).unwrap_or_else(|_| v.to_string()))
-                                    .unwrap_or_default(),
-                                timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
-                            });
+                    match exec.steps[step_idx].status {
+                        StepStatus::WaitingApproval => {
+                            let already_waiting =
+                                exec.status == ExecutionStatus::WaitingApproval;
+                            exec.status = ExecutionStatus::WaitingApproval;
+                            if !already_waiting {
+                                let step = &exec.steps[step_idx];
+                                let _ = self.event_tx.send(ExecutionEvent::ApprovalRequested {
+                                    execution_id: execution_id.clone(),
+                                    step_id: step.id.clone(),
+                                    tool_name: step
+                                        .tool_name
+                                        .clone()
+                                        .unwrap_or_else(|| "action".to_string()),
+                                    description: step.intent.clone(),
+                                    args_json: step
+                                        .tool_arguments
+                                        .as_ref()
+                                        .map(|v| {
+                                            serde_json::to_string_pretty(v)
+                                                .unwrap_or_else(|_| v.to_string())
+                                        })
+                                        .unwrap_or_default(),
+                                    timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+                                });
+                            }
+                            Gate::ParkedApproval
                         }
-                        (None, false, true)
-                    } else {
-                        exec.status = ExecutionStatus::Executing;
-                        exec.active_step_id = Some(step.id.clone());
-                        (Some(step_idx), false, false)
+                        StepStatus::Pending => {
+                            exec.status = ExecutionStatus::Executing;
+                            exec.active_step_id = Some(exec.steps[step_idx].id.clone());
+                            Gate::Run(exec.clone(), step_idx)
+                        }
+                        _ => {
+                            // Cancelled (denied/expired), Success, or Failed:
+                            // never (re)execute — advance past the step.
+                            step_idx += 1;
+                            Gate::Advance
+                        }
                     }
                 }
             };
 
-            if is_paused || is_waiting_approval {
-                tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
-                continue;
-            }
-
-            if let Some(idx) = step_to_run {
-                let mut active = self.active_executions.write().await;
-                if let Some(exec) = active.get_mut(&execution_id) {
-                    let res = self.executor.execute_step(exec, idx, &self.tools, &self.event_tx).await;
+            match gate {
+                Gate::Done => break,
+                Gate::Advance => {
+                    waiting_since = None;
+                    continue;
+                }
+                Gate::ParkedPaused => {
+                    tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+                    continue;
+                }
+                Gate::ParkedApproval => {
+                    let since = *waiting_since.get_or_insert_with(tokio::time::Instant::now);
+                    if since.elapsed() > APPROVAL_TIMEOUT {
+                        // Mirror the agent-loop deadline: deny by expiry
+                        // instead of polling forever.
+                        let mut active = self.active_executions.write().await;
+                        if let Some(exec) = active.get_mut(&execution_id) {
+                            if exec.steps.get(step_idx).map(|s| s.status.clone())
+                                == Some(StepStatus::WaitingApproval)
+                            {
+                                exec.steps[step_idx].status = StepStatus::Cancelled;
+                                exec.status = ExecutionStatus::Executing;
+                                last_failed = true;
+                                failure_reason =
+                                    Some("Approval timed out after 300s".to_string());
+                                step_idx += 1;
+                            }
+                        }
+                        waiting_since = None;
+                    } else {
+                        tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+                    }
+                    continue;
+                }
+                Gate::Run(mut work, idx) => {
+                    waiting_since = None;
+                    let res = self
+                        .executor
+                        .execute_step(&mut work, idx, &self.tools, &self.event_tx)
+                        .await;
                     match res {
                         Ok(obs) => {
                             last_observation = obs;
+                            last_failed = false;
+                            failure_reason = None;
                             step_idx += 1;
                         }
-                        Err(_err) => {
-                            if let Some(current_plan) = &exec.current_plan {
-                                let failed_step = &exec.steps[idx];
-                                if let Some(new_plan) = self.planner.replan(current_plan, failed_step, &self.tools).await {
-                                    exec.set_plan(new_plan.clone());
-                                    let _ = self.event_tx.send(ExecutionEvent::PlanUpdated {
-                                        execution_id: execution_id.clone(),
-                                        plan: new_plan,
-                                        reason: "Dynamic replan after step failure".to_string(),
-                                        timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
-                                    });
-                                    // Reset step_idx to the first unexecuted/pending step in the new plan
-                                    step_idx = exec
+                        Err(err) => {
+                            last_failed = true;
+                            failure_reason = Some(err);
+                            let replanned = if replans < MAX_REPLANS {
+                                match &work.current_plan {
+                                    Some(plan) => {
+                                        let failed_step = work.steps[idx].clone();
+                                        self.planner
+                                            .replan(plan, &failed_step, &self.tools)
+                                            .await
+                                    }
+                                    None => None,
+                                }
+                            } else {
+                                None
+                            };
+                            match replanned {
+                                Some(new_plan) => {
+                                    replans += 1;
+                                    work.set_plan(new_plan.clone());
+                                    let _ =
+                                        self.event_tx.send(ExecutionEvent::PlanUpdated {
+                                            execution_id: execution_id.clone(),
+                                            plan: new_plan,
+                                            reason: "Dynamic replan after step failure"
+                                                .to_string(),
+                                            timestamp_ms: chrono::Utc::now()
+                                                .timestamp_millis()
+                                                as u64,
+                                        });
+                                    step_idx = work
                                         .steps
                                         .iter()
-                                        .position(|s| s.status == StepStatus::Pending || s.status == StepStatus::WaitingApproval)
-                                        .unwrap_or(exec.steps.len());
-                                    continue;
+                                        .position(|s| {
+                                            s.status == StepStatus::Pending
+                                                || s.status == StepStatus::WaitingApproval
+                                        })
+                                        .unwrap_or(work.steps.len());
+                                }
+                                None => {
+                                    step_idx += 1;
                                 }
                             }
-                            step_idx += 1;
                         }
                     }
-                }
-            } else {
-                break;
-            }
 
-            if step_idx >= max_steps {
-                break;
+                    // Merge snapshot back, preserving an external cancel
+                    // that arrived while the tool was running.
+                    {
+                        let mut active = self.active_executions.write().await;
+                        if let Some(entry) = active.get_mut(&execution_id) {
+                            let externally_cancelled =
+                                entry.status == ExecutionStatus::Cancelled;
+                            *entry = work;
+                            if externally_cancelled {
+                                entry.status = ExecutionStatus::Cancelled;
+                            }
+                        }
+                    }
+
+                    if step_idx >= max_steps {
+                        break;
+                    }
+                }
             }
         }
 
-        // Finalize execution
-        let mut active = self.active_executions.write().await;
-        if let Some(exec) = active.get_mut(&execution_id) {
+        // Finalize execution (brief lock; DB save outside it).
+        let finalized = {
+            let mut active = self.active_executions.write().await;
+            let Some(exec) = active.get_mut(&execution_id) else {
+                return;
+            };
             let end_time = chrono::Utc::now().timestamp_millis() as u64;
             let duration_ms = end_time.saturating_sub(exec.created_at_ms);
+            let failed = last_failed || exec.error.is_some();
 
-            if exec.status != ExecutionStatus::Cancelled && exec.status != ExecutionStatus::Failed {
+            if exec.status == ExecutionStatus::Cancelled {
+                // Cancellation event was already emitted by cancel_execution.
+            } else if failed {
+                exec.status = ExecutionStatus::Failed;
+                let err = exec
+                    .error
+                    .clone()
+                    .or_else(|| failure_reason.clone())
+                    .unwrap_or_else(|| "Execution failed".to_string());
+                exec.error = Some(err.clone());
+                let _ = self.event_tx.send(ExecutionEvent::ExecutionFailed {
+                    execution_id: execution_id.clone(),
+                    error: err,
+                    timestamp_ms: end_time,
+                });
+            } else if exec.status != ExecutionStatus::Failed {
                 exec.status = ExecutionStatus::Completed;
-                let final_ans = if !last_observation.is_empty() && !last_observation.starts_with("Completed reasoning for:") {
-                    last_observation
+                let final_ans = if !last_observation.is_empty()
+                    && !last_observation.starts_with("Completed reasoning for:")
+                {
+                    last_observation.clone()
                 } else {
                     format!(
                         "Completed task: {}. (Tip: Configure an API key or local model in Settings / Setup Wizard to enable full AI reasoning.)",
@@ -334,7 +460,6 @@ impl ExecutionRuntime {
                     )
                 };
                 exec.final_answer = Some(final_ans.clone());
-
                 let _ = self.event_tx.send(ExecutionEvent::ExecutionCompleted {
                     execution_id: execution_id.clone(),
                     final_answer: final_ans,
@@ -343,7 +468,10 @@ impl ExecutionRuntime {
                 });
             }
 
-            // Create and persist summary
+            // Free large tool payloads (screenshots etc.); summaries and
+            // step metadata stay queryable via get_execution/history.
+            exec.payload_store.clear();
+
             let summary = ExecutionSummary {
                 id: exec.id.clone(),
                 goal: exec.goal.clone(),
@@ -351,25 +479,76 @@ impl ExecutionRuntime {
                 created_at_ms: exec.created_at_ms,
                 duration_ms: Some(duration_ms),
                 step_count: exec.steps.len(),
-                has_error: exec.error.is_some(),
+                has_error: exec.error.is_some()
+                    || exec.steps.iter().any(|s| s.status == StepStatus::Failed),
             };
+            let final_answer = exec.final_answer.clone();
+            (summary, final_answer)
+        };
 
-            if let Some(d) = &self.db {
-                let _ = d.save_execution(&summary, exec.final_answer.as_deref());
-            }
+        if let Some(d) = &self.db {
+            let _ = d.save_execution(&finalized.0, finalized.1.as_deref());
+        }
 
-            // Push to memory history
+        {
             let mut hist = self.history.write().await;
-            hist.push(summary);
+            hist.push(finalized.0);
+            if hist.len() > 1000 {
+                let excess = hist.len() - 1000;
+                hist.drain(..excess);
+            }
+        }
+
+        // Bound the active map: evict oldest terminal entries beyond 100.
+        {
+            let mut active = self.active_executions.write().await;
+            while active.len() > 100 {
+                let victim = active
+                    .iter()
+                    .find(|(_, e)| {
+                        matches!(
+                            e.status,
+                            ExecutionStatus::Completed
+                                | ExecutionStatus::Failed
+                                | ExecutionStatus::Cancelled
+                        )
+                    })
+                    .map(|(k, _)| k.clone());
+                match victim {
+                    Some(key) => {
+                        active.remove(&key);
+                    }
+                    None => break,
+                }
+            }
         }
     }
+
 
     /// Approve or reject a step waiting for user approval.
     pub async fn approve_step(&self, execution_id: &str, step_id: &str, approved: bool) -> Result<(), String> {
         let mut active = self.active_executions.write().await;
         let exec = active.get_mut(execution_id).ok_or_else(|| "Execution not found".to_string())?;
 
+        // State precondition: only a step genuinely parked in
+        // WaitingApproval may be resolved. Without this, a stale or
+        // double-clicked approve could resurrect a cancelled execution
+        // (status flipped back to Executing, step to Pending) and a
+        // cancel on a finished execution flips it out of its terminal state.
+        if exec.status != ExecutionStatus::WaitingApproval {
+            return Err(format!(
+                "Execution is not waiting for approval (status: {:?})",
+                exec.status
+            ));
+        }
+
         if let Some(step) = exec.steps.iter_mut().find(|s| s.id == step_id) {
+            if step.status != StepStatus::WaitingApproval {
+                return Err(format!(
+                    "Step is not waiting for approval (status: {:?})",
+                    step.status
+                ));
+            }
             step.status = if approved {
                 StepStatus::Pending
             } else {
@@ -394,6 +573,18 @@ impl ExecutionRuntime {
     pub async fn cancel_execution(&self, execution_id: &str) -> Result<(), String> {
         let mut active = self.active_executions.write().await;
         if let Some(exec) = active.get_mut(execution_id) {
+            // Terminal states are final: cancelling a completed/failed
+            // execution would flip its status after the terminal event
+            // already fired and corrupt history.
+            if matches!(
+                exec.status,
+                ExecutionStatus::Completed | ExecutionStatus::Failed | ExecutionStatus::Cancelled
+            ) {
+                return Err(format!(
+                    "Execution already finished (status: {:?})",
+                    exec.status
+                ));
+            }
             exec.status = ExecutionStatus::Cancelled;
             let _ = self.event_tx.send(ExecutionEvent::ExecutionCancelled {
                 execution_id: execution_id.to_string(),
@@ -413,15 +604,25 @@ impl ExecutionRuntime {
 
     /// Get execution history.
     pub async fn get_history(&self, limit: usize) -> Vec<ExecutionSummary> {
+        // Merge DB + memory by id (memory wins: it is fresher). Previously a
+        // non-empty DB list shadowed memory entirely, hiding just-finished
+        // executions whose DB save had failed or not yet landed.
+        let mut by_id: HashMap<String, ExecutionSummary> = HashMap::new();
         if let Some(d) = &self.db {
-            if let Ok(list) = d.get_execution_history(limit) {
-                if !list.is_empty() {
-                    return list;
+            if let Ok(list) = d.get_execution_history(limit * 2 + 16) {
+                for item in list {
+                    by_id.insert(item.id.clone(), item);
                 }
             }
         }
         let hist = self.history.read().await;
-        hist.iter().rev().take(limit).cloned().collect()
+        for item in hist.iter() {
+            by_id.insert(item.id.clone(), item.clone());
+        }
+        let mut merged: Vec<ExecutionSummary> = by_id.into_values().collect();
+        merged.sort_by_key(|e| std::cmp::Reverse(e.created_at_ms));
+        merged.truncate(limit.max(1));
+        merged
     }
 }
 

@@ -65,22 +65,40 @@ impl MultiAppOrchestratorTool {
                 let _ = AttachThreadInput(foreground_thread, target_thread, 0);
                 let _ = AttachThreadInput(current_thread, target_thread, 0);
             }
+
+            // Verify: callers (paste/type into "foreground" app) must not
+            // act on the wrong window when activation silently failed.
+            for _ in 0..3 {
+                if GetForegroundWindow().0 == target_hwnd.0 {
+                    return Ok(());
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            Err("Failed to bring target window to foreground".into())
         }
-        Ok(())
     }
 
     /// Safely copy text from foreground window without corrupting clipboard
     pub async fn copy_selection() -> Result<String, String> {
-        // Clear clipboard or record backup
         let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard access failed: {e}"))?;
-        let _ = clipboard.set_text("");
+        // Back up the user's clipboard first; it is restored afterwards.
+        // (Previously the clipboard was wiped and never restored.)
+        let backup = clipboard.get_text().ok();
+        clipboard
+            .set_text("")
+            .map_err(|e| format!("Failed to clear clipboard for capture: {e}"))?;
 
         // Trigger Ctrl+C
-        win32::send_hotkey("Ctrl+C")?;
+        let copy_res = win32::send_hotkey("Ctrl+C");
         tokio::time::sleep(Duration::from_millis(150)).await;
 
-        // Read captured text
+        // Read captured text (empty = nothing was selected)
         let captured = clipboard.get_text().unwrap_or_default();
+
+        if let Some(prev) = backup {
+            let _ = clipboard.set_text(prev);
+        }
+        copy_res?;
         Ok(captured)
     }
 
@@ -94,12 +112,16 @@ impl MultiAppOrchestratorTool {
         };
 
         clipboard.set_text(text).map_err(|e| format!("Failed to write clipboard: {e}"))?;
-        win32::send_hotkey("Ctrl+V")?;
+        // Restore the previous clipboard on EVERY path — the old code used
+        // `?` on the hotkey, skipping restore and stranding our text (and
+        // destroying non-text clipboard content) on failure.
+        let paste_res = win32::send_hotkey("Ctrl+V");
         tokio::time::sleep(Duration::from_millis(120)).await;
 
         if let Some(prev) = previous {
             let _ = clipboard.set_text(prev);
         }
+        paste_res?;
         Ok(())
     }
 }
@@ -244,32 +266,45 @@ impl Tool for MultiAppOrchestratorTool {
 
                 // 3. Switch to ChatGPT (either browser tab or app)
                 let cdp = CdpClient::default();
-                let mut switched = false;
+                let mut submitted = false;
                 if cdp.is_available().await {
                     if let Ok(Some(tab)) = cdp.find_tab("chatgpt").await {
-                        let _ = cdp.activate_tab(&tab.id).await;
-                        switched = true;
-
-                        // Try typing directly into prompt textarea via CDP if available
-                        if let Some(ws_url) = tab.ws_debugger_url {
-                            let prompt = format!("Here is the error from Antigravity:\n\n{}\n\nPlease explain what causes this and how to fix it.", context_text);
-                            let fill_res = cdp.fill_element(&ws_url, "textarea, #prompt-textarea", &prompt).await;
-                            if fill_res.is_ok() {
-                                let _ = cdp.click_element(&ws_url, "button[data-testid='send-button'], button[aria-label='Send prompt']").await;
-                                return Ok(ToolOutput::with_data(
-                                    "Successfully submitted error from Antigravity to active ChatGPT session",
-                                    json!({
-                                        "flow": "antigravity_to_chatgpt",
-                                        "submitted_prompt_length": prompt.len(),
-                                        "chatgpt_url": tab.url
-                                    }),
-                                ));
+                        // Only count as switched on checked success; a failed
+                        // activation must fall through to the desktop path.
+                        match cdp.activate_tab(&tab.id).await {
+                            Ok(()) => {
+                                // Try typing directly into prompt textarea via CDP if available
+                                if let Some(ws_url) = tab.ws_debugger_url {
+                                    let prompt = format!("Here is the error from Antigravity:\n\n{}\n\nPlease explain what causes this and how to fix it.", context_text);
+                                    match cdp.fill_element(&ws_url, "textarea, #prompt-textarea", &prompt).await {
+                                        Ok(_) => {
+                                            cdp.click_element(&ws_url, "button[data-testid='send-button'], button[aria-label='Send prompt']")
+                                                .await
+                                                .map_err(|e| ToolError::ExecutionFailed(format!("Prompt filled but send-button click failed: {e}")))?;
+                                            submitted = true;
+                                            return Ok(ToolOutput::with_data(
+                                                "Successfully submitted error from Antigravity to active ChatGPT session",
+                                                json!({
+                                                    "flow": "antigravity_to_chatgpt",
+                                                    "submitted_prompt_length": prompt.len(),
+                                                    "chatgpt_url": tab.url
+                                                }),
+                                            ));
+                                        }
+                                        Err(e) => {
+                                            log::warn!(target: "orchestrator", "ChatGPT prompt fill failed, falling back to desktop paste: {e}");
+                                        }
+                                    }
+                                }
+                            }
+                            Err(e) => {
+                                log::warn!(target: "orchestrator", "ChatGPT tab activation failed, falling back to desktop window: {e}");
                             }
                         }
                     }
                 }
 
-                if !switched {
+                if !submitted {
                     if let Some(hwnd) = win32::find_window_by_title("ChatGPT") {
                         Self::bring_window_to_front(hwnd).map_err(ToolError::ExecutionFailed)?;
                         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -281,7 +316,7 @@ impl Tool for MultiAppOrchestratorTool {
                 }
 
                 Ok(ToolOutput::text(format!(
-                    "Captured {} characters from Antigravity. (Note: Start Chrome with --remote-debugging-port=9222 or open ChatGPT window to auto-submit)",
+                    "Captured {} characters from Antigravity, but NOT submitted: no reachable ChatGPT target (start Chrome with --remote-debugging-port=9222 or open the ChatGPT window).",
                     context_text.len()
                 )))
             }

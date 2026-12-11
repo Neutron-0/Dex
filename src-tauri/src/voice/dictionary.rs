@@ -137,14 +137,12 @@ impl PersonalDictionary {
 }
 
 fn replace_phrase_case_insensitive(text: &str, target: &str, replacement: &str) -> String {
-    let target_lower = target.to_lowercase();
     let mut result = String::new();
     let mut remaining = text;
 
-    while let Some(pos) = remaining.to_lowercase().find(&target_lower) {
+    while let Some((pos, end)) = crate::utils::find_case_insensitive(remaining, target) {
         let before = &remaining[..pos];
-        let matched = &remaining[pos..pos + target.len()];
-        let after = &remaining[pos + target.len()..];
+        let after = &remaining[end..];
 
         // Check word boundaries before and after
         let boundary_before = before.is_empty() || before.ends_with(|c: char| !c.is_alphanumeric() && c != '_');
@@ -155,7 +153,7 @@ fn replace_phrase_case_insensitive(text: &str, target: &str, replacement: &str) 
             result.push_str(replacement);
             remaining = after;
         } else {
-            result.push_str(&remaining[..pos + matched.len()]);
+            result.push_str(&remaining[..end]);
             remaining = after;
         }
     }

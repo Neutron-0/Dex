@@ -70,13 +70,16 @@ impl TerminalSession {
             writer.flush().map_err(|e| format!("Failed to flush terminal stdin: {e}"))?;
             
             let mut sb = self.scrollback.write().unwrap();
-            sb.push(format!("> {}", input.trim_end()));
+            push_capped(&mut sb, format!("> {}", input.trim_end()));
             Ok(())
         } else {
-            let mut sb = self.scrollback.write().unwrap();
-            sb.push(format!("> {}", input.trim_end()));
-            sb.push(format!("[dex: session {} executed input]", self.id));
-            Ok(())
+            // No live shell stdin (dead or never-spawned session). Previously
+            // this returned fake success and echoed the input into scrollback
+            // as if it had run.
+            Err(format!(
+                "Terminal session {} has no running shell (stdin closed)",
+                self.id
+            ))
         }
     }
 
@@ -96,6 +99,16 @@ impl TerminalSession {
         *child_lock = None;
         let mut stdin_lock = self.stdin_writer.lock().unwrap();
         *stdin_lock = None;
+    }
+}
+
+/// Push a line into scrollback, capping retained lines so a verbose or
+/// runaway shell cannot grow memory without bound.
+fn push_capped(buf: &mut Vec<String>, line: String) {
+    const MAX_SCROLLBACK_LINES: usize = 1000;
+    buf.push(line);
+    if buf.len() > MAX_SCROLLBACK_LINES {
+        buf.drain(..buf.len() - MAX_SCROLLBACK_LINES);
     }
 }
 
@@ -153,7 +166,7 @@ impl ConPtyManager {
 
     /// Spawn a new interactive shell session
     pub fn create_session(&self, shell_type: &str, working_dir: &str) -> Result<TerminalSessionInfo, String> {
-        let session_id = format!("term_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos());
+        let session_id = format!("term_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
         let session = Arc::new(TerminalSession::new(session_id.clone(), shell_type.to_string(), working_dir.to_string()));
 
         let target_shell = if shell_type.is_empty() || shell_type == "powershell" {
@@ -197,27 +210,34 @@ impl ConPtyManager {
                         }
                         let chunk = String::from_utf8_lossy(&buf[..n]);
                         line_acc.push_str(&chunk);
+                        if line_acc.len() > 8192 {
+                            let mut start = line_acc.len() - 8192;
+                            while start < line_acc.len() && !line_acc.is_char_boundary(start) {
+                                start += 1;
+                            }
+                            line_acc.drain(..start);
+                        }
                         while let Some(pos) = line_acc.find('\n') {
                             let line = line_acc[..pos].trim_end_matches('\r').to_string();
                             line_acc = line_acc[pos + 1..].to_string();
                             let clean = strip_ansi(&line);
                             if !clean.trim().is_empty() {
                                 let mut b = sb_clone.write().unwrap();
-                                b.push(clean);
+                                push_capped(&mut b, clean);
                             }
                         }
                         let prompt_candidate = line_acc.trim();
                         if !prompt_candidate.is_empty() && (prompt_candidate.ends_with(':') || prompt_candidate.ends_with('?') || prompt_candidate.ends_with('>')) {
                             let clean = strip_ansi(prompt_candidate);
                             let mut b = sb_clone.write().unwrap();
-                            b.push(clean);
+                            push_capped(&mut b, clean);
                             line_acc.clear();
                         }
                     }
                     if !line_acc.trim().is_empty() {
                         let clean = strip_ansi(&line_acc);
                         let mut b = sb_clone.write().unwrap();
-                        b.push(clean);
+                        push_capped(&mut b, clean);
                     }
                 });
             }
@@ -234,20 +254,27 @@ impl ConPtyManager {
                         }
                         let chunk = String::from_utf8_lossy(&buf[..n]);
                         line_acc.push_str(&chunk);
+                        if line_acc.len() > 8192 {
+                            let mut start = line_acc.len() - 8192;
+                            while start < line_acc.len() && !line_acc.is_char_boundary(start) {
+                                start += 1;
+                            }
+                            line_acc.drain(..start);
+                        }
                         while let Some(pos) = line_acc.find('\n') {
                             let line = line_acc[..pos].trim_end_matches('\r').to_string();
                             line_acc = line_acc[pos + 1..].to_string();
                             let clean = strip_ansi(&line);
                             if !clean.trim().is_empty() {
                                 let mut b = sb_clone.write().unwrap();
-                                b.push(format!("[stderr] {}", clean));
+                                push_capped(&mut b, format!("[stderr] {}", clean));
                             }
                         }
                     }
                     if !line_acc.trim().is_empty() {
                         let clean = strip_ansi(&line_acc);
                         let mut b = sb_clone.write().unwrap();
-                        b.push(format!("[stderr] {}", clean));
+                        push_capped(&mut b, format!("[stderr] {}", clean));
                     }
                 });
             }
@@ -266,7 +293,7 @@ impl ConPtyManager {
             shell_type: target_shell.to_string(),
             cwd: working_dir.to_string(),
             is_alive: true,
-            created_at_epoch_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64,
+            created_at_epoch_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
             buffer_lines_count: 1,
         })
     }
@@ -281,13 +308,20 @@ impl ConPtyManager {
         let sessions = self.sessions.read().unwrap();
         sessions.iter().map(|(id, sess)| {
             let line_count = sess.scrollback.read().unwrap().len();
-            let is_alive = sess.child.lock().unwrap().is_some();
+            // Reap-check: a child that has exited must not report alive.
+            let is_alive = {
+                let mut child = sess.child.lock().unwrap();
+                match child.as_mut() {
+                    Some(c) => matches!(c.try_wait(), Ok(None)),
+                    None => false,
+                }
+            };
             TerminalSessionInfo {
                 session_id: id.clone(),
                 shell_type: sess.shell_type.clone(),
                 cwd: sess.cwd.clone(),
                 is_alive,
-                created_at_epoch_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64,
+                created_at_epoch_ms: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as u64,
                 buffer_lines_count: line_count,
             }
         }).collect()
@@ -295,8 +329,13 @@ impl ConPtyManager {
 
     /// Terminate and close a terminal session
     pub fn close_session(&self, session_id: &str) -> Result<(), String> {
-        let mut sessions = self.sessions.write().unwrap();
-        if let Some(sess) = sessions.remove(session_id) {
+        // Remove under the map lock, then kill WITHOUT holding it —
+        // kill() runs blocking taskkill and must not stall list/get/create.
+        let sess = {
+            let mut sessions = self.sessions.write().unwrap();
+            sessions.remove(session_id)
+        };
+        if let Some(sess) = sess {
             sess.kill();
             Ok(())
         } else {

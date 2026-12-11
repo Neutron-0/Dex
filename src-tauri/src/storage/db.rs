@@ -10,7 +10,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-static SHARED_DATABASE: OnceLock<Option<Arc<Database>>> = OnceLock::new();
+static SHARED_DATABASE: OnceLock<Mutex<Option<Arc<Database>>>> = OnceLock::new();
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -47,10 +47,16 @@ impl Database {
     }
 
     /// Returns a process-wide shared SQLite `Database` handle at the default path.
+    /// A failed first open is NOT cached forever: it is retried on the next
+    /// call (transient AV lock / disk hiccup at startup used to disable all
+    /// persistence silently for the life of the process).
     pub fn shared() -> Option<Arc<Self>> {
-        SHARED_DATABASE
-            .get_or_init(|| Self::open_default().ok().map(Arc::new))
-            .clone()
+        let cell = SHARED_DATABASE.get_or_init(|| Mutex::new(None));
+        let mut slot = cell.lock().unwrap_or_else(|e| e.into_inner());
+        if slot.is_none() {
+            *slot = Self::open_default().ok().map(Arc::new);
+        }
+        slot.clone()
     }
 
     /// In-memory database instance for isolated unit tests
@@ -203,6 +209,17 @@ impl Database {
                 final_answer,
             ],
         ).map_err(|e| format!("Failed to save execution summary: {e}"))?;
+
+        // Retention during long runs (init_schema only prunes at open).
+        conn.execute(
+            "DELETE FROM execution_history
+              WHERE id NOT IN (
+                  SELECT id FROM execution_history
+                   ORDER BY created_at_ms DESC LIMIT 1000
+              );",
+            [],
+        )
+        .map_err(|e| format!("Failed to prune execution history: {e}"))?;
 
         Ok(())
     }

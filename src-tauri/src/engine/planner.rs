@@ -21,7 +21,7 @@ impl Planner {
     pub async fn create_plan(
         &self,
         goal: &str,
-        _tools: &ToolRegistry,
+        tools: &ToolRegistry,
     ) -> ExecutionPlan {
         let plan_version = 1;
 
@@ -68,11 +68,46 @@ impl Planner {
             ];
 
             if let Ok(llm_steps) = llm.generate_plan(goal, &available_tools, "").await {
+                // Never trust the LLM's requires_approval flag alone: a
+                // mistaken or prompt-injected plan could mark a terminal or
+                // file-write step as pre-approved. Effective approval is the
+                // OR of the LLM flag, the tool's own policy, and the
+                // autonomy classification; Tier-4 Block steps are dropped.
+                let policy = crate::computer_use::AutonomyPolicy::default();
                 let steps = llm_steps
                     .into_iter()
                     .enumerate()
-                    .map(|(idx, s)| {
-                        ExecutionStep::new(
+                    .filter_map(|(idx, s)| {
+                        let null_args = serde_json::Value::Null;
+                        let args_ref = s.tool_args.as_ref().unwrap_or(&null_args);
+                        let (tool_required, autonomy_required, blocked) = match &s.tool_name {
+                            Some(name) => {
+                                let tool_required = tools
+                                    .get(name)
+                                    .map(|t| t.requires_approval(args_ref))
+                                    .unwrap_or(false);
+                                let (_, decision) = policy.evaluate_tool(name, args_ref);
+                                let blocked = matches!(
+                                    decision,
+                                    crate::computer_use::AutonomyDecision::Block { .. }
+                                );
+                                let autonomy_required = matches!(
+                                    decision,
+                                    crate::computer_use::AutonomyDecision::RequireApproval { .. }
+                                );
+                                (tool_required, autonomy_required, blocked)
+                            }
+                            None => (false, false, false),
+                        };
+                        if blocked {
+                            log::warn!(
+                                target: "planner",
+                                "dropping Tier-4 blocked step for tool '{}'",
+                                s.tool_name.as_deref().unwrap_or("?")
+                            );
+                            return None;
+                        }
+                        Some(ExecutionStep::new(
                             uuid::Uuid::new_v4().to_string(),
                             idx + 1,
                             plan_version,
@@ -80,8 +115,8 @@ impl Planner {
                             s.thought,
                             s.tool_name,
                             s.tool_args,
-                            s.requires_approval,
-                        )
+                            s.requires_approval || tool_required || autonomy_required,
+                        ))
                     })
                     .collect::<Vec<_>>();
 

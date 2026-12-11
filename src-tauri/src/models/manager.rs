@@ -10,7 +10,10 @@ use std::sync::{Arc, Mutex, RwLock};
 pub struct ModelManager {
     models_dir: PathBuf,
     active_model_id: RwLock<String>,
-    active_downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    active_downloads: Arc<Mutex<HashMap<String, Arc<AtomicBool>>>>,
+    /// Last reported (percent, bytes_downloaded, total_bytes) per model id,
+    /// so list_models reflects real progress instead of a fabricated 50%.
+    download_progress: Arc<Mutex<HashMap<String, (f32, u64, u64)>>>,
 }
 
 impl Default for ModelManager {
@@ -32,7 +35,8 @@ impl ModelManager {
         Self {
             models_dir,
             active_model_id,
-            active_downloads: Mutex::new(HashMap::new()),
+            active_downloads: Arc::new(Mutex::new(HashMap::new())),
+            download_progress: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -40,7 +44,8 @@ impl ModelManager {
         Self {
             models_dir,
             active_model_id: RwLock::new("vosk-small-en-us".to_string()),
-            active_downloads: Mutex::new(HashMap::new()),
+            active_downloads: Arc::new(Mutex::new(HashMap::new())),
+            download_progress: Arc::new(Mutex::new(HashMap::new())),
         }
     }
 
@@ -59,10 +64,16 @@ impl ModelManager {
             };
 
             if is_downloading {
+                let (percent, bytes_downloaded, total_bytes) = self
+                    .download_progress
+                    .lock()
+                    .ok()
+                    .and_then(|m| m.get(&model.id).copied())
+                    .unwrap_or((0.0, 0, (model.size_mb as u64) * 1024 * 1024));
                 model.status = ModelStatus::Downloading {
-                    percent: 50.0,
-                    bytes_downloaded: (model.size_mb as u64 / 2) * 1024 * 1024,
-                    total_bytes: (model.size_mb as u64) * 1024 * 1024,
+                    percent,
+                    bytes_downloaded,
+                    total_bytes,
                 };
             } else {
                 let local_path = self.models_dir.join(&model.filename);
@@ -144,12 +155,31 @@ impl ModelManager {
         let total_bytes = (model.size_mb as u64) * 1024 * 1024;
         let model_id_clone = id.clone();
 
+        // Record real progress for list_models, then forward to the caller.
+        let progress_callback = {
+            let progress_map = self.download_progress.clone();
+            move |p: ModelDownloadProgress| {
+                if let Ok(mut m) = progress_map.lock() {
+                    m.insert(p.model_id.clone(), (p.percent, p.bytes_downloaded, p.total_bytes));
+                }
+                progress_callback(p);
+            }
+        };
+        // Cleanup handles moved into the spawned task so tracking entries are
+        // removed even if the caller drops this future (previously the
+        // post-await removal never ran and the model showed "downloading"
+        // forever, rejecting re-download).
+        let downloads_cleanup = self.active_downloads.clone();
+        let progress_cleanup = self.download_progress.clone();
+        let id_cleanup = id.clone();
+
         let worker_res = tokio::task::spawn(async move {
+            let outcome = async move {
             let _ = std::fs::create_dir_all(&target_dir);
             let temp_dest = target_dir.join(format!("{}.download", target_filename));
             let final_dest = target_dir.join(&target_filename);
 
-            if download_url.starts_with("mock://") || std::env::var("DEX_TEST_MODE").is_ok() {
+            if download_url.starts_with("mock://") || std::env::var("DEX_TEST_MODE").as_deref() == Ok("1") {
                 // Fast mock progression for unit tests & offline environments
                 let total_steps = 10;
                 for step in 1..=total_steps {
@@ -262,11 +292,27 @@ impl ModelManager {
                     }
                 }
             } else {
-                // Rename temp download to final destination
-                let _ = std::fs::rename(&temp_dest, &final_dest);
+                // Rename temp download to final destination. Propagate
+                // failures (previously ignored: caller got Ok while a stale
+                // file remained at the final path and showed "Installed").
+                if final_dest.exists() {
+                    std::fs::remove_file(&final_dest)
+                        .map_err(|e| format!("Failed to replace existing model file: {e}"))?;
+                }
+                std::fs::rename(&temp_dest, &final_dest)
+                    .map_err(|e| format!("Failed to finalize model file: {e}"))?;
             }
 
             Ok(())
+            }
+            .await;
+            if let Ok(mut downloads) = downloads_cleanup.lock() {
+                downloads.remove(&id_cleanup);
+            }
+            if let Ok(mut progress) = progress_cleanup.lock() {
+                progress.remove(&id_cleanup);
+            }
+            outcome
         })
         .await;
 

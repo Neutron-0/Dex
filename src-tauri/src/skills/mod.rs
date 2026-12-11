@@ -564,6 +564,9 @@ impl SkillManager {
         }
 
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        // See terminal tool: without kill_on_drop a timed-out skill process
+        // keeps running after we report "timed out".
+        cmd.kill_on_drop(true);
 
         let output = tokio::time::timeout(Duration::from_secs(30), cmd.output())
             .await

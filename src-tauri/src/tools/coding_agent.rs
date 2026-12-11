@@ -113,7 +113,10 @@ impl Tool for CodingAgentTool {
 
     fn requires_approval(&self, args: &serde_json::Value) -> bool {
         let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
-        action == "run_worker" || action == "clean_worktree"
+        // Must match the execute() action names exactly: spawn_worker runs an
+        // arbitrary external coding-agent binary, clean_worktree deletes a
+        // worktree. ("run_worker" was a stale name that let spawns through.)
+        action == "spawn_worker" || action == "clean_worktree"
     }
 
     async fn execute(&self, arguments: serde_json::Value) -> Result<ToolOutput, ToolError> {
@@ -221,8 +224,11 @@ impl Tool for CodingAgentTool {
                 let mut cmd = Command::new(worker_bin);
                 cmd.current_dir(&worktree_path);
                 cmd.args(&worker_args);
-                cmd.stdout(Stdio::piped());
-                cmd.stderr(Stdio::piped());
+                // Never drain worker output: piped-but-unread stdout/stderr
+                // fills the OS pipe buffer (~4 KB on Windows) and blocks the
+                // worker forever. Send to null instead.
+                cmd.stdout(Stdio::null());
+                cmd.stderr(Stdio::null());
 
                 let mut child = cmd
                     .spawn()
@@ -242,11 +248,21 @@ impl Tool for CodingAgentTool {
 
                 // Background watcher task
                 tokio::spawn(async move {
-                    if let Ok(status) = child.wait().await {
-                        let mut guard = sessions_clone.lock().unwrap();
-                        if let Some(s) = guard.get_mut(&sid) {
-                            s.status = if status.success() { "completed".to_string() } else { "failed".to_string() };
-                            s.exit_code = status.code();
+                    match child.wait().await {
+                        Ok(status) => {
+                            let mut guard = sessions_clone.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(s) = guard.get_mut(&sid) {
+                                s.status = if status.success() { "completed".to_string() } else { "failed".to_string() };
+                                s.exit_code = status.code();
+                            }
+                        }
+                        Err(err) => {
+                            // Previously swallowed: session stayed "running" forever.
+                            log::error!(target: "coding_agent", "worker wait failed for session {sid}: {err}");
+                            let mut guard = sessions_clone.lock().unwrap_or_else(|e| e.into_inner());
+                            if let Some(s) = guard.get_mut(&sid) {
+                                s.status = "failed".to_string();
+                            }
                         }
                     }
                 });
@@ -308,5 +324,29 @@ impl Tool for CodingAgentTool {
 
             other => Err(ToolError::InvalidArguments(format!("Unknown action: {other}"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spawn_worker_and_clean_worktree_require_approval() {
+        let tool = CodingAgentTool::new();
+        for action in ["spawn_worker", "clean_worktree"] {
+            let args = json!({ "action": action });
+            assert!(tool.requires_approval(&args), "{action} must require approval");
+        }
+    }
+
+    #[test]
+    fn read_only_actions_do_not_require_approval() {
+        let tool = CodingAgentTool::new();
+        for action in ["list_sessions", "check_status", "prepare_worktree"] {
+            let args = json!({ "action": action });
+            assert!(!tool.requires_approval(&args), "{action} must not require approval");
+        }
+        assert!(!tool.requires_approval(&json!({})));
     }
 }

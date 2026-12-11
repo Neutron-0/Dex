@@ -29,25 +29,21 @@ impl AttentionPolicy {
         &self,
         activity: &ActivityItem,
         mode: AttentionMode,
-        _current_state: DexAttentionState,
+        current_state: DexAttentionState,
     ) -> (AttentionDecision, DecisionExplanation) {
         let now = Instant::now();
         let cooldown_key = format!("{:?}:{:?}", activity.source, activity.status);
 
-        // Check cooldown
+        // Read-only cooldown check. The timestamp is stamped AFTER the
+        // decision, only when Normal mode actually emits a notification —
+        // stamping on every evaluation (including DND/Focused-suppressed
+        // events) poisoned the next mode switch with a phantom cooldown.
         let is_in_cooldown = {
-            let mut guard = self.cooldowns.lock().unwrap();
-            if let Some(last_time) = guard.get(&cooldown_key) {
-                if now.duration_since(*last_time) < self.default_cooldown {
-                    true
-                } else {
-                    guard.insert(cooldown_key.clone(), now);
-                    false
-                }
-            } else {
-                guard.insert(cooldown_key.clone(), now);
-                false
-            }
+            let guard = self.cooldowns.lock().unwrap_or_else(|e| e.into_inner());
+            guard
+                .get(&cooldown_key)
+                .map(|last| now.duration_since(*last) < self.default_cooldown)
+                .unwrap_or(false)
         };
 
         let (decision, reason) = match mode {
@@ -148,6 +144,15 @@ impl AttentionPolicy {
                             },
                             "Completion notification downgraded to pet reaction due to cooldown".to_string(),
                         )
+                    } else if current_state == DexAttentionState::Listening {
+                        // User is mid-dictation: don't talk over them with a
+                        // speech bubble; a pet reaction suffices.
+                        (
+                            AttentionDecision::PetReaction {
+                                expression: "happy".to_string(),
+                            },
+                            "Completion while listening; pet reaction only".to_string(),
+                        )
                     } else {
                         (
                             AttentionDecision::SpeechBubble {
@@ -171,6 +176,19 @@ impl AttentionPolicy {
                 }
             }
         };
+
+        // Stamp cooldown only when Normal mode actually notified.
+        if mode == AttentionMode::Normal
+            && !is_in_cooldown
+            && matches!(
+                decision,
+                AttentionDecision::Notification { .. } | AttentionDecision::SpeechBubble { .. }
+            )
+        {
+            if let Ok(mut guard) = self.cooldowns.lock() {
+                guard.insert(cooldown_key, now);
+            }
+        }
 
         let explanation = DecisionExplanation {
             activity_id: activity.id.clone(),

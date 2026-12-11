@@ -50,6 +50,24 @@ pub struct LlmClient {
     pub base_url: String,
 }
 
+/// Extract concatenated text from an Anthropic Messages response.
+///
+/// Thinking models return a leading `{"type":"thinking"}` block, so reading
+/// only `content[0].text` rejects perfectly valid responses.
+fn anthropic_response_text(resp_json: &Value) -> Option<String> {
+    let blocks = resp_json["content"].as_array()?;
+    let text: String = blocks
+        .iter()
+        .filter(|b| b["type"] == "text")
+        .filter_map(|b| b["text"].as_str())
+        .collect();
+    if text.is_empty() {
+        None
+    } else {
+        Some(text)
+    }
+}
+
 impl LlmClient {
     pub fn new(provider: String, model: String, api_key: String, base_url: String) -> Self {
         Self {
@@ -210,9 +228,12 @@ impl LlmClient {
                 "openrouter" => "google/gemini-2.0-flash-exp:free".to_string(),
                 "nvidia" => "nvidia/neva-22b".to_string(),
                 "groq" => "llama-3.2-11b-vision-preview".to_string(),
-                "grok" => "grok-2-vision-1212".to_string(),
+                "grok" | "xai" => "grok-2-vision-1212".to_string(),
                 "gemini" => "gemini-2.0-flash".to_string(),
-                _ => "gpt-4o".to_string(),
+                "anthropic" => "claude-3-5-sonnet-20241022".to_string(),
+                // Never send an OpenAI slug to other providers' endpoints:
+                // fall back to the provider's own primary model.
+                _ => self.resolve_model_for_intensity(TaskIntensity::Light),
             },
             TaskRole::Research => self.resolve_model_for_intensity(TaskIntensity::Heavy),
             TaskRole::Default => self.resolve_model_for_intensity(TaskIntensity::Light),
@@ -445,8 +466,8 @@ impl LlmClient {
             }
 
             let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse response: {e}"))?;
-            if let Some(text) = resp_json["content"][0]["text"].as_str() {
-                return Ok(text.to_string());
+            if let Some(text) = anthropic_response_text(&resp_json) {
+                return Ok(text);
             }
             return Err("Unexpected Anthropic response structure".to_string());
         }
@@ -610,8 +631,8 @@ impl LlmClient {
             }
 
             let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse response: {e}"))?;
-            if let Some(text) = resp_json["content"][0]["text"].as_str() {
-                return Ok(text.to_string());
+            if let Some(text) = anthropic_response_text(&resp_json) {
+                return Ok(text);
             }
             return Err("Unexpected Anthropic response structure".to_string());
         }
