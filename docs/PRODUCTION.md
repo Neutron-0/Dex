@@ -66,6 +66,21 @@ signature (pipeline-correct, SmartScreen may warn) — disclosed in the
 release notes. The updater's minisign verification is independent of
 Authenticode trust and works regardless.
 
+**SignPath application checklist (manual, ~15 minutes):**
+
+1. Go to [signpath.org](https://signpath.org) and sign in with GitHub.
+2. Create a project for `Neutron-0/Dex` (public repo + MIT `LICENSE` in
+   place — both done).
+3. Submit for approval: repository URL, license, build system (GitHub
+   Actions, `.github/workflows/release.yml`), artifact types (EXE/MSI).
+4. On approval, note the organization/project IDs and API token and add
+   them as repository secrets; then wire the
+   `signpath/github-action-signpath-project` step into `release.yml`
+   between the build and publish steps (sign the staged
+   `dist/releases/<v>/` artifacts, then regenerate `latest.json` via
+   `scripts/release_windows.ps1 -SkipBuild` so the manifest signature
+   matches the finally-signed installer).
+
 Configure one of these before `npm run release:installer`:
 
 ```powershell
@@ -105,7 +120,7 @@ blocks `*.pfx`, `*.p12`, `*.pem`, `*.key`.
 | Target | Path | Use |
 |---|---|---|
 | NSIS | `src-tauri/target/release/bundle/nsis/Dex_<v>_x64-setup.exe` | Recommended download; per-user install, no admin prompt |
-| MSI | `src-tauri/target/release/bundle/msi/Dex_<v>_x64_en-US.msi` | Enterprise/GPO deployment |
+| MSI | `src-tauri/target/release/bundle/msi/Dex_<v>_x64_en-US.msi` | Enterprise/GPO deployment (per-machine; silent installs need elevation — verified: unelevated `/qn` exits 1603 with “no credential elevation is possible”, while `MSIINSTALLPERUSER=1 ALLUSERS=2` installs per-user cleanly) |
 
 NSIS is configured as `currentUser` with English only, so it installs into
 `%LOCALAPPDATA%\Dex` without elevation. WebView2 uses the default

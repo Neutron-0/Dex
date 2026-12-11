@@ -45,7 +45,7 @@ Command: `npm run bench` (launches root `dex.exe`, samples 10 s idle).
 | Idle CPU (one core) | 0.23 % | 0.27 % (no regression) |
 | `dex.exe` working set | 179 MB | **51 MB** |
 | `dex.exe` private commit | ~660 MB | **21 MB** |
-| WebView2 processes (owned) | 8, 788 MB (3 windows loaded) | **7, 481 MB (dashboard not loaded)** |
+| WebView2 processes (owned) | 8, 788 MB (3 windows loaded) | **7, ~480 MB (dashboard not loaded; system-wide counts vary 480–760 MB with other apps' WebView2 processes present)** |
 | Approx total working set | ~970 MB | **~530 MB** |
 | Dashboard memory | paid at all times | **~300 MB only while open** |
 
