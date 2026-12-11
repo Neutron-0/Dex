@@ -197,11 +197,18 @@ impl VoicePipeline {
         false
     }
 
-    pub async fn stop_session(&mut self) -> Result<Option<String>, String> {
+    /// Phase 1 of stop (brief &mut, no processing): claim the session,
+    /// flip state to Transcribing, and hand the recorder + cloned services
+    /// to a StopContext that runs the long ASR/LLM/tool processing WITHOUT
+    /// holding the pipeline mutex (callers drop their guard), so cancel,
+    /// status reads, and new sessions are never queued behind processing.
+    pub fn begin_stop(&mut self) -> Result<Option<StopContext>, String> {
         let (session_id, session_type) = {
             let s_guard = self.current_session.lock().unwrap_or_else(|e| e.into_inner());
             let t_guard = self.current_type.lock().unwrap_or_else(|e| e.into_inner());
-            let sid = s_guard.clone().ok_or_else(|| "No active session to stop".to_string())?;
+            let Some(sid) = s_guard.clone() else {
+                return Ok(None);
+            };
             (sid, *t_guard)
         };
 
@@ -212,11 +219,170 @@ impl VoicePipeline {
             }
             *state_guard = VoiceState::Transcribing;
         }
+        self.silence_detector = None;
+
+        let recorder = self.recorder.take();
+        if recorder.is_none() {
+            return Err(self.fail_session(&session_id, "Recorder unavailable".to_string()));
+        }
+
+        Ok(Some(StopContext {
+            session_id,
+            session_type,
+            recorder,
+            asr: Arc::clone(&self.asr),
+            injector: TextInjector::new(InjectionMode::Paste),
+            profile: self.profile.clone(),
+            dictionary: self.dictionary.clone(),
+            runtime: self.runtime.clone(),
+            tools: Arc::clone(&self.tools),
+            event_tx: self.event_tx.clone(),
+            current_state: Arc::clone(&self.current_state),
+            current_session: Arc::clone(&self.current_session),
+            current_mode: Arc::clone(&self.current_mode),
+            current_type: Arc::clone(&self.current_type),
+            cancel_requested: Arc::clone(&self.cancel_requested),
+            vad_threshold_db: self.vad_threshold_db,
+            last_injected_len: std::mem::take(&mut self.last_injected_len),
+            laya_engine: Arc::clone(&self.laya_engine),
+        }))
+    }
+
+    /// Phase 3 of stop (brief &mut): fold ctx-mutated counters back in.
+    pub fn finish_stop(&mut self, ctx: StopContext) {
+        self.last_injected_len = ctx.last_injected_len;
+    }
+
+    /// Compatibility wrapper: begin + process + finish under the caller's
+    /// lock. Prefer the split phases at call sites so processing runs
+    /// lock-free.
+    pub async fn stop_session(&mut self) -> Result<Option<String>, String> {
+        let Some(mut ctx) = self.begin_stop()? else {
+            return Ok(None);
+        };
+        let result = ctx.process().await;
+        self.finish_stop(ctx);
+        result
+    }
+
+    pub fn cancel_session(&mut self) {
+        let (session_id, current_state) = {
+            let session_guard = self.current_session.lock().unwrap_or_else(|e| e.into_inner());
+            let state_guard = self.current_state.lock().unwrap_or_else(|e| e.into_inner());
+            (session_guard.clone(), state_guard.clone())
+        };
+
+        if current_state == VoiceState::Idle || current_state == VoiceState::Cancelled {
+            return;
+        }
+
+        self.cancel_requested.store(true, Ordering::SeqCst);
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::CancellationRequested;
+
+        if let Some(ref mut rec) = self.recorder {
+            let _ = rec.stop();
+        }
+        self.asr.cancel();
+
+        if let Some(id) = session_id {
+            self.handle_cancelled(&id, "Cancelled by user");
+        } else {
+            self.reset_state();
+        }
+    }
+
+    /// Execute a validated deterministic action through the central ToolRegistry
+    fn handle_cancelled(&mut self, session_id: &str, reason: &str) {
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Cancelled;
+        let _ = self.event_tx.send(VoiceEvent::Cancelled {
+            session_id: session_id.to_string(),
+            reason: reason.to_string(),
+        });
+        self.reset_state();
+    }
+
+    fn reset_state(&mut self) {
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Idle;
+        *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.current_mode.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = VoiceSessionType::Dictation;
+        self.silence_detector = None;
+        self.cancel_requested.store(false, Ordering::SeqCst);
+    }
+
+    /// Reset state, emit a VoiceEvent::Error, and return the error string
+    /// for propagation. Every error exit from stop_session must go through
+    /// here — bare `?` left the state machine stuck in Routing/Transcribing
+    /// and bricked voice ("already in progress") until restart.
+    fn fail_session(&mut self, session_id: &str, err: String) -> String {
+        self.reset_state();
+        let _ = self.event_tx.send(VoiceEvent::Error {
+            session_id: Some(session_id.to_string()),
+            error: err.clone(),
+        });
+        err
+    }
+}
+
+/// Owned processing context for one stop_session utterance. Created by
+/// VoicePipeline::begin_stop under a brief lock, then processed with no
+/// pipeline lock held. Field names deliberately mirror VoicePipeline so
+/// the processing body moved here unchanged.
+pub struct StopContext {
+    session_id: String,
+    session_type: VoiceSessionType,
+    recorder: Option<AudioCaptureHandle>,
+    asr: Arc<dyn AsrEngine>,
+    injector: TextInjector,
+    profile: LanguageProfile,
+    dictionary: PersonalDictionary,
+    runtime: Option<Arc<ExecutionRuntime>>,
+    tools: Arc<ToolRegistry>,
+    event_tx: broadcast::Sender<VoiceEvent>,
+    current_state: Arc<std::sync::Mutex<VoiceState>>,
+    current_session: Arc<std::sync::Mutex<Option<String>>>,
+    current_mode: Arc<std::sync::Mutex<Option<DictationMode>>>,
+    current_type: Arc<std::sync::Mutex<VoiceSessionType>>,
+    cancel_requested: Arc<AtomicBool>,
+    vad_threshold_db: f32,
+    last_injected_len: usize,
+    laya_engine: Arc<crate::engine::LayaEngine>,
+}
+
+impl StopContext {
+    fn reset_state(&mut self) {
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Idle;
+        *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.current_mode.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = VoiceSessionType::Dictation;
+        self.cancel_requested.store(false, Ordering::SeqCst);
+    }
+
+    fn fail_session(&mut self, session_id: &str, err: String) -> String {
+        self.reset_state();
+        let _ = self.event_tx.send(VoiceEvent::Error {
+            session_id: Some(session_id.to_string()),
+            error: err.clone(),
+        });
+        err
+    }
+
+    fn handle_cancelled(&mut self, session_id: &str, reason: &str) {
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Cancelled;
+        let _ = self.event_tx.send(VoiceEvent::Cancelled {
+            session_id: session_id.to_string(),
+            reason: reason.to_string(),
+        });
+        self.reset_state();
+    }
+pub async fn process(&mut self) -> Result<Option<String>, String> {
+        let session_id = self.session_id.clone();
+        let session_type = self.session_type;
 
         let mut metrics = VoiceLatencyMetrics::default();
         let finalization_start = Instant::now();
 
-        let raw_samples = match self.recorder.as_mut() {
+        let raw_samples = match self.recorder.take() {
             Some(rec) => match rec.stop() {
                 Ok(samples) => samples,
                 Err(e) => return Err(self.fail_session(&session_id, e)),
@@ -542,33 +708,6 @@ impl VoicePipeline {
         Ok(Some(formatted_text))
     }
 
-    pub fn cancel_session(&mut self) {
-        let (session_id, current_state) = {
-            let session_guard = self.current_session.lock().unwrap_or_else(|e| e.into_inner());
-            let state_guard = self.current_state.lock().unwrap_or_else(|e| e.into_inner());
-            (session_guard.clone(), state_guard.clone())
-        };
-
-        if current_state == VoiceState::Idle || current_state == VoiceState::Cancelled {
-            return;
-        }
-
-        self.cancel_requested.store(true, Ordering::SeqCst);
-        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::CancellationRequested;
-
-        if let Some(ref mut rec) = self.recorder {
-            let _ = rec.stop();
-        }
-        self.asr.cancel();
-
-        if let Some(id) = session_id {
-            self.handle_cancelled(&id, "Cancelled by user");
-        } else {
-            self.reset_state();
-        }
-    }
-
-    /// Execute a validated deterministic action through the central ToolRegistry
     pub async fn execute_deterministic_action(
         &self,
         action: DeterministicAction,
@@ -725,6 +864,19 @@ impl VoicePipeline {
             }
             DeterministicAction::ExecuteSkill { skill_id, skill_name } => {
                 let mgr = crate::skills::SkillManager::new();
+                // Voice-path trust gate: spoken commands must not execute
+                // downloaded catalog packs (created_by="system", ingested
+                // from disk SKILL.md folders). Built-in presets, user-taught,
+                // and self-engineered (previously safety-checked) skills OK.
+                let trusted = mgr
+                    .get_skill(&skill_id)
+                    .map(|s| matches!(s.created_by.as_str(), "preset" | "user" | "self_engineered"))
+                    .unwrap_or(false);
+                if !trusted {
+                    return Ok(format!(
+                        "Skill '{skill_name}' comes from a downloaded catalog pack and can't run by voice. Run it from the Skills panel instead."
+                    ));
+                }
                 match mgr.execute_skill(&skill_id, None).await {
                     Ok(res) => {
                         if res.success {
@@ -888,34 +1040,4 @@ impl VoicePipeline {
         self.perform_undo();
     }
 
-    fn handle_cancelled(&mut self, session_id: &str, reason: &str) {
-        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Cancelled;
-        let _ = self.event_tx.send(VoiceEvent::Cancelled {
-            session_id: session_id.to_string(),
-            reason: reason.to_string(),
-        });
-        self.reset_state();
-    }
-
-    fn reset_state(&mut self) {
-        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Idle;
-        *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *self.current_mode.lock().unwrap_or_else(|e| e.into_inner()) = None;
-        *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = VoiceSessionType::Dictation;
-        self.silence_detector = None;
-        self.cancel_requested.store(false, Ordering::SeqCst);
-    }
-
-    /// Reset state, emit a VoiceEvent::Error, and return the error string
-    /// for propagation. Every error exit from stop_session must go through
-    /// here — bare `?` left the state machine stuck in Routing/Transcribing
-    /// and bricked voice ("already in progress") until restart.
-    fn fail_session(&mut self, session_id: &str, err: String) -> String {
-        self.reset_state();
-        let _ = self.event_tx.send(VoiceEvent::Error {
-            session_id: Some(session_id.to_string()),
-            error: err.clone(),
-        });
-        err
-    }
 }

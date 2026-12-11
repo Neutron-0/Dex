@@ -1,9 +1,9 @@
 // Sidebar Navigation Component
 
-import React, { useEffect } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compass, Cpu, MessageCircle, Zap } from 'lucide-react';
 import { PetCanvas } from '../features/pet/PetCanvas';
-import { usePetStore } from '../stores/petStore';
+import { usePetStore, type PetMood } from '../stores/petStore';
 import { useProactiveStore } from '../stores/proactiveStore';
 
 export type TabType = 'chat' | 'graph' | 'skills' | 'timeline' | 'agents' | 'context' | 'models' | 'memory' | 'settings' | 'diagnostics';
@@ -18,12 +18,31 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
   const setStoreMood = usePetStore((s) => s.setMood);
   const { petState } = useProactiveStore(); // Removed fetchPetState - now handled centrally
 
-  // Sync pet store mood with proactive store mood when it changes
+  // Sync pet-store mood ONLY when the backend proactive mood actually
+  // changes. The previous effect depended on both moods, so execution-
+  // driven petStore changes (e.g. 'working') were immediately clobbered
+  // back to the proactive 'idle'. Backend expressions are mapped onto
+  // the PetMood union instead of an unchecked cast.
+  const prevProactiveMoodRef = useRef<string | undefined>(petState.mood);
   useEffect(() => {
-    if (petState.mood && petState.mood !== mood) {
-      setStoreMood(petState.mood as any);
-    }
-  }, [petState.mood, mood, setStoreMood]);
+    const next = petState.mood;
+    if (!next || next === prevProactiveMoodRef.current) return;
+    prevProactiveMoodRef.current = next;
+    const mapped: Record<string, PetMood> = {
+      idle: 'idle',
+      thinking: 'thinking',
+      working: 'working',
+      happy: 'happy',
+      celebrating: 'happy',
+      annoyed: 'annoyed',
+      speaking: 'speaking',
+      sleeping: 'sleeping',
+      error: 'error',
+      alert: 'thinking',
+    };
+    const mood = mapped[next];
+    if (mood) setStoreMood(mood);
+  }, [petState.mood, setStoreMood]);
 
   return (
     <div className="w-64 bg-[#11121c] border-r border-[#1e2030] flex flex-col justify-between p-3 select-none">

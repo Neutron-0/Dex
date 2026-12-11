@@ -13,6 +13,23 @@ export type PetMood =
   | 'sleeping'
   | 'error';
 
+// Generation-guarded mood reset: a stale timer from an earlier happy/error
+// episode must not idle-out a newer episode of the same mood.
+let moodIdleTimer: ReturnType<typeof setTimeout> | null = null;
+let moodIdleGen = 0;
+function scheduleIdleAfter(
+  getMood: () => PetMood,
+  setMood: (mood: PetMood) => void,
+  expected: PetMood,
+  ms: number
+) {
+  const gen = ++moodIdleGen;
+  if (moodIdleTimer) clearTimeout(moodIdleTimer);
+  moodIdleTimer = setTimeout(() => {
+    if (gen === moodIdleGen && getMood() === expected) setMood('idle');
+  }, ms);
+}
+
 interface PetStoreState {
   mood: PetMood;
   scale: number;
@@ -36,9 +53,7 @@ export const usePetStore = create<PetStoreState>((set, get) => ({
     const currentMood = get().mood;
     if (currentMood === 'idle' || currentMood === 'sleeping') {
       set({ mood: 'happy', lastInteraction: Date.now() });
-      setTimeout(() => {
-        if (get().mood === 'happy') set({ mood: 'idle' });
-      }, 3000);
+      scheduleIdleAfter(() => get().mood, (m) => set({ mood: m }), 'happy', 3000);
     }
   },
 
@@ -63,16 +78,12 @@ export const usePetStore = create<PetStoreState>((set, get) => ({
       case 'StepFailed':
       case 'ExecutionFailed':
         set({ mood: 'error' });
-        setTimeout(() => {
-          if (get().mood === 'error') set({ mood: 'idle' });
-        }, 4000);
+        scheduleIdleAfter(() => get().mood, (m) => set({ mood: m }), 'error', 4000);
         break;
 
       case 'ExecutionCompleted':
         set({ mood: 'happy' });
-        setTimeout(() => {
-          if (get().mood === 'happy') set({ mood: 'idle' });
-        }, 3500);
+        scheduleIdleAfter(() => get().mood, (m) => set({ mood: m }), 'happy', 3500);
         break;
 
       case 'ExecutionCancelled':

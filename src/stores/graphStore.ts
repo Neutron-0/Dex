@@ -13,7 +13,7 @@ export interface GraphNodeData extends Record<string, unknown> {
   intent?: string;
   toolName?: string | null;
   thought?: string;
-  status: 'pending' | 'executing' | 'success' | 'failed' | 'waiting_approval';
+  status: 'pending' | 'executing' | 'success' | 'failed' | 'waiting_approval' | 'skipped' | 'cancelled';
   observationSummary?: string | null;
   payloadRef?: string | null;
   durationMs?: number | null;
@@ -133,7 +133,7 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
           intent: step.intent,
           toolName: step.tool_name,
           thought: step.thought,
-          status: step.status as any,
+          status: step.status,
           observationSummary: step.observation_summary,
           payloadRef: step.payload_ref,
         },

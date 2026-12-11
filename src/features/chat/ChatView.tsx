@@ -24,11 +24,15 @@ import {
   VolumeX,
   Globe,
   Hash,
+  Pause,
+  Play,
+  Square,
 } from 'lucide-react';
 
 export const ChatView: React.FC = () => {
   const { messages, inputValue, setInputValue, addMessage } = useChatStore();
-  const { startExecution, isExecuting } = useExecutionStore();
+  const { startExecution, isExecuting, status: execStatus, pauseExecution, resumeExecution, cancelExecution } =
+    useExecutionStore();
   const [activeSpeakingId, setActiveSpeakingId] = useState<string | null>(null);
   const {
     state: voiceState,
@@ -237,7 +241,42 @@ export const ChatView: React.FC = () => {
         {isExecuting && (
           <div className="flex items-center gap-2 text-xs text-violet-400 p-2 font-mono">
             <span className="w-2 h-2 rounded-full bg-violet-400 animate-ping" />
-            <span>Dex execution engine is synthesizing steps...</span>
+            <span>
+              {execStatus === 'paused'
+                ? 'Execution paused'
+                : execStatus === 'waiting_approval'
+                  ? 'Waiting for approval…'
+                  : 'Dex execution engine is synthesizing steps...'}
+            </span>
+            <span className="ml-auto flex items-center gap-1.5">
+              {execStatus === 'paused' ? (
+                <button
+                  type="button"
+                  onClick={() => void resumeExecution()}
+                  className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#1c1d2e] hover:bg-[#24263a] text-[11px] text-gray-300"
+                  title="Resume execution"
+                >
+                  <Play className="w-3 h-3" /> Resume
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => void pauseExecution()}
+                  className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#1c1d2e] hover:bg-[#24263a] text-[11px] text-gray-300"
+                  title="Pause execution"
+                >
+                  <Pause className="w-3 h-3" /> Pause
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => void cancelExecution()}
+                className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#1c1d2e] hover:bg-[#3a2028] text-[11px] text-rose-300"
+                title="Cancel execution"
+              >
+                <Square className="w-3 h-3" /> Stop
+              </button>
+            </span>
           </div>
         )}
 

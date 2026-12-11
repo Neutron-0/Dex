@@ -596,6 +596,53 @@ impl ExecutionRuntime {
         }
     }
 
+    /// Pause a running execution. The run loop parks on Paused at the next
+    /// step/turn boundary; in-flight tools finish first.
+    pub async fn pause_execution(&self, execution_id: &str) -> Result<(), String> {
+        let mut active = self.active_executions.write().await;
+        let exec = active
+            .get_mut(execution_id)
+            .ok_or_else(|| "Execution not found".to_string())?;
+        if matches!(
+            exec.status,
+            ExecutionStatus::Completed
+                | ExecutionStatus::Failed
+                | ExecutionStatus::Cancelled
+                | ExecutionStatus::Paused
+        ) {
+            return Err(format!(
+                "Execution cannot be paused in status {:?}",
+                exec.status
+            ));
+        }
+        exec.status = ExecutionStatus::Paused;
+        let _ = self.event_tx.send(ExecutionEvent::ExecutionPaused {
+            execution_id: execution_id.to_string(),
+            timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+        });
+        Ok(())
+    }
+
+    /// Resume a paused execution.
+    pub async fn resume_execution(&self, execution_id: &str) -> Result<(), String> {
+        let mut active = self.active_executions.write().await;
+        let exec = active
+            .get_mut(execution_id)
+            .ok_or_else(|| "Execution not found".to_string())?;
+        if exec.status != ExecutionStatus::Paused {
+            return Err(format!(
+                "Execution is not paused (status: {:?})",
+                exec.status
+            ));
+        }
+        exec.status = ExecutionStatus::Executing;
+        let _ = self.event_tx.send(ExecutionEvent::ExecutionResumed {
+            execution_id: execution_id.to_string(),
+            timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+        });
+        Ok(())
+    }
+
     /// Get execution details by ID.
     pub async fn get_execution(&self, execution_id: &str) -> Option<Execution> {
         let active = self.active_executions.read().await;

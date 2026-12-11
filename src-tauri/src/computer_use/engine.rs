@@ -144,12 +144,6 @@ impl ComputerUseEngine {
         db.set_kv(&key, &json)
     }
 
-    pub fn load_checkpoint(task_id: &str) -> Option<TaskCheckpoint> {
-        let db = Database::shared()?;
-        let raw = db.get_kv(&format!("checkpoint:{task_id}"))?;
-        serde_json::from_str(&raw).ok()
-    }
-
     /// Execute a single closed-loop `OBSERVE -> ACT -> VERIFY -> RECOVER` cycle.
     pub async fn execute_action(
         &self,

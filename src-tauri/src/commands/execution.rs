@@ -20,6 +20,22 @@ pub async fn cancel_execution(
 }
 
 #[tauri::command]
+pub async fn pause_execution(
+    execution_id: String,
+    runtime: State<'_, ExecutionRuntime>,
+) -> Result<(), String> {
+    runtime.pause_execution(&execution_id).await
+}
+
+#[tauri::command]
+pub async fn resume_execution(
+    execution_id: String,
+    runtime: State<'_, ExecutionRuntime>,
+) -> Result<(), String> {
+    runtime.resume_execution(&execution_id).await
+}
+
+#[tauri::command]
 pub async fn approve_step(
     execution_id: String,
     step_id: String,

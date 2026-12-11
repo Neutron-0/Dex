@@ -15,6 +15,9 @@ interface AgentStoreState {
   fetchInstallations: () => Promise<void>;
 }
 
+let sessionsSeq = 0;
+let installationsSeq = 0;
+
 export const useAgentStore = create<AgentStoreState>((set) => ({
   sessions: [],
   installations: [],
@@ -22,18 +25,23 @@ export const useAgentStore = create<AgentStoreState>((set) => ({
   error: null,
 
   fetchSessions: async () => {
+    const seq = ++sessionsSeq;
     try {
       set({ isLoading: true });
       const sessions = await safeInvoke<AgentSession[]>('get_agent_sessions');
+      if (seq !== sessionsSeq) return;
       set({ sessions, isLoading: false, error: null });
     } catch (err: unknown) {
+      if (seq !== sessionsSeq) return;
       set({ error: String(err), isLoading: false });
     }
   },
 
   fetchInstallations: async () => {
+    const seq = ++installationsSeq;
     try {
       const installations = await safeInvoke<AgentInstallation[]>('detect_agent_installations');
+      if (seq !== installationsSeq) return;
       set({ installations });
     } catch (err: unknown) {
       console.warn('Failed to detect agent installations:', err);

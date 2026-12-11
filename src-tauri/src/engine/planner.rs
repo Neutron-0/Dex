@@ -1,5 +1,5 @@
 use super::llm::LlmClient;
-use super::state::{ExecutionPlan, ExecutionStep, StepStatus};
+use super::state::{DependencyType, ExecutionDependency, ExecutionPlan, ExecutionStep, StepStatus};
 use crate::tools::ToolRegistry;
 use serde_json::json;
 
@@ -119,6 +119,19 @@ impl Planner {
                         ))
                     })
                     .collect::<Vec<_>>();
+
+                // Sequential plans execute in order: record the control-flow
+                // dependency of each step on its predecessor (previously the
+                // dependencies field was always empty despite being in the
+                // serialized contract).
+                let mut steps = steps;
+                for i in 1..steps.len() {
+                    let prerequisite = steps[i - 1].id.clone();
+                    steps[i].dependencies.push(ExecutionDependency {
+                        prerequisite_step_id: prerequisite,
+                        dependency_type: DependencyType::ControlFlow,
+                    });
+                }
 
                 if !steps.is_empty() {
                     return ExecutionPlan {

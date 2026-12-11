@@ -332,6 +332,29 @@ async fn handle_request(
         }
     }
 
+    // Consent gate for input-injection endpoints: possession of the token
+    // alone is not consent to inject keystrokes/clicks/launches. The user
+    // must explicitly opt in via Privacy settings. (/api/goal stays
+    // available: executions remain subject to in-app autonomy/approval.)
+    const ACTUATION_ROUTES: &[(&str, &str)] = &[
+        ("POST", "/api/click"),
+        ("POST", "/api/type"),
+        ("POST", "/api/hotkey"),
+        ("POST", "/api/app"),
+    ];
+    if ACTUATION_ROUTES.contains(&(method, path)) {
+        let allowed = crate::privacy::PrivacyGate::shared()
+            .get_policy()
+            .allow_bridge_actuation;
+        if !allowed {
+            return (
+                "403 Forbidden",
+                allowed_origin,
+                json!({"error": "Bridge actuation is disabled. Enable 'Allow local bridge input injection' in Dex Privacy settings to use this endpoint."}).to_string(),
+            );
+        }
+    }
+
     let body_str = if let Some(idx) = req.find("\r\n\r\n") {
         &req[idx + 4..]
     } else if let Some(idx) = req.find("\n\n") {

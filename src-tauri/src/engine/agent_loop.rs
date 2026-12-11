@@ -164,6 +164,40 @@ impl AgentTurnLoop {
                 return Err("Execution was cancelled by user".to_string());
             }
 
+            // Pause gate: park at the turn boundary while Paused (resume
+            // flips the shared status back to Executing; cancel aborts).
+            if let Some(ref active_map) = self.active_executions {
+                let paused = {
+                    let active = active_map.read().await;
+                    active
+                        .get(&self.execution_id)
+                        .map(|e| e.status == ExecutionStatus::Paused)
+                        .unwrap_or(false)
+                };
+                if paused {
+                    execution.status = ExecutionStatus::Paused;
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+                        let status = {
+                            let active = active_map.read().await;
+                            active.get(&self.execution_id).map(|e| e.status.clone())
+                        };
+                        match status {
+                            Some(ExecutionStatus::Paused) => continue,
+                            Some(ExecutionStatus::Cancelled) => {
+                                execution.status = ExecutionStatus::Cancelled;
+                                return Err("Execution was cancelled by user".to_string());
+                            }
+                            Some(_) => break,
+                            None => {
+                                return Err("Execution disappeared while paused".to_string());
+                            }
+                        }
+                    }
+                    execution.status = ExecutionStatus::Executing;
+                }
+            }
+
             // Call LLM with the full conversation history
             let llm_output = match self.llm.complete_messages_with_intensity(&messages, intensity).await {
                 Ok(out) => out,

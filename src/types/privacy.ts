@@ -32,6 +32,7 @@ export interface PrivacyPolicy {
   allow_agent_observation: boolean;
   allow_cloud_egress: boolean;
   allow_telemetry: boolean;
+  allow_bridge_actuation?: boolean;
   local_only_mode: boolean;
   max_egress_sensitivity: DataSensitivity;
   retention_days: number;

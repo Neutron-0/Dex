@@ -4,6 +4,12 @@ import { create } from 'zustand';
 import { safeInvoke, safeListen } from '../services/tauriBridge';
 import type { PetPresenceState, ProactiveSuggestion } from '../types/proactive';
 
+// Latest-wins sequencing for suggestion polls, plus tombstones for
+// dismissed/accepted ids so a poll issued before the dismiss landed
+// cannot resurrect the suggestion.
+let suggestionsSeq = 0;
+const dismissedSuggestionIds = new Set<string>();
+
 interface ProactiveStoreState {
   suggestions: ProactiveSuggestion[];
   petState: PetPresenceState;
@@ -28,7 +34,9 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
   // Listen for real-time proactive suggestions IPC updates from backend
   void safeListen<ProactiveSuggestion[]>('proactive:suggestions', (event) => {
     if (event.payload) {
-      set({ suggestions: event.payload });
+      set({
+        suggestions: event.payload.filter((s) => !dismissedSuggestionIds.has(s.id)),
+      });
     }
   });
 
@@ -43,10 +51,15 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
     error: null,
 
     fetchSuggestions: async () => {
+      const seq = ++suggestionsSeq;
       try {
         const suggestions = await safeInvoke<ProactiveSuggestion[]>('get_proactive_suggestions');
-        set({ suggestions: suggestions || [] });
+        if (seq !== suggestionsSeq) return;
+        set({
+          suggestions: (suggestions || []).filter((s) => !dismissedSuggestionIds.has(s.id)),
+        });
       } catch (err: unknown) {
+        if (seq !== suggestionsSeq) return;
         set({ error: String(err) });
       }
     },
@@ -63,17 +76,22 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
     },
 
     dismissSuggestion: async (suggestionId: string) => {
+      // Tombstone first: an in-flight poll that returns after this point
+      // must not resurrect the dismissed suggestion.
+      dismissedSuggestionIds.add(suggestionId);
       try {
         await safeInvoke('dismiss_suggestion', { suggestionId });
         set((state) => ({
           suggestions: state.suggestions.filter((s) => s.id !== suggestionId),
         }));
       } catch (err: unknown) {
+        dismissedSuggestionIds.delete(suggestionId);
         set({ error: String(err) });
       }
     },
 
     acceptSuggestion: async (suggestionId: string) => {
+      dismissedSuggestionIds.add(suggestionId);
       try {
         const goal = await safeInvoke<string | null>('accept_suggestion', { suggestionId });
         set((state) => ({
@@ -81,6 +99,7 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
         }));
         return goal;
       } catch (err: unknown) {
+        dismissedSuggestionIds.delete(suggestionId);
         set({ error: String(err) });
         return null;
       }

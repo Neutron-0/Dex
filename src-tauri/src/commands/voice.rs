@@ -59,16 +59,35 @@ pub async fn start_continuous_listening(
 pub async fn stop_continuous_listening(
     voice: State<'_, VoicePipelineHandle>,
 ) -> Result<Option<String>, String> {
-    let mut pipeline = voice.0.lock().await;
-    pipeline.stop_session().await
+    stop_inner(&voice.0).await
 }
 
 #[tauri::command]
 pub async fn stop_dictation(
     voice: State<'_, VoicePipelineHandle>,
 ) -> Result<Option<String>, String> {
-    let mut pipeline = voice.0.lock().await;
-    pipeline.stop_session().await
+    stop_inner(&voice.0).await
+}
+
+/// Split-phase stop: claim the session under a brief lock, process the
+/// utterance with NO pipeline lock held (cancel/status/new sessions stay
+/// responsive while ASR/LLM/tools run), then fold counters back briefly.
+async fn stop_inner(
+    pipeline_arc: &Arc<Mutex<VoicePipeline>>,
+) -> Result<Option<String>, String> {
+    let mut ctx = {
+        let mut pipeline = pipeline_arc.lock().await;
+        pipeline.begin_stop()?
+    };
+    let Some(mut ctx) = ctx.take() else {
+        return Ok(None);
+    };
+    let result = ctx.process().await;
+    {
+        let mut pipeline = pipeline_arc.lock().await;
+        pipeline.finish_stop(ctx);
+    }
+    result
 }
 
 #[tauri::command]

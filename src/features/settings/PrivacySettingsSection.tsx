@@ -103,6 +103,25 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
       <label className="flex items-start gap-3 p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] cursor-pointer">
         <input
           type="checkbox"
+          checked={policy.allow_bridge_actuation ?? false}
+          onChange={(e) => void onUpdatePolicy({ allow_bridge_actuation: e.target.checked })}
+          className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
+        />
+        <div className="flex-1 text-xs">
+          <div className="font-semibold text-gray-200">
+            <span>Local Bridge Input Injection</span>
+          </div>
+          <p className="text-gray-400 text-[11px] mt-0.5">
+            Allows token-authenticated local API clients to inject keystrokes, hotkeys, clicks,
+            and app launches (/api/type, /api/hotkey, /api/click, /api/app). Off by default —
+            the bridge token alone is not consent for keystroke injection.
+          </p>
+        </div>
+      </label>
+
+      <label className="flex items-start gap-3 p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] cursor-pointer">
+        <input
+          type="checkbox"
           checked={policy.local_only_mode}
           onChange={(e) => void onUpdatePolicy({ local_only_mode: e.target.checked })}
           className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"

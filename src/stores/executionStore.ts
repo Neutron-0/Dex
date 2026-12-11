@@ -18,6 +18,8 @@ interface ExecutionStoreState {
   // Actions
   startExecution: (goal: string) => Promise<string>;
   cancelExecution: () => Promise<void>;
+  pauseExecution: () => Promise<void>;
+  resumeExecution: () => Promise<void>;
   approveStep: (stepId: string, approved: boolean) => Promise<void>;
   processEvent: (event: ExecutionEvent) => void;
   loadExecution: (executionId: string) => Promise<void>;
@@ -128,6 +130,28 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
         // optimistically showing "cancelled".
         set({ error: String(e) });
       }
+    }
+  },
+
+  pauseExecution: async () => {
+    const current = get().currentExecution;
+    if (!current) return;
+    try {
+      await tauriService.pauseExecution(current.id);
+      set({ status: 'paused' });
+    } catch (e: unknown) {
+      set({ error: String(e) });
+    }
+  },
+
+  resumeExecution: async () => {
+    const current = get().currentExecution;
+    if (!current) return;
+    try {
+      await tauriService.resumeExecution(current.id);
+      set({ status: 'executing' });
+    } catch (e: unknown) {
+      set({ error: String(e) });
     }
   },
 
@@ -405,6 +429,16 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
       case 'ExecutionCancelled':
         if (current && current.id !== payload.execution_id) break;
         set({ status: 'cancelled', isExecuting: false, activeStepId: null });
+        break;
+
+      case 'ExecutionPaused':
+        if (current && current.id !== payload.execution_id) break;
+        set({ status: 'paused' });
+        break;
+
+      case 'ExecutionResumed':
+        if (current && current.id !== payload.execution_id) break;
+        set({ status: 'executing' });
         break;
     }
   },

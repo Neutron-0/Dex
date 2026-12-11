@@ -56,6 +56,18 @@ export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ dat
             approval required
           </span>
         );
+      case 'cancelled':
+        return (
+          <span className="flex items-center gap-1 text-[10px] text-gray-300 bg-gray-900/70 px-1.5 py-0.5 rounded-full border border-gray-600/50">
+            cancelled
+          </span>
+        );
+      case 'skipped':
+        return (
+          <span className="flex items-center gap-1 text-[10px] text-gray-400 bg-gray-900/60 px-1.5 py-0.5 rounded-full border border-gray-700/40">
+            skipped
+          </span>
+        );
       default:
         return (
           <span className="text-[10px] text-gray-400 bg-gray-900/60 px-1.5 py-0.5 rounded-full border border-gray-700/40">

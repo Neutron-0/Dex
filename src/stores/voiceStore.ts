@@ -109,6 +109,12 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
     try {
       set({ state: 'transcribing' });
       await safeInvoke<string | null>('stop_dictation');
+      // Reconcile with the backend: if the completion events were missed,
+      // don't stay stuck in 'transcribing' forever.
+      const backendState = await safeInvoke<string>('get_voice_state').catch(() => null);
+      if (backendState === 'idle' && get().state === 'transcribing') {
+        set({ state: 'idle' });
+      }
     } catch (err: unknown) {
       set({ state: 'error', error: String(err) });
     }
@@ -163,16 +169,29 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   },
 
   updateProfile: async (partial: Partial<LanguageProfile>) => {
+    const previous = get().profile;
+    const updated = { ...previous, ...partial };
+    set({ profile: updated });
     try {
-      const updated = { ...get().profile, ...partial };
-      set({ profile: updated });
       await safeInvoke('update_language_profile', { profile: updated });
     } catch (err: unknown) {
-      set({ error: String(err) });
+      set({ profile: previous, error: String(err) });
     }
   },
 
   handleVoiceEvent: (event: VoiceEvent) => {
+    // Drop stale-session events: a previous session's late AudioLevel/
+    // Partial/Transcription events must not overwrite the new session.
+    const currentSessionId = get().sessionId;
+    const eventSessionId = (event.payload as { session_id?: string } | undefined)?.session_id;
+    if (
+      event.type !== 'RecordingStarted' &&
+      currentSessionId &&
+      eventSessionId &&
+      eventSessionId !== currentSessionId
+    ) {
+      return;
+    }
     switch (event.type) {
       case 'RecordingStarted':
         set({ state: 'listening', sessionId: event.payload.session_id, mode: event.payload.mode, sessionType: event.payload.session_type });

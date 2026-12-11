@@ -17,6 +17,14 @@ export const tauriService = {
     return safeInvoke<void>('cancel_execution', { executionId });
   },
 
+  async pauseExecution(executionId: string): Promise<void> {
+    return safeInvoke<void>('pause_execution', { executionId });
+  },
+
+  async resumeExecution(executionId: string): Promise<void> {
+    return safeInvoke<void>('resume_execution', { executionId });
+  },
+
   async approveStep(executionId: string, stepId: string, approved: boolean): Promise<void> {
     return safeInvoke<void>('approve_step', { executionId, stepId, approved });
   },

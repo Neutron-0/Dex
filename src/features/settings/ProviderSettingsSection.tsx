@@ -167,12 +167,18 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const debounceTimer = useRef<number | null>(null);
+  // Monotonic validation sequence: stale responses (provider/key changed
+  // mid-flight) must not patch the banner or role assignments of the
+  // provider the user has since selected.
+  const validationSeqRef = useRef(0);
 
   const models = validation?.models ?? [];
   const discoveredIds = new Set(models.map((m) => m.id));
 
   const runValidation = useCallback(async () => {
     const current = settingsRef.current;
+    const seq = ++validationSeqRef.current;
+    const isStale = () => seq !== validationSeqRef.current;
     if (!current.api_key.trim() && !current.has_api_key && current.provider !== 'ollama') {
       setValidation({
         status: 'not_configured',
@@ -188,15 +194,19 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
     setValidating(true);
     try {
       const result = await tauriService.validateProvider(current.provider, current.api_key, current.base_url);
+      if (isStale()) return;
       setValidation(result);
       setLatencyMs(result.latency_ms);
       if (result.status === 'authenticated' && result.models.length > 0) {
-        const patch = preferredAssignments(result.models, settingsRef.current);
+        // Assign from the snapshot taken at request time, not whatever the
+        // user has since typed/selected.
+        const patch = preferredAssignments(result.models, current);
         if (Object.keys(patch).length > 0) {
           setSettings((prev) => ({ ...prev, ...patch }));
         }
       }
     } catch (e) {
+      if (isStale()) return;
       setValidation({
         status: 'network_unavailable',
         message: String(e),
@@ -207,7 +217,9 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         base_url: current.base_url,
       });
     } finally {
-      setValidating(false);
+      if (!isStale()) {
+        setValidating(false);
+      }
     }
   }, [setSettings]);
 
@@ -271,22 +283,33 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
   };
 
   const handleTestConnection = async () => {
+    const snapshot = {
+      provider: settings.provider,
+      model: settings.model,
+      api_key: settings.api_key,
+      base_url: settings.base_url,
+    };
+    const seq = ++validationSeqRef.current;
     setTesting(true);
     setTestResult(null);
     setLatencyMs(null);
     try {
       const res = await tauriService.testModelConnection(
-        settings.provider,
-        settings.model,
-        settings.api_key,
-        settings.base_url
+        snapshot.provider,
+        snapshot.model,
+        snapshot.api_key,
+        snapshot.base_url
       );
+      if (seq !== validationSeqRef.current) return;
       setTestResult({ success: res.success, message: res.message });
       setLatencyMs(res.latency_ms);
     } catch (err: unknown) {
+      if (seq !== validationSeqRef.current) return;
       setTestResult({ success: false, message: String(err) });
     } finally {
-      setTesting(false);
+      if (seq === validationSeqRef.current) {
+        setTesting(false);
+      }
     }
   };
 
@@ -394,7 +417,11 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
           <input
             type="password"
             value={settings.api_key}
-            onChange={(e) => setSettings((prev) => ({ ...prev, api_key: e.target.value }))}
+            onChange={(e) => {
+              setSettings((prev) => ({ ...prev, api_key: e.target.value }));
+              // Key changed: previous validation no longer describes it.
+              setValidation(null);
+            }}
             onPaste={() => scheduleValidation()}
             onBlur={() => scheduleValidation()}
             placeholder={

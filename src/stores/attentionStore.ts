@@ -17,7 +17,11 @@ interface AttentionStoreState {
   handleDecision: (decision: AttentionDecision) => void;
 }
 
-export const useAttentionStore = create<AttentionStoreState>((set) => ({
+// Monotonic fetch sequence: polling responses that land out of order must
+// not overwrite fresher snapshots (latest request wins).
+let diagnosticsSeq = 0;
+
+export const useAttentionStore = create<AttentionStoreState>((set, get) => ({
   mode: 'normal',
   latestDecision: null,
   diagnostics: null,
@@ -25,20 +29,24 @@ export const useAttentionStore = create<AttentionStoreState>((set) => ({
   error: null,
 
   setMode: async (mode: AttentionMode) => {
+    const previous = get().mode;
+    set({ mode });
     try {
-      set({ mode });
       await safeInvoke('set_attention_mode', { mode });
     } catch (err: unknown) {
-      set({ error: String(err) });
+      set({ mode: previous, error: String(err) });
     }
   },
 
   fetchDiagnostics: async () => {
+    const seq = ++diagnosticsSeq;
     try {
       set({ isLoading: true });
       const snap = await safeInvoke<DiagnosticSnapshot>('get_attention_diagnostics');
+      if (seq !== diagnosticsSeq) return;
       set({ diagnostics: snap, mode: snap.current_mode, isLoading: false });
     } catch (err: unknown) {
+      if (seq !== diagnosticsSeq) return;
       set({ error: String(err), isLoading: false });
     }
   },

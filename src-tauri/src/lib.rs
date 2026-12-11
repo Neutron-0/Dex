@@ -25,7 +25,7 @@ pub mod voice;
 
 use activity::{ActivityBus, ActivityDeduplicator, ActivityNormalizer, TimelineStore};
 use agents::AgentMonitor;
-use attention::{AttentionDecision, AttentionDiagnostics, AttentionPolicy};
+use attention::{AttentionDecision, AttentionDiagnostics, AttentionPolicy, DexAttentionState};
 use commands::skills::SkillManagerHandle;
 use commands::voice::{NativeTtsHandle, VoicePipelineHandle};
 use context::ContextEngine;
@@ -219,6 +219,18 @@ pub fn run() {
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     };
                     bus_timeline.record(item.clone());
+                    // Wire the previously-dead DexAttentionState: derive it
+                    // from the activity lifecycle so policy evaluation sees
+                    // Executing/WaitingForApproval/Error instead of always Idle.
+                    bus_diag.set_state(match item.status {
+                        crate::activity::ActivityStatus::Started
+                        | crate::activity::ActivityStatus::Progress => DexAttentionState::Executing,
+                        crate::activity::ActivityStatus::WaitingApproval => {
+                            DexAttentionState::WaitingForApproval
+                        }
+                        crate::activity::ActivityStatus::Failed => DexAttentionState::Error,
+                        _ => DexAttentionState::Idle,
+                    });
                     let snap = bus_diag.get_snapshot();
                     let (decision, explanation) = bus_policy.evaluate(
                         &item,
@@ -286,8 +298,17 @@ pub fn run() {
                     if should_stop {
                         let ticker_clone = voice_ticker_handle.clone();
                         tauri::async_runtime::spawn(async move {
-                            let mut guard = ticker_clone.lock().await;
-                            let _ = guard.stop_session().await;
+                            // Split-phase stop: claim briefly, process
+                            // lock-free, fold back briefly.
+                            let ctx_opt = {
+                                let mut guard = ticker_clone.lock().await;
+                                guard.begin_stop().ok().flatten()
+                            };
+                            if let Some(mut ctx) = ctx_opt {
+                                let _ = ctx.process().await;
+                                let mut guard = ticker_clone.lock().await;
+                                guard.finish_stop(ctx);
+                            }
                         });
                         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                     }
@@ -420,6 +441,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             commands::execution::start_execution,
             commands::execution::cancel_execution,
+            commands::execution::pause_execution,
+            commands::execution::resume_execution,
             commands::execution::approve_step,
             commands::execution::get_execution,
             commands::execution::get_execution_history,

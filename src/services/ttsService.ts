@@ -182,7 +182,19 @@ export function isStatusNarration(text: string): boolean {
   }
   // Bare short status phrases ("Thinking...", "Working on it")
   const words = t.replace(/[.]+$/, '').split(/\s+/).filter(Boolean);
-  return words.length <= 4 && /^(thinking|listening|working|processing|transcribing|routing|waiting|verifying|planning|executing|dictating|recording|recovering)\b/i.test(t);
+  if (words.length <= 4 && /^(thinking|listening|working|processing|transcribing|routing|waiting|verifying|planning|executing|dictating|recording|recovering)\b/i.test(t)) {
+    return true;
+  }
+  // Longer verb-initial progress clauses ("Processing your very important
+  // request", "Searching for matching files"): single clause, no sentence
+  // boundary, reasonably short, and a progress-like second word — this
+  // keeps genuine statements ("Working from home can be productive…")
+  // speakable while still catching long status narration.
+  return (
+    t.length <= 120 &&
+    !/[.!?]\s+\S/.test(t) &&
+    /^(processing|thinking|listening|working|transcribing|routing|waiting|recovering|verifying|planning|executing|dictating|recording|searching|analyzing|generating|fetching|checking|loading|downloading)\s+(on|your|the|a|an|for|to|it|now)\b/i.test(t)
+  );
 }
 
 const TRUSTED_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';

@@ -52,6 +52,11 @@ pub struct PrivacyPolicy {
     pub allow_cloud_egress: bool,
     pub allow_telemetry: bool,
     pub local_only_mode: bool,
+    /// Opt-in consent for the local HTTP bridge to inject input
+    /// (keystrokes/hotkeys/clicks/app launches) on behalf of API clients.
+    /// Default off: a token alone must not confer keystroke injection.
+    #[serde(default)]
+    pub allow_bridge_actuation: bool,
     pub max_egress_sensitivity: DataSensitivity,
     pub retention_days: u32,
 }
@@ -69,6 +74,7 @@ impl Default for PrivacyPolicy {
             allow_cloud_egress: false,          // Strict local-first default
             allow_telemetry: false,             // No telemetry by default
             local_only_mode: true,              // Enforce complete offline autonomy
+            allow_bridge_actuation: false,      // Bridge input injection is opt-in
             max_egress_sensitivity: DataSensitivity::Internal,
             retention_days: 7,
         }
