@@ -46,8 +46,39 @@ if (-not $SkipBuild) {
     # Keep memory bounded on 8-16 GB machines (clippy/rustc are memory hungry).
     if (-not $env:CARGO_BUILD_JOBS) { $env:CARGO_BUILD_JOBS = '2' }
     Write-Host "[release] building $tag"
-    npx tauri build --bundles nsis,msi
-    if ($LASTEXITCODE -ne 0) { throw "tauri build failed with exit code $LASTEXITCODE" }
+
+    # Authenticode must happen inside the bundler: the app exe has to be
+    # signed BEFORE NSIS/MSI package it, otherwise the installed exe is
+    # unsigned even if the installer itself gets signed afterwards.
+    # The bundler resolves relative signCommand paths against its cwd,
+    # which for the NSIS uninstaller is a temp dir, so inject an absolute
+    # path for the duration of the build and restore the config after.
+    $confPath = Join-Path $repoRoot 'src-tauri\tauri.conf.json'
+    $confBackup = [System.IO.File]::ReadAllBytes($confPath)
+    $injected = $false
+    try {
+        if ($env:DEX_SIGN_PFX -or $env:DEX_SIGN_THUMBPRINT) {
+            # The bundler tokenizes signCommand on whitespace, so the script
+            # path must be a single token: use its 8.3 short path (no spaces,
+            # no quoting needed) on any machine.
+            $fso = New-Object -ComObject Scripting.FileSystemObject
+            $signScriptAbs = $fso.GetFile((Join-Path $repoRoot 'src-tauri\sign-windows.ps1')).ShortPath
+            $conf = Get-Content $confPath -Raw | ConvertFrom-Json
+            $conf.bundle.windows | Add-Member -NotePropertyName signCommand -NotePropertyValue "powershell -NoProfile -ExecutionPolicy Bypass -File $signScriptAbs %1" -Force
+            $confText = $conf | ConvertTo-Json -Depth 20
+            [System.IO.File]::WriteAllText($confPath, $confText, (New-Object System.Text.UTF8Encoding($false)))
+            $injected = $true
+            Write-Host "[release] injected bundle.windows.signCommand for signed bundling"
+        }
+        npx tauri build --bundles nsis,msi
+        $buildExit = $LASTEXITCODE
+    } finally {
+        if ($injected) {
+            [System.IO.File]::WriteAllBytes($confPath, $confBackup)
+            Write-Host '[release] restored tauri.conf.json'
+        }
+    }
+    if ($buildExit -ne 0) { throw "tauri build failed with exit code $buildExit" }
 }
 
 $bundleRoot = Join-Path $repoRoot 'src-tauri\target\release\bundle'
@@ -76,6 +107,18 @@ if ($env:DEX_SIGN_PFX -or $env:DEX_SIGN_THUMBPRINT) {
     }
 } else {
     Write-Warning '[release] no Authenticode certificate configured; artifacts are unsigned.'
+}
+
+# Order matters: Authenticode changes the installer bytes, so the updater
+# (minisign) signature from createUpdaterArtifacts is stale the moment we
+# sign. Regenerate it over the final signed installer before reading it
+# into latest.json, otherwise installed clients will reject the update.
+if ($env:TAURI_SIGNING_PRIVATE_KEY -and $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
+    Write-Host "[release] re-signing updater payload: $($nsis.Name)"
+    & npx tauri signer sign -f $env:TAURI_SIGNING_PRIVATE_KEY -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD $nsis.FullName *> $null
+    if ($LASTEXITCODE -ne 0) { throw "updater re-sign failed with exit code $LASTEXITCODE" }
+} else {
+    Write-Warning '[release] updater key/password not set; keeping bundler .sig (valid only if unsigned).'
 }
 
 # Updater payload signature produced by createUpdaterArtifacts: the NSIS

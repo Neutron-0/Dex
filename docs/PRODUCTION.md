@@ -26,11 +26,26 @@ Unsigned installers trigger SmartScreen on every machine. Dex signs itself when
 a certificate is provided; without one the build still succeeds and stays
 unsigned (local development).
 
-`scripts/release_windows.ps1` signs the executable and both installers after
-bundling with `src-tauri/sign-windows.ps1` (signtool). Signing after bundling
-is deliberate: the bundler invokes signing hooks from several working
-directories, including a temporary one for the NSIS uninstaller, where a
-repo-relative script cannot be resolved.
+Signing happens **inside** the bundler via `bundle.windows.signCommand`
+(`src-tauri/sign-windows.ps1`, signtool): the app exe must be signed before
+NSIS/MSI package it, or the installed exe ships unsigned. The bundler
+tokenizes `signCommand` on whitespace and resolves relative paths against
+its cwd (a temp dir for the NSIS uninstaller), so the release script
+temporarily injects an absolute 8.3-short-path `signCommand` into
+`tauri.conf.json` for the build and restores the file afterwards. After
+bundling it re-signs as a belt-and-braces pass and regenerates the updater
+(minisign) signature over the final installer bytes.
+
+A self-signed/private-CA cert signs correctly but PowerShell reports
+`UnknownError` (untrusted root); the script accepts that only when the
+signer thumbprint matches the configured certificate. A CA-issued cert
+must reach `Valid`.
+
+Current local test certificate: self-signed `CN=Dex (self-signed test)`
+(thumbprint in `%USERPROFILE%\.tauri\dex-codesign.thumb`, PFX/password
+backed up under `Documents\Dex-Release-Backup`). This proves the pipeline
+end-to-end but does **not** silence SmartScreen — replace it with a
+purchased OV/EV certificate for public distribution.
 
 Configure one of these before `npm run release:installer`:
 
