@@ -89,20 +89,34 @@ impl VlmPerceptionEngine {
         }
 
         // 3. Path C: Real Vision-Language Model (VLM) Visual Grounding
-        // Privacy gate: VLM grounding ships pixels to a (possibly cloud)
-        // vision model — honor the screen-capture toggle.
-        crate::privacy::PrivacyGate::shared()
-            .check_access(&crate::privacy::ContextRequest::new(
-                crate::privacy::SignalType::ScreenCapture,
-                crate::privacy::PurposeTag::AgentObservation,
-            ))
-            .map_err(|e| format!("Screen capture blocked by privacy policy: {e}"))?;
-        let (b64_jpeg, _bytes, win_left, win_top, win_width, win_height) =
-            screen_capture::capture_active_window_jpeg_base64()
-                .map_err(|e| format!("Failed to capture active window: {e}"))?;
+        // Privacy gate + capture are BEST-EFFORT here: if the user disabled
+        // screen capture or the desktop/session can't be captured (headless
+        // CI, locked session), skip the VLM path and use the center fallback
+        // below instead of failing the whole grounding call.
+        let capture: Result<(String, usize, i32, i32, i32, i32), String> =
+            crate::privacy::PrivacyGate::shared()
+                .check_access(&crate::privacy::ContextRequest::new(
+                    crate::privacy::SignalType::ScreenCapture,
+                    crate::privacy::PurposeTag::AgentObservation,
+                ))
+                .map_err(|e| format!("Screen capture blocked by privacy policy: {e}"))
+                .and_then(|()| {
+                    screen_capture::capture_active_window_jpeg_base64()
+                        .map_err(|e| format!("Failed to capture active window: {e}"))
+                });
+        let (b64_opt, win_left, win_top, win_width, win_height) = match capture {
+            Ok((b64, _bytes, l, t, w, h)) => (Some(b64), l, t, w, h),
+            Err(e) => {
+                log::debug!(target: "vlm", "VLM capture unavailable, skipping cloud grounding: {e}");
+                let sw = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CXSCREEN) };
+                let sh = unsafe { windows::Win32::UI::WindowsAndMessaging::GetSystemMetrics(windows::Win32::UI::WindowsAndMessaging::SM_CYSCREEN) };
+                (None, 0, 0, sw.max(0), sh.max(0))
+            }
+        };
 
-        let llm = LlmClient::from_settings();
-        if llm.is_configured() {
+        if let Some(b64_jpeg) = &b64_opt {
+            let llm = LlmClient::from_settings();
+            if llm.is_configured() {
             let prompt = format!(
                 "You are Dex's precise Visual Grounding engine on Windows desktop.\n\
                  Locate the exact center of the UI element described as: \"{}\".\n\
@@ -135,6 +149,7 @@ impl VlmPerceptionEngine {
                     }
                 }
             }
+        }
         }
 
         // Fallback to active window center if target element was not grounded
