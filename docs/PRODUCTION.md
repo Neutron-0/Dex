@@ -73,13 +73,14 @@ Authenticode trust and works regardless.
    place — both done).
 3. Submit for approval: repository URL, license, build system (GitHub
    Actions, `.github/workflows/release.yml`), artifact types (EXE/MSI).
-4. On approval, note the organization/project IDs and API token and add
-   them as repository secrets; then wire the
-   `signpath/github-action-signpath-project` step into `release.yml`
-   between the build and publish steps (sign the staged
-   `dist/releases/<v>/` artifacts, then regenerate `latest.json` via
-   `scripts/release_windows.ps1 -SkipBuild` so the manifest signature
-   matches the finally-signed installer).
+4. On approval, add repository secrets `SIGNPATH_API_TOKEN` and variables
+   `SIGNPATH_ORGANIZATION_ID`, `SIGNPATH_PROJECT_SLUG`,
+   `SIGNPATH_SIGNING_POLICY_SLUG`. The release workflow
+   (`.github/workflows/release.yml`) already wires the
+   `SignPath/github-action-submit-signing-request` step conditionally on
+   the token secret: it signs the staged artifacts, copies them back, and
+   regenerates `latest.json` (minisign over the finally-signed installer)
+   via `release_windows.ps1 -SkipBuild`.
 
 Configure one of these before `npm run release:installer`:
 

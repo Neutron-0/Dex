@@ -7,6 +7,8 @@ name: Release
 #   - TAURI_SIGNING_PRIVATE_KEY_CONTENT + TAURI_SIGNING_PRIVATE_KEY_PASSWORD:
 #     updater (minisign) key material, written to a temp file for the signer
 #   - DEX_SIGN_AZURE_METADATA_CONTENT: Azure Artifact Signing metadata.json
+#   - SIGNPATH_API_TOKEN secret + SIGNPATH_* repo variables: SignPath
+#     Foundation signing of the staged artifacts (see docs/PRODUCTION.md)
 
 on:
   push:
@@ -29,6 +31,7 @@ jobs:
       CARGO_BUILD_JOBS: "2"
       DEX_SIGN_THUMBPRINT: ${{ secrets.DEX_SIGN_THUMBPRINT }}
       TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
     steps:
       - uses: actions/checkout@v4
 
@@ -99,11 +102,43 @@ jobs:
         run: ./scripts/release_windows.ps1 -Version $env:VERSION
 
       - name: Upload workflow artifacts
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: dex-${{ env.VERSION }}
           path: dist/releases/${{ env.VERSION }}/*
           if-no-files-found: error
+
+      # SignPath Foundation (free CA signing for OSS): runs only when the
+      # SIGNPATH_API_TOKEN secret is configured (project approved at
+      # signpath.org; see docs/PRODUCTION.md checklist). Signs the uploaded
+      # artifact bundle and returns it for copy-back + manifest regeneration.
+      - name: Sign artifacts with SignPath (if configured)
+        if: env.SIGNPATH_API_TOKEN != ''
+        uses: SignPath/github-action-submit-signing-request@main
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.upload.outputs.artifact-id }}
+          output-artifact-directory: ${{ runner.temp }}/signed
+
+      - name: Copy SignPath-signed artifacts back and refresh manifest
+        if: env.SIGNPATH_API_TOKEN != ''
+        shell: pwsh
+        run: |
+          $signedDir = Join-Path $env:RUNNER_TEMP 'signed'
+          $targetDir = "dist/releases/$env:VERSION"
+          Get-ChildItem $signedDir -Recurse -File | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $targetDir $_.Name) -Force
+            echo "signed copy: $($_.Name)"
+          }
+          # Regenerate latest.json (minisign over the finally-signed
+          # installer) and restage. No DEX_SIGN_* env is set on this route,
+          # so the script's Authenticode pass is a no-op and the SignPath
+          # signatures are preserved.
+          ./scripts/release_windows.ps1 -Version $env:VERSION -SkipBuild
 
       - name: Warn when publishing is requested without updater signing
         if: (github.ref_type == 'tag' || inputs.publish) && steps.secrets.outputs.has_updater_key != 'true'
