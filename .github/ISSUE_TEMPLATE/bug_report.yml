@@ -1,0 +1,48 @@
+name: Bug report
+description: Report a reproducible problem with Dex
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. Please fill in the essentials — logs are at
+        `%APPDATA%\Dex\logs\dex.log` (redact secrets before attaching).
+  - type: input
+    id: version
+    attributes:
+      label: Dex version
+      placeholder: e.g. 0.3.0 (Settings → System Health shows check results; exe file version works too)
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant log lines (optional)
+      description: From %APPDATA%\Dex\logs\dex.log — redact API keys/tokens first.
+      render: text
+  - type: input
+    id: os
+    attributes:
+      label: Windows version / display setup
+      placeholder: e.g. Windows 11 23H2, single 1080p @125%
