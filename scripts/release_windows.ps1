@@ -123,8 +123,18 @@ if ($env:DEX_SIGN_PFX -or $env:DEX_SIGN_THUMBPRINT) {
 # into latest.json, otherwise installed clients will reject the update.
 if ($env:TAURI_SIGNING_PRIVATE_KEY -and $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD) {
     Write-Host "[release] re-signing updater payload: $($nsis.Name)"
-    & npx tauri signer sign -f $env:TAURI_SIGNING_PRIVATE_KEY -p $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD $nsis.FullName *> $null
-    if ($LASTEXITCODE -ne 0) { throw "updater re-sign failed with exit code $LASTEXITCODE" }
+    # Clear the build-time env vars for this invocation: tauri-cli 2.13's
+    # signer auto-reads TAURI_SIGNING_PRIVATE_KEY as a --private-key source,
+    # which conflicts with the explicit -f <path> ("cannot be used with").
+    $savedKeyEnv = $env:TAURI_SIGNING_PRIVATE_KEY
+    $savedPassEnv = $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY -ErrorAction SilentlyContinue
+    Remove-Item Env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD -ErrorAction SilentlyContinue
+    & npx tauri signer sign -f $savedKeyEnv -p $savedPassEnv $nsis.FullName *> $null
+    $signExit = $LASTEXITCODE
+    $env:TAURI_SIGNING_PRIVATE_KEY = $savedKeyEnv
+    $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = $savedPassEnv
+    if ($signExit -ne 0) { throw "updater re-sign failed with exit code $signExit" }
 } else {
     Write-Warning '[release] updater key/password not set; keeping bundler .sig (valid only if unsigned).'
 }
