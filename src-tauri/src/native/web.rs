@@ -449,7 +449,7 @@ pub async fn fetch_url(url: &str) -> Result<String, String> {
         gate.validate_egress(parsed.as_str(), parsed.as_str())
             .map_err(|e| format!("Privacy policy blocked web request: {e}"))?;
 
-        let mut resp = client
+        let resp = client
             .get(parsed.clone())
             .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
             .send()
