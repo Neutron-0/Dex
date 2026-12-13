@@ -137,16 +137,18 @@ impl ExecutionRuntime {
             tokens.insert(execution_id.clone(), token.clone());
         }
         tokio::spawn(async move {
+            // Drop-based cleanup so a panic inside the run still releases the
+            // token map entry (a leaked entry would keep a stale cancelled
+            // flag alive for an execution id that never runs again).
+            let _token_guard = CancelTokenGuard {
+                runtime: runtime_cloned.clone(),
+                execution_id: exec_id_cloned.clone(),
+            };
             crate::cancel::scope(
                 token,
-                runtime_cloned.run_execution(exec_id_cloned.clone(), goal_cloned),
+                runtime_cloned.run_execution(exec_id_cloned, goal_cloned),
             )
             .await;
-            let mut tokens = runtime_cloned
-                .cancel_tokens
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            tokens.remove(&exec_id_cloned);
         });
 
         Ok(execution_id)
@@ -820,6 +822,25 @@ impl ExecutionRuntime {
         merged.sort_by_key(|e| std::cmp::Reverse(e.created_at_ms));
         merged.truncate(limit.max(1));
         merged
+    }
+}
+
+/// Releases the cancel-token map entry when the run task exits, including on
+/// panic — a leaked entry would keep a stale cancelled flag for an execution id
+/// that never runs again.
+struct CancelTokenGuard {
+    runtime: ExecutionRuntime,
+    execution_id: String,
+}
+
+impl Drop for CancelTokenGuard {
+    fn drop(&mut self) {
+        let mut tokens = self
+            .runtime
+            .cancel_tokens
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        tokens.remove(&self.execution_id);
     }
 }
 
