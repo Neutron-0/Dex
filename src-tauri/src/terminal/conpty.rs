@@ -45,6 +45,17 @@ impl TerminalSession {
         }
     }
 
+    /// True only while the spawned shell is still running. A session whose
+    /// spawn failed (no child) or whose shell exited reports false — the
+    /// same reap-check `list_sessions` uses.
+    pub fn is_alive(&self) -> bool {
+        let mut child = self.child.lock().unwrap_or_else(|e| e.into_inner());
+        match child.as_mut() {
+            Some(c) => matches!(c.try_wait(), Ok(None)),
+            None => false,
+        }
+    }
+
     /// Read accumulated unread lines from scrollback
     pub fn read_output(&self, max_lines: Option<usize>) -> Vec<String> {
         let buf = self.scrollback.read().unwrap_or_else(|e| e.into_inner());
@@ -145,6 +156,11 @@ pub struct ConPtyManager {
     sessions: Arc<RwLock<HashMap<String, Arc<TerminalSession>>>>,
 }
 
+/// Hard cap on concurrent interactive shells. Each session is a real
+/// PowerShell/cmd process (~tens of MB); without a cap a looping plan could
+/// spawn processes until the machine is exhausted.
+pub const MAX_TERMINAL_SESSIONS: usize = 8;
+
 impl Default for ConPtyManager {
     fn default() -> Self {
         Self::new()
@@ -166,6 +182,20 @@ impl ConPtyManager {
 
     /// Spawn a new interactive shell session
     pub fn create_session(&self, shell_type: &str, working_dir: &str) -> Result<TerminalSessionInfo, String> {
+        // Reap dead sessions first (their scrollback/process handles would
+        // otherwise accumulate forever), then enforce the session cap
+        // before paying for a spawn. The authoritative check is repeated
+        // at insert time to cover concurrent creates.
+        {
+            let mut sessions = self.sessions.write().unwrap_or_else(|e| e.into_inner());
+            sessions.retain(|_, sess| sess.is_alive());
+            if sessions.len() >= MAX_TERMINAL_SESSIONS {
+                return Err(format!(
+                    "Terminal session limit reached ({MAX_TERMINAL_SESSIONS}). Close a session before creating a new one."
+                ));
+            }
+        }
+
         let session_id = format!("term_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
         let session = Arc::new(TerminalSession::new(session_id.clone(), shell_type.to_string(), working_dir.to_string()));
 
@@ -285,8 +315,25 @@ impl ConPtyManager {
             sb.push(format!("Dex ConPTY Multiplexer [{target_shell}] ready in {working_dir}"));
         }
 
-        let mut sessions = self.sessions.write().unwrap_or_else(|e| e.into_inner());
-        sessions.insert(session_id.clone(), session);
+        // Insert under the map lock and enforce the cap authoritatively, so
+        // concurrent creates cannot slip past the pre-spawn check. On
+        // refusal the just-spawned shell is killed outside the lock (a
+        // dropped Child handle would orphan the process, not stop it).
+        let refused = {
+            let mut sessions = self.sessions.write().unwrap_or_else(|e| e.into_inner());
+            sessions.insert(session_id.clone(), session);
+            if sessions.len() > MAX_TERMINAL_SESSIONS {
+                sessions.remove(&session_id)
+            } else {
+                None
+            }
+        };
+        if let Some(orphan) = refused {
+            orphan.kill();
+            return Err(format!(
+                "Terminal session limit reached ({MAX_TERMINAL_SESSIONS}). Close a session before creating a new one."
+            ));
+        }
 
         Ok(TerminalSessionInfo {
             session_id,
@@ -308,14 +355,7 @@ impl ConPtyManager {
         let sessions = self.sessions.read().unwrap_or_else(|e| e.into_inner());
         sessions.iter().map(|(id, sess)| {
             let line_count = sess.scrollback.read().unwrap_or_else(|e| e.into_inner()).len();
-            // Reap-check: a child that has exited must not report alive.
-            let is_alive = {
-                let mut child = sess.child.lock().unwrap_or_else(|e| e.into_inner());
-                match child.as_mut() {
-                    Some(c) => matches!(c.try_wait(), Ok(None)),
-                    None => false,
-                }
-            };
+            let is_alive = sess.is_alive();
             TerminalSessionInfo {
                 session_id: id.clone(),
                 shell_type: sess.shell_type.clone(),
@@ -340,6 +380,61 @@ impl ConPtyManager {
             Ok(())
         } else {
             Err(format!("Session '{session_id}' not found"))
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn manager_with_dead_sessions(n: usize) -> ConPtyManager {
+        let mgr = ConPtyManager::new();
+        {
+            let mut sessions = mgr.sessions.write().unwrap();
+            for i in 0..n {
+                // No child spawned → is_alive() == false (dead).
+                let sess = Arc::new(TerminalSession::new(
+                    format!("dead_{i}"),
+                    "cmd".to_string(),
+                    std::env::temp_dir().to_string_lossy().to_string(),
+                ));
+                sessions.insert(format!("dead_{i}"), sess);
+            }
+        }
+        mgr
+    }
+
+    #[test]
+    fn create_reaps_dead_sessions() {
+        let mgr = manager_with_dead_sessions(3);
+        let info = mgr
+            .create_session("cmd", &std::env::temp_dir().to_string_lossy())
+            .expect("create after reap must succeed");
+        let listed = mgr.list_sessions();
+        assert_eq!(listed.len(), 1, "dead sessions must be reaped on create");
+        assert_eq!(listed[0].session_id, info.session_id);
+        mgr.close_session(&info.session_id).expect("cleanup");
+    }
+
+    #[test]
+    fn session_cap_refuses_beyond_max() {
+        let mgr = ConPtyManager::new();
+        let cwd = std::env::temp_dir().to_string_lossy().to_string();
+        let mut ids = Vec::new();
+        for _ in 0..MAX_TERMINAL_SESSIONS {
+            let info = mgr
+                .create_session("cmd", &cwd)
+                .expect("create within cap must succeed");
+            ids.push(info.session_id);
+        }
+        let err = mgr
+            .create_session("cmd", &cwd)
+            .expect_err("create beyond cap must be refused");
+        assert!(err.contains("limit"), "unexpected error: {err}");
+        assert_eq!(mgr.list_sessions().len(), MAX_TERMINAL_SESSIONS);
+        for id in &ids {
+            let _ = mgr.close_session(id);
         }
     }
 }
