@@ -229,7 +229,7 @@ graph TB
             OverlayWin["SOM Overlay<br/>Fullscreen Transparent<br/>Click-through"]
         end
 
-        subgraph Stores ["16 Zustand Stores"]
+        subgraph Stores ["15 Zustand Stores"]
             ExecS["executionStore"]
             ChatS["chatStore"]
             GraphS["graphStore"]
@@ -239,7 +239,7 @@ graph TB
             Other["+ 10 more"]
         end
 
-        subgraph Views ["16 Feature Views"]
+        subgraph Views ["17 Feature Views"]
             ChatV["Chat · Graph · Pet · Timeline"]
             ToolV["Skills · Settings · Memory · Models"]
             MonV["Agents · Attention · Context · Proactive"]
@@ -355,7 +355,7 @@ graph TB
 
     subgraph Layer1 ["Layer 1 — IPC & Frontend"]
         IPC1["commands/<br/>71 Tauri #[command] handlers<br/>13 command modules"]
-        React1["React 19 · 16 Zustand stores<br/>16 feature views · 3 windows<br/>TTS · Web Speech · ErrorBoundary"]
+        React1["React 19 · 15 Zustand stores<br/>17 feature views · 3 windows<br/>TTS · Web Speech · ErrorBoundary"]
     end
 
     Layer5 --> Layer4
@@ -1116,7 +1116,7 @@ graph TB
         MainContent["Main Content Area"]
     end
 
-    subgraph FeatureViews ["16 Feature Views"]
+    subgraph FeatureViews ["17 Feature Views"]
         ChatView["ChatView<br/><i>Prompt + StepCards + Approval</i>"]
         GraphView["ExecutionGraph<br/><i>React Flow + Dagre DAG</i>"]
         PetView["PetCanvas<br/><i>HTML5 Canvas Null Wisp</i>"]
@@ -1131,11 +1131,12 @@ graph TB
         ProactiveView["ProactiveSuggestionsFeed<br/><i>Suggestion cards</i>"]
         OnboardingView["OnboardingWizard<br/><i>6-step setup</i>"]
         DictationHUD["DictationHUD<br/><i>Floating status pill</i>"]
+        HistoryView["HistoryView<br/><i>Past runs + payloads</i>"]
         SomView["SomOverlay<br/><i>Numbered badge grid</i>"]
         FloatingView["FloatingWidget<br/><i>Desktop companion</i>"]
     end
 
-    subgraph ZustandStores ["16 Zustand Stores"]
+    subgraph ZustandStores ["15 Zustand Stores"]
         ExecStore["executionStore<br/><i>Execution state + locking</i>"]
         ChatStore["chatStore<br/><i>Message history</i>"]
         GraphStore["graphStore<br/><i>React Flow nodes/edges</i>"]
@@ -1609,7 +1610,7 @@ Dex/
 │   │   ├── 📁 onboarding/         # 6-step first-run wizard
 │   │   ├── 📁 proactive/          # Proactive suggestion feed
 │   │   └── 📁 settings/           # Full configuration panel
-│   ├── 📁 stores/                  # 16 Zustand state stores
+│   ├── 📁 stores/                  # 15 Zustand state stores
 │   ├── 📁 services/
 │   │   ├── tauri.ts               # Typed Tauri API wrapper
 │   │   ├── tauriBridge.ts         # Mock IPC + event bridge

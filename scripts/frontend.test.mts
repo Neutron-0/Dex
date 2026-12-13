@@ -378,6 +378,34 @@ test('history utils filter and format execution summaries', async () => {
   assert.match(statusTone('waiting_approval'), /amber/);
 });
 
+test('payload utils extract images and bound previews', async () => {
+  const { extractImageDataUrl, formatPayloadPreview, describePayload } = await import(
+    '../src/features/graph/payloadUtils.ts'
+  );
+
+  assert.equal(extractImageDataUrl({ image_base64: 'aGVsbG8=' }), 'data:image/png;base64,aGVsbG8=');
+  assert.equal(
+    extractImageDataUrl({ screenshot: 'aGk=', mime_type: 'image/webp' }),
+    'data:image/webp;base64,aGk=',
+  );
+  assert.equal(extractImageDataUrl('data:image/jpeg;base64,abcd'), 'data:image/jpeg;base64,abcd');
+  assert.equal(extractImageDataUrl({ image_base64: '!!!not base64!!!' }), null, 'non-base64 text must not become an img src');
+  assert.equal(extractImageDataUrl({ text: 'hello' }), null);
+  assert.equal(extractImageDataUrl(null), null);
+  assert.equal(extractImageDataUrl(42), null);
+
+  const long = formatPayloadPreview({ a: 'x'.repeat(5000) }, 100);
+  assert.ok(long.length < 250, 'preview must be bounded');
+  assert.ok(long.includes('truncated'), 'truncation must be visible');
+  assert.ok(formatPayloadPreview({ a: 1 }).includes('"a": 1'));
+
+  assert.equal(describePayload({ image_base64: 'aGk=' }), 'image');
+  assert.equal(describePayload([1, 2, 3]), '3 items');
+  assert.equal(describePayload({ a: 1, b: 2 }), 'object (a, b)');
+  assert.equal(describePayload(null), 'no payload');
+  assert.equal(describePayload('plain'), 'string');
+});
+
 test('execution store loadExecution + clearLoadedExecution (history replay path)', async () => {
   const { useExecutionStore } = await import('../src/stores/executionStore.ts');
   const store = useExecutionStore.getState();

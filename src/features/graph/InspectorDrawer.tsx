@@ -1,16 +1,54 @@
 // Node Detail & Execution Payload Inspector Drawer
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { useGraphStore } from '../../stores/graphStore';
-import { X, Clock, Terminal, CheckCircle2, AlertCircle, Sparkles } from 'lucide-react';
+import { useExecutionStore } from '../../stores/executionStore';
+import { tauriService } from '../../services/tauri';
+import { X, Clock, Terminal, CheckCircle2, AlertCircle, Sparkles, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { describePayload, extractImageDataUrl, formatPayloadPreview } from './payloadUtils';
 
 export const InspectorDrawer: React.FC = () => {
   const { nodes, selectedNodeId, isInspectorOpen, setInspectorOpen } = useGraphStore();
+  const executionId = useExecutionStore((s) => s.currentExecution?.id ?? null);
   const node = nodes.find((n) => n.id === selectedNodeId);
+
+  const payloadRef = node?.data.payloadRef ?? null;
+  const [payload, setPayload] = useState<unknown>(undefined);
+  const [payloadState, setPayloadState] = useState<'idle' | 'loading' | 'loaded' | 'missing' | 'error'>('idle');
+  const [payloadError, setPayloadError] = useState<string | null>(null);
+
+  // Reset the viewer when a different step (or execution) is inspected.
+  useEffect(() => {
+    setPayload(undefined);
+    setPayloadState('idle');
+    setPayloadError(null);
+  }, [payloadRef, executionId]);
 
   if (!isInspectorOpen || !node) return null;
 
   const data = node.data;
+
+  const loadPayload = async () => {
+    if (!payloadRef || !executionId) return;
+    setPayloadState('loading');
+    setPayloadError(null);
+    try {
+      const value = await tauriService.getPayload(executionId, payloadRef);
+      if (value == null) {
+        // Payloads live in the live execution's memory; a run reloaded from
+        // history after restart no longer has one.
+        setPayloadState('missing');
+        return;
+      }
+      setPayload(value);
+      setPayloadState('loaded');
+    } catch (e: unknown) {
+      setPayloadError(String(e));
+      setPayloadState('error');
+    }
+  };
+
+  const imageUrl = payloadState === 'loaded' ? extractImageDataUrl(payload) : null;
 
   return (
     <div className="absolute top-4 right-4 bottom-4 w-96 bg-[#11121a]/95 backdrop-blur-xl border border-[#26283b] rounded-2xl shadow-2xl z-30 flex flex-col overflow-hidden animate-in slide-in-from-right duration-200">
@@ -93,6 +131,60 @@ export const InspectorDrawer: React.FC = () => {
             <pre className="p-3 rounded-xl bg-[#0d0e15] border border-[#232536] text-emerald-300 font-mono text-[11px] whitespace-pre-wrap break-all max-h-60 overflow-y-auto leading-relaxed">
               {data.observationSummary}
             </pre>
+          </div>
+        )}
+
+        {/* Stored payload (screenshots, DOM dumps, large tool output) */}
+        {data.payloadRef && (
+          <div>
+            <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wider block mb-1">
+              Stored Payload
+            </label>
+            <div className="p-3 rounded-xl bg-[#171824] border border-[#2b2d42] space-y-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-mono text-[11px] text-gray-300 truncate">{data.payloadRef}</span>
+                {payloadState === 'idle' && (
+                  <button
+                    onClick={() => void loadPayload()}
+                    disabled={!executionId}
+                    className="px-2 py-1 rounded-lg bg-[#23263b] hover:bg-[#2b2f48] border border-[#333752] text-[11px] text-gray-200 disabled:opacity-50 shrink-0"
+                    title={executionId ? 'Fetch the stored payload for this step' : 'No execution loaded'}
+                  >
+                    Load
+                  </button>
+                )}
+                {payloadState === 'loading' && <Loader2 className="w-4 h-4 animate-spin text-violet-300" />}
+              </div>
+
+              {payloadState === 'missing' && (
+                <p className="text-[11px] text-amber-300 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5" /> Payload is no longer available (held in memory only for the live run).
+                </p>
+              )}
+              {payloadState === 'error' && (
+                <p className="text-[11px] text-rose-300 flex items-center gap-1.5">
+                  <AlertCircle className="w-3.5 h-3.5" /> {payloadError}
+                </p>
+              )}
+              {payloadState === 'loaded' && (
+                <>
+                  <div className="flex items-center gap-1.5 text-[11px] text-gray-400">
+                    <ImageIcon className="w-3.5 h-3.5" /> {describePayload(payload)}
+                  </div>
+                  {imageUrl ? (
+                    <img
+                      src={imageUrl}
+                      alt="Step payload"
+                      className="rounded-lg border border-[#232536] max-h-72 w-full object-contain bg-black"
+                    />
+                  ) : (
+                    <pre className="p-2 rounded-lg bg-[#0d0e15] border border-[#232536] text-gray-300 font-mono text-[10px] whitespace-pre-wrap break-all max-h-60 overflow-y-auto leading-relaxed">
+                      {formatPayloadPreview(payload)}
+                    </pre>
+                  )}
+                </>
+              )}
+            </div>
           </div>
         )}
       </div>
