@@ -67,6 +67,7 @@ impl Tool for FocusWindowTool {
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let title = args
             .get("title")
+            .or_else(|| args.get("title_query"))
             .or_else(|| args.get("window"))
             .or_else(|| args.get("name"))
             .or_else(|| args.get("app"))

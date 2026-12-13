@@ -807,10 +807,12 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 Ok(format!("Active windows: {}", res.summary))
             }
             DeterministicAction::OpenApp { app_name } | DeterministicAction::FocusApp { app_name } => {
-                // First try to focus existing window
+                // First try to focus existing window (canonical key is
+                // "title"; "title_query" was rejected by the tool, which
+                // silently degraded every focus into a fresh launch).
                 let focus_res = self
                     .tools
-                    .execute("focus_window", json!({ "title_query": app_name }))
+                    .execute("focus_window", json!({ "title": app_name }))
                     .await;
 
                 if let Ok(res) = focus_res {
@@ -850,9 +852,11 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 Ok(format!("Clicked: {}", res.summary))
             }
             DeterministicAction::SnapWindow { direction } => {
+                // Canonical tool key is "position" ("direction" was
+                // rejected by the tool, breaking every voice snap).
                 let res = self
                     .tools
-                    .execute("snap_window", json!({ "direction": direction }))
+                    .execute("snap_window", json!({ "position": direction }))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Window snapped: {}", res.summary))

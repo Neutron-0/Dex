@@ -50,6 +50,7 @@ impl Tool for SnapWindowTool {
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let pos = args
             .get("position")
+            .or_else(|| args.get("direction"))
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'position'".into()))?;
 
