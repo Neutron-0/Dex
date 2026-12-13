@@ -1706,7 +1706,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
-| `src-tauri/src/**` (lib unit tests) | 88 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, ConPTY caps |
+| `src-tauri/src/**` (lib unit tests) | 101 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, ConPTY caps |
 | `activity_tests` | 5 | Activity normalization, dedup, bounded timeline, attention modes |
 | `agent_tests` | 7 | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking |
 | `browser_bridge_tests` | 4 | Chrome native messaging, DOM lifecycle, tabs |
