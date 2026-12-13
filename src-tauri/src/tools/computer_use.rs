@@ -60,8 +60,9 @@ impl Tool for ComputerUseTool {
                 },
                 "verify": {
                     "type": "object",
-                    "description": "Optional VerificationSpec (none, window_focused, window_appeared, window_closed, element_present, file_exists, screen_changed)"
+                    "description": "Optional VerificationSpec (none, window_focused, window_appeared, window_closed, element_present, file_exists, screen_changed, browser_title_or_url_changed)"
                 },
+                "step_id": { "type": "string", "description": "Optional caller idempotency/trace id reused across retries so duplicate dispatch can be detected" },
                 "max_retries": { "type": "integer", "description": "Bounded recovery retries (default 2)" }
             }
         })
@@ -76,19 +77,34 @@ impl Tool for ComputerUseTool {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        // Enforce at the tool boundary, not only in callers: a direct
+        // ToolRegistry/voice/future caller must not bypass RequireApproval
+        // (previously only Block was enforced here and Tier3 actions ran).
         let (_tier, decision) = self.autonomy.evaluate_tool(self.id(), &args);
-        if let AutonomyDecision::Block { reason } = decision {
-            return Err(ToolError::PermissionDenied(reason));
+        match decision {
+            AutonomyDecision::Block { reason } => {
+                return Err(ToolError::PermissionDenied(reason));
+            }
+            AutonomyDecision::RequireApproval { reason } => {
+                return Err(ToolError::PermissionDenied(format!(
+                    "Approval required for this computer_use action ({reason}); route through the execution approval flow"
+                )));
+            }
+            _ => {}
         }
 
         let primitive: ActionPrimitive = serde_json::from_value(args.clone())
             .map_err(|e| ToolError::InvalidArguments(format!("Invalid computer_use primitive: {e}")))?;
 
-        let verify: VerificationSpec = args
-            .get("verify")
-            .cloned()
-            .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or(VerificationSpec::None);
+        // A malformed verify spec must fail loudly: silently downgrading to
+        // VerificationSpec::None removed the post-action safety check the
+        // caller believed was in place.
+        let verify: VerificationSpec = match args.get("verify") {
+            Some(v) => serde_json::from_value(v.clone()).map_err(|e| {
+                ToolError::InvalidArguments(format!("Invalid 'verify' specification: {e}"))
+            })?,
+            None => VerificationSpec::None,
+        };
 
         let max_retries = args
             .get("max_retries")
@@ -102,7 +118,14 @@ impl Tool for ComputerUseTool {
                 .and_then(|v| v.as_str())
                 .unwrap_or("ad_hoc")
                 .to_string(),
-            step_id: uuid::Uuid::new_v4().to_string(),
+            // Caller-supplied step_id keeps trace correlation across retries;
+            // random-per-call ids made dedupe/audit impossible.
+            step_id: args
+                .get("step_id")
+                .and_then(|v| v.as_str())
+                .filter(|s| !s.trim().is_empty())
+                .map(|s| s.to_string())
+                .unwrap_or_else(|| uuid::Uuid::new_v4().to_string()),
             primitive,
             verify,
             max_retries,

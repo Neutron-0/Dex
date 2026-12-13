@@ -13,6 +13,20 @@ use tokio::sync::broadcast::Sender;
 
 pub struct Executor;
 
+/// Mirror the finished step into `current_plan.steps` so the plan snapshot
+/// never diverges from authoritative `steps` (stale plan snapshots caused
+/// replan to replay already-succeeded steps).
+fn sync_plan_step(execution: &mut Execution, step_idx: usize) {
+    let Some(authoritative) = execution.steps.get(step_idx).cloned() else {
+        return;
+    };
+    if let Some(plan) = execution.current_plan.as_mut() {
+        if let Some(plan_step) = plan.steps.get_mut(step_idx) {
+            *plan_step = authoritative;
+        }
+    }
+}
+
 impl Default for Executor {
     fn default() -> Self {
         Self::new()
@@ -32,6 +46,63 @@ impl Executor {
         tools: &ToolRegistry,
         event_tx: &Sender<ExecutionEvent>,
     ) -> Result<String, String> {
+        // Re-evaluate approval + dependencies at dispatch time (immutable
+        // snapshot first; `step` below is a &mut into the same vec). Stored
+        // flags are planner claims, not authority: a step can be Pending
+        // with requires_approval=true (forged/stale) or flag=false while
+        // autonomy demands approval (offline-planner bug). Approval is
+        // proven only by the approved_at_ms record written by approve_step.
+        {
+            let snap = execution
+                .steps
+                .get(step_idx)
+                .ok_or_else(|| "Invalid step index".to_string())?;
+            let deps_ok = snap.dependencies.iter().all(|d| {
+                execution
+                    .steps
+                    .iter()
+                    .find(|s| s.id == d.prerequisite_step_id)
+                    .map(|s| s.status == StepStatus::Success)
+                    .unwrap_or(false)
+            });
+            if !deps_ok {
+                return Err(format!(
+                    "Refusing to execute step {}: prerequisite step did not succeed",
+                    snap.step_number
+                ));
+            }
+            if let Some(tool_id) = snap.tool_name.clone() {
+                let args = snap.tool_arguments.clone().unwrap_or(serde_json::Value::Null);
+                let (_tier, decision) =
+                    crate::computer_use::AutonomyPolicy::default().evaluate_tool(&tool_id, &args);
+                match decision {
+                    crate::computer_use::AutonomyDecision::Block { reason } => {
+                        return Err(format!(
+                            "Refusing to execute step {}: blocked by autonomy policy ({reason})",
+                            snap.step_number
+                        ));
+                    }
+                    crate::computer_use::AutonomyDecision::RequireApproval { .. }
+                        if snap.approved_at_ms.is_none() =>
+                    {
+                        return Err(format!(
+                            "Refusing to execute step {}: approval required but no approval record (approval gate)",
+                            snap.step_number
+                        ));
+                    }
+                    _ => {}
+                }
+                if snap.requires_approval && snap.approved_at_ms.is_none() {
+                    // Status Pending + requires approval + no record can
+                    // only arise from a bypassed/stale plan.
+                    return Err(format!(
+                        "Refusing to execute step {}: marked requires_approval without an approval record",
+                        snap.step_number
+                    ));
+                }
+            }
+        }
+
         let step = execution.steps.get_mut(step_idx).ok_or_else(|| "Invalid step index".to_string())?;
 
         // Defense in depth: never execute an unapproved or denied step,
@@ -119,6 +190,7 @@ impl Executor {
                         timestamp_ms: end_time,
                     });
 
+                    sync_plan_step(execution, step_idx);
                     Ok(summary)
                 }
                 Err(e) => {
@@ -135,6 +207,7 @@ impl Executor {
                         timestamp_ms: end_time,
                     });
 
+                    sync_plan_step(execution, step_idx);
                     Err(err_msg)
                 }
             }
@@ -154,6 +227,7 @@ impl Executor {
                 timestamp_ms: end_time,
             });
 
+            sync_plan_step(execution, step_idx);
             Ok(summary)
         }
     }

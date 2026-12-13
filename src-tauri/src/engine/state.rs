@@ -77,6 +77,12 @@ pub struct ExecutionStep {
     pub payload_ref: Option<String>,
     pub status: StepStatus,
     pub requires_approval: bool,
+    /// When the user approved this step (planned path). The executor refuses
+    /// approval-gated steps without this record, so a forged/stale Pending
+    /// status alone cannot authorize dispatch. Absent in older serialized
+    /// executions -> serde default None.
+    #[serde(default)]
+    pub approved_at_ms: Option<u64>,
     pub started_at_ms: Option<u64>,
     pub completed_at_ms: Option<u64>,
     pub error: Option<String>,
@@ -111,6 +117,7 @@ impl ExecutionStep {
                 StepStatus::Pending
             },
             requires_approval,
+            approved_at_ms: None,
             started_at_ms: None,
             completed_at_ms: None,
             error: None,

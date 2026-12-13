@@ -154,15 +154,48 @@ impl ComputerUseEngine {
             // 2. ACT using the best backend for the requested primitive
             let act_res = self.dispatch_primitive(&req.primitive, &obs).await;
             if let Err(err) = act_res {
+                // A dispatch error can mean "partially landed" (first click
+                // of a double-click, half-typed text, drag started). Blindly
+                // retrying duplicates input. Input-emitting primitives fail
+                // closed here; grounding/lookup failures for click-family
+                // targets still get fresh-observation retries.
+                if matches!(
+                    req.primitive,
+                    ActionPrimitive::TypeText { .. }
+                        | ActionPrimitive::PasteText
+                        | ActionPrimitive::SelectText
+                        | ActionPrimitive::CopySelection
+                        | ActionPrimitive::SendHotkey { .. }
+                        | ActionPrimitive::KeyPressRelease { .. }
+                        | ActionPrimitive::DragDrop { .. }
+                ) {
+                    last_error = Some(format!(
+                        "Dispatch failed for non-idempotent input primitive (not retried to avoid duplicate input): {err}"
+                    ));
+                    break;
+                }
                 last_error = Some(err);
                 continue;
             }
 
-            // Brief settle time for UI updates before post-action verification
-            tokio::time::sleep(Duration::from_millis(80)).await;
-
-            // 3. VERIFY postcondition against fresh observation / filesystem
-            let (verified, detail) = self.verify_postcondition(&req.verify, &obs).await;
+            // 3. VERIFY postcondition, polling briefly: cold Electron/browser
+            // UIs need 300ms-3s to settle; the old single 80ms sample turned
+            // successful actions into false "unverified" failures.
+            let verify_deadline_polls: &[u64] = if matches!(req.verify, VerificationSpec::None) {
+                &[80]
+            } else {
+                &[80, 200, 400, 800, 1200]
+            };
+            let (mut verified, mut detail) = (false, String::new());
+            for settle_ms in verify_deadline_polls.iter() {
+                tokio::time::sleep(Duration::from_millis(*settle_ms)).await;
+                let (v, d) = self.verify_postcondition(&req.verify, &obs).await;
+                verified = v;
+                detail = d;
+                if verified {
+                    break;
+                }
+            }
             if verified {
                 let dur = started.elapsed().as_millis() as u64;
                 let safe_detail = PrivacyGate::shared().sanitize_text(&detail);
@@ -201,11 +234,15 @@ impl ComputerUseEngine {
                 req.primitive,
                 ActionPrimitive::TypeText { .. }
                     | ActionPrimitive::PasteText
+                    | ActionPrimitive::SelectText
                     | ActionPrimitive::SendHotkey { .. }
                     | ActionPrimitive::KeyPressRelease { .. }
                     | ActionPrimitive::ClickElement { .. }
                     | ActionPrimitive::DoubleClick { .. }
                     | ActionPrimitive::RightClick { .. }
+                    | ActionPrimitive::DragDrop { .. }
+                    | ActionPrimitive::OpenApp { .. }
+                    | ActionPrimitive::Scroll { .. }
             ) {
                 last_error = Some(format!(
                     "Dispatched but verification failed (not retried to avoid duplicate input): {detail}"
@@ -285,6 +322,12 @@ impl ComputerUseEngine {
                 width,
                 height,
             } => {
+                // Offscreen/huge geometry can lose a window entirely.
+                if *width <= 0 || *height <= 0 || *width > 16_384 || *height > 16_384 {
+                    return Err(format!(
+                        "ResizeMoveWindow size {width}x{height} out of bounds (must be 1..=16384)"
+                    ));
+                }
                 let hwnd = win32::find_window_by_query(title)
                     .ok_or_else(|| format!("Window '{title}' not found"))?;
                 #[cfg(target_os = "windows")]
@@ -424,7 +467,13 @@ impl ComputerUseEngine {
                 target_or_title,
                 timeout_ms,
             } => {
-                let deadline = Instant::now() + Duration::from_millis((*timeout_ms).min(15_000));
+                // Empty needle: `contains("")` is always true, so every wait
+                // would vacuously succeed on the first poll.
+                if target_or_title.trim().is_empty() {
+                    return Err("WaitForState requires a non-empty target_or_title".to_string());
+                }
+                let capped_ms = (*timeout_ms).min(15_000);
+                let deadline = Instant::now() + Duration::from_millis(capped_ms);
                 let needle = target_or_title.to_ascii_lowercase();
                 while Instant::now() < deadline {
                     let current = self.perception.observe(false).await;
@@ -439,11 +488,14 @@ impl ComputerUseEngine {
                     tokio::time::sleep(Duration::from_millis(120)).await;
                 }
                 Err(format!(
-                    "Timed out waiting for '{target_or_title}' after {timeout_ms}ms"
+                    "Timed out waiting for '{target_or_title}' after {capped_ms}ms"
                 ))
             }
 
-            ActionPrimitive::DetectDialogOrError => Ok(()),
+            ActionPrimitive::DetectDialogOrError => Err(
+                "DetectDialogOrError is not implemented: no modal/UAC/error detection available; refusing to report success for an unperformed check"
+                    .to_string(),
+            ),
         }
     }
 
@@ -452,6 +504,18 @@ impl ComputerUseEngine {
         spec: &VerificationSpec,
         pre_obs: &DesktopObservation,
     ) -> (bool, String) {
+        // Empty needles make `contains("")` vacuously true — verification
+        // would pass against any window/element. Fail closed instead.
+        let empty_needle = match spec {
+            VerificationSpec::WindowFocused { title_contains }
+            | VerificationSpec::WindowAppeared { title_contains }
+            | VerificationSpec::WindowClosed { title_contains } => title_contains.trim().is_empty(),
+            VerificationSpec::ElementPresent { target_contains } => target_contains.trim().is_empty(),
+            _ => false,
+        };
+        if empty_needle {
+            return (false, "Verification failed: empty needle in verification spec".to_string());
+        }
         match spec {
             VerificationSpec::None => (true, "Action dispatched (no postcondition required)".to_string()),
 
@@ -508,20 +572,32 @@ impl ComputerUseEngine {
             VerificationSpec::FileExists {
                 path,
                 expected_substring,
-            } => match std::fs::read_to_string(path) {
-                Ok(content) => {
-                    if let Some(sub) = expected_substring {
-                        if content.contains(sub.as_str()) {
-                            (true, format!("Verified file '{}' exists with expected content", path))
+            } => {
+                // Bounded verification: stat first; only read (capped at 1 MiB)
+                // when a substring check is actually requested. The old
+                // read_to_string loaded whole files and false-failed binaries.
+                use std::io::Read;
+                match std::fs::metadata(path) {
+                    Ok(meta) if meta.is_file() => {
+                        if let Some(sub) = expected_substring {
+                            let mut buf = String::new();
+                            match std::fs::File::open(path)
+                                .and_then(|f| f.take(1024 * 1024).read_to_string(&mut buf))
+                            {
+                                Ok(_) if buf.contains(sub.as_str()) => {
+                                    (true, format!("Verified file '{}' exists with expected content", path))
+                                }
+                                Ok(_) => (false, format!("File '{}' exists but missing expected content", path)),
+                                Err(e) => (false, format!("File verification read failed for '{}': {e}", path)),
+                            }
                         } else {
-                            (false, format!("File '{}' exists but missing expected content", path))
+                            (true, format!("Verified file '{}' exists ({} bytes)", path, meta.len()))
                         }
-                    } else {
-                        (true, format!("Verified file '{}' exists ({} bytes)", path, content.len()))
                     }
+                    Ok(_) => (false, format!("Path '{}' exists but is not a file", path)),
+                    Err(e) => (false, format!("File verification failed for '{}': {e}", path)),
                 }
-                Err(e) => (false, format!("File verification failed for '{}': {e}", path)),
-            },
+            }
 
             VerificationSpec::ScreenChanged => {
                 let post = self.perception.observe(true).await;

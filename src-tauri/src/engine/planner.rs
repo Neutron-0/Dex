@@ -343,6 +343,32 @@ impl Planner {
             ));
         }
 
+        // Effective approval, same rule as the LLM planner: the hardcoded
+        // `false` above previously let Tier3 tools (deep_research,
+        // control_hardware_setting, path launches) run approval-free when
+        // the LLM was unavailable. Blocked (Tier4) steps are cancelled with
+        // the reason recorded instead of being dropped silently.
+        {
+            let policy = crate::computer_use::AutonomyPolicy::default();
+            for step in steps.iter_mut() {
+                if let Some(tool_id) = step.tool_name.clone() {
+                    let args = step.tool_arguments.clone().unwrap_or(serde_json::Value::Null);
+                    let (_tier, decision) = policy.evaluate_tool(&tool_id, &args);
+                    match decision {
+                        crate::computer_use::AutonomyDecision::Block { reason } => {
+                            step.status = super::state::StepStatus::Cancelled;
+                            step.error = Some(format!("Blocked by autonomy policy: {reason}"));
+                        }
+                        crate::computer_use::AutonomyDecision::RequireApproval { .. } => {
+                            step.requires_approval = true;
+                            step.status = super::state::StepStatus::WaitingApproval;
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+
         ExecutionPlan {
             version: plan_version,
             goal: goal.to_string(),

@@ -114,7 +114,11 @@ impl ToolRegistry {
     }
 
     pub fn register(&mut self, tool: Arc<dyn Tool>) {
-        self.tools.insert(tool.id().to_string(), tool);
+        // Duplicate registration previously overwrote silently — a shadow
+        // tool with different approval behavior could replace a safer one.
+        if self.tools.insert(tool.id().to_string(), tool).is_some() {
+            log::warn!(target: "tools", "duplicate tool registration overwrote an existing tool");
+        }
     }
 
     pub fn get(&self, id: &str) -> Option<Arc<dyn Tool>> {
@@ -137,6 +141,17 @@ impl ToolRegistry {
 
     pub async fn execute(&self, id: &str, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let tool = self.get(id).ok_or_else(|| ToolError::NotFound(format!("Tool '{id}' is not registered")))?;
+        // Central fail-closed floor: Tier4-blocked invocations are refused
+        // no matter which caller path reaches the registry (agent loop,
+        // executor, bridge, voice). RequireApproval is *not* enforced here:
+        // legitimate approved executions arrive through the approval flow
+        // without a capability token yet, so blocking it here would break
+        // every approved Tier3 step. Blocked invocations have no legitimate
+        // approved path by policy design.
+        let (_tier, decision) = crate::computer_use::AutonomyPolicy::default().evaluate_tool(id, &args);
+        if let crate::computer_use::AutonomyDecision::Block { reason } = decision {
+            return Err(ToolError::PermissionDenied(reason));
+        }
         tool.execute(args).await
     }
 }

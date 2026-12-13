@@ -123,7 +123,7 @@ impl AutonomyPolicy {
             | "take_screenshot"
             | "show_som_numbers"
             | "find_ui_element"
-            | "dump_accessibility_tree"
+            | "dump_window_accessibility_tree"
             | "vlm_visual_ground"
             | "vlm_describe_screen"
             | "browser_dom_inspect"
@@ -146,13 +146,28 @@ impl AutonomyPolicy {
             | "voice_text_edit" => AutonomyTier::Tier1ReversibleInteraction,
 
             // Launching by friendly alias is Tier1; launching an explicit
-            // path or protocol handler is arbitrary code execution -> Tier3.
+            // path/protocol handler, or a bare shell/interpreter name
+            // (powershell/cmd/regedit/...), is arbitrary code execution -> Tier3.
             "launch_app" => {
                 let name = ["app_name", "app", "name", "application"]
                     .iter()
                     .find_map(|k| args.get(*k).and_then(|v| v.as_str()))
                     .unwrap_or("");
-                if name.contains('\\') || name.contains('/') || name.contains(':') {
+                let bare = name
+                    .trim()
+                    .to_ascii_lowercase()
+                    .rsplit(['\\', '/'])
+                    .next()
+                    .unwrap_or("")
+                    .to_string();
+                let bare = bare.strip_suffix(".exe").unwrap_or(&bare).to_string();
+                const DANGEROUS_APPS: &[&str] = &[
+                    "powershell", "pwsh", "cmd", "wt", "regedit", "rundll32", "mshta",
+                    "wscript", "cscript", "forfiles", "certutil", "bitsadmin", "bash", "sh",
+                    "python", "pythonw", "node", "schtasks", "netsh", "reg", "taskkill",
+                    "format", "diskpart",
+                ];
+                if name.contains('\\') || name.contains('/') || name.contains(':') || DANGEROUS_APPS.contains(&bare.as_str()) {
                     AutonomyTier::Tier3ExternallyConsequential
                 } else {
                     AutonomyTier::Tier1ReversibleInteraction
@@ -186,6 +201,61 @@ impl AutonomyPolicy {
                     "read_ui_state" | "capture_screenshot" | "inspect_browser" | "wait_for_state"
                     | "detect_dialog_or_error" => AutonomyTier::Tier0Observation,
                     "close_app" => AutonomyTier::Tier3ExternallyConsequential,
+                    // Parity with the standalone tools: the same physical
+                    // action must not get a weaker tier just because it
+                    // arrives via the computer_use alias. Standalone
+                    // send_hotkey/type_text are Tier3; hotkey/typing chains
+                    // (Win+R -> powershell -> Enter) are the canonical
+                    // prompt-injection execution path.
+                    "send_hotkey" | "key_press_release" | "type_text" | "paste_text" => {
+                        AutonomyTier::Tier3ExternallyConsequential
+                    }
+                    // Arbitrary process launch: bare shell/interpreter names
+                    // are code execution, not "friendly aliases".
+                    "open_app" => {
+                        let name = args
+                            .get("app_name")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .trim()
+                            .to_ascii_lowercase();
+                        let bare = name.rsplit(['\\', '/']).next().unwrap_or(&name);
+                        let bare = bare.strip_suffix(".exe").unwrap_or(bare);
+                        const DANGEROUS_APPS: &[&str] = &[
+                            "powershell", "pwsh", "cmd", "wt", "regedit", "rundll32",
+                            "mshta", "wscript", "cscript", "forfiles", "certutil",
+                            "bitsadmin", "bash", "sh", "python", "pythonw", "node",
+                            "schtasks", "netsh", "reg", "taskkill", "format", "diskpart",
+                        ];
+                        if name.contains('\\')
+                            || name.contains('/')
+                            || name.contains(':')
+                            || DANGEROUS_APPS.contains(&bare)
+                        {
+                            AutonomyTier::Tier3ExternallyConsequential
+                        } else {
+                            AutonomyTier::Tier1ReversibleInteraction
+                        }
+                    }
+                    // Clicks/drags aimed at destructive controls are
+                    // externally consequential regardless of the alias used.
+                    "click_element" | "double_click" | "right_click" => {
+                        let target = args
+                            .get("target")
+                            .and_then(|v| v.as_str())
+                            .unwrap_or("")
+                            .to_ascii_lowercase();
+                        const DESTRUCTIVE: &[&str] = &[
+                            "delete", "remove", "uninstall", "format", "erase", "wipe",
+                            "pay now", "checkout", "purchase", "destroy", "deactivate account",
+                            "close account", "shut down", "restart computer",
+                        ];
+                        if DESTRUCTIVE.iter().any(|d| target.contains(d)) {
+                            AutonomyTier::Tier3ExternallyConsequential
+                        } else {
+                            AutonomyTier::Tier1ReversibleInteraction
+                        }
+                    }
                     _ => AutonomyTier::Tier1ReversibleInteraction,
                 }
             }
@@ -202,7 +272,7 @@ impl AutonomyPolicy {
             | "control_hardware_setting"
             | "send_hotkey"
             | "type_text"
-            | "ui_automation_actuate"
+            | "ui_automation_actuator"
             | "multi_app_orchestrator"
             | "coding_agent"
             | "deep_research" => AutonomyTier::Tier3ExternallyConsequential,

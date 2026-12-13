@@ -294,9 +294,31 @@ impl ExecutionRuntime {
                             Gate::ParkedApproval
                         }
                         StepStatus::Pending => {
-                            exec.status = ExecutionStatus::Executing;
-                            exec.active_step_id = Some(exec.steps[step_idx].id.clone());
-                            Gate::Run(Box::new(exec.clone()), step_idx)
+                            // Dependency gate: a dependent step runs only if
+                            // every prerequisite succeeded. Previously a
+                            // failed/denied prerequisite was simply skipped
+                            // (Advance) and the dependent actuation ran into
+                            // whatever state the failure left behind.
+                            let deps_ok = exec.steps[step_idx].dependencies.iter().all(|d| {
+                                exec.steps
+                                    .iter()
+                                    .find(|s| s.id == d.prerequisite_step_id)
+                                    .map(|s| s.status == StepStatus::Success)
+                                    .unwrap_or(false)
+                            });
+                            if !deps_ok {
+                                exec.steps[step_idx].status = StepStatus::Cancelled;
+                                exec.steps[step_idx].error = Some(
+                                    "Prerequisite step did not succeed; dependent step skipped"
+                                        .to_string(),
+                                );
+                                step_idx += 1;
+                                Gate::Advance
+                            } else {
+                                exec.status = ExecutionStatus::Executing;
+                                exec.active_step_id = Some(exec.steps[step_idx].id.clone());
+                                Gate::Run(Box::new(exec.clone()), step_idx)
+                            }
                         }
                         _ => {
                             // Cancelled (denied/expired), Success, or Failed:
@@ -362,8 +384,17 @@ impl ExecutionRuntime {
                                 match &work.current_plan {
                                     Some(plan) => {
                                         let failed_step = work.steps[idx].clone();
+                                        // Authoritative statuses live in
+                                        // work.steps; current_plan.steps is
+                                        // the stale as-planned snapshot
+                                        // (executor does not rewrite it).
+                                        // Replanning from the snapshot reset
+                                        // succeeded steps to Pending and the
+                                        // loop replayed them from step 0.
+                                        let mut authoritative = plan.clone();
+                                        authoritative.steps = work.steps.clone();
                                         self.planner
-                                            .replan(plan, &failed_step, &self.tools)
+                                            .replan(&authoritative, &failed_step, &self.tools)
                                             .await
                                     }
                                     None => None,
@@ -401,16 +432,22 @@ impl ExecutionRuntime {
                         }
                     }
 
-                    // Merge snapshot back, preserving an external cancel
-                    // that arrived while the tool was running.
+                    // Merge snapshot back, preserving an external cancel or
+                    // pause that arrived while the tool was running. (Pause
+                    // was previously overwritten by the snapshot's Executing
+                    // status and silently lost.)
                     {
                         let mut active = self.active_executions.write().await;
                         if let Some(entry) = active.get_mut(&execution_id) {
                             let externally_cancelled =
                                 entry.status == ExecutionStatus::Cancelled;
+                            let externally_paused =
+                                entry.status == ExecutionStatus::Paused;
                             *entry = *work;
                             if externally_cancelled {
                                 entry.status = ExecutionStatus::Cancelled;
+                            } else if externally_paused {
+                                entry.status = ExecutionStatus::Paused;
                             }
                         }
                     }
@@ -554,6 +591,9 @@ impl ExecutionRuntime {
             } else {
                 StepStatus::Cancelled
             };
+            if approved {
+                step.approved_at_ms = Some(chrono::Utc::now().timestamp_millis() as u64);
+            }
             exec.status = ExecutionStatus::Executing;
 
             let _ = self.event_tx.send(ExecutionEvent::ApprovalResolved {
