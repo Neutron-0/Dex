@@ -207,6 +207,16 @@ pub async fn delete_user_data(
     }
     if include_settings {
         let _ = std::fs::remove_file(data_dir.join("privacy.json"));
+        // Settings dual-write to a confy file; load_settings falls back to
+        // it when the DB kv row is gone, so a full wipe must remove it too
+        // or every preference (incl. encrypted keys) resurrects.
+        if let Ok(confy_path) = confy::get_configuration_file_path("dex-pet", "config") {
+            let _ = std::fs::remove_file(confy_path);
+        }
+        // Reset the live privacy policy to defaults so the in-memory gate
+        // matches the wiped store without a restart.
+        let _ = crate::privacy::PrivacyGate::shared()
+            .update_policy(crate::privacy::PrivacyPolicy::default());
     }
 
     log::warn!(
