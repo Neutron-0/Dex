@@ -110,18 +110,41 @@ impl ExecutionRuntime {
         execution.dry_run = dry_run;
         let start_time = execution.created_at_ms;
 
-        // 1. Emit ExecutionStarted
+        // Store active execution — but first enforce a single actuator.
+        //
+        // Two concurrent executions (IPC + bridge, or a pause/resume race)
+        // would both inject keyboard/mouse input into the same desktop and
+        // interleave each other's keystrokes. Dry runs dispatch nothing, so
+        // they may share the desktop with a live run or with each other.
+        {
+            let mut active = self.active_executions.write().await;
+            if !dry_run {
+                if let Some((id, busy)) = active.iter().find(|(_, e)| {
+                    !e.dry_run
+                        && !matches!(
+                            e.status,
+                            ExecutionStatus::Completed
+                                | ExecutionStatus::Failed
+                                | ExecutionStatus::Cancelled
+                        )
+                }) {
+                    return Err(format!(
+                        "Another execution is already active ({}: {:?}, goal '{}'). \
+                         Finish, resume or cancel it before starting a new one.",
+                        id, busy.status, busy.goal
+                    ));
+                }
+            }
+            active.insert(execution_id.clone(), execution);
+        }
+
+        // Emit only after the run is accepted, so a rejected concurrent start
+        // cannot leave a phantom ExecutionStarted in the timeline.
         let _ = self.event_tx.send(ExecutionEvent::ExecutionStarted {
             execution_id: execution_id.clone(),
             goal: goal.clone(),
             timestamp_ms: start_time,
         });
-
-        // Store active execution
-        {
-            let mut active = self.active_executions.write().await;
-            active.insert(execution_id.clone(), execution);
-        }
 
         // Spawn background task to run the execution. The cancellation token
         // is bound to this task so in-flight tools can abort mid-dispatch.
@@ -863,5 +886,71 @@ impl Clone for ExecutionRuntime {
 impl Default for ExecutionRuntime {
     fn default() -> Self {
         Self::new()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    async fn park_synthetic_run(rt: &ExecutionRuntime, status: ExecutionStatus) {
+        let mut exec = Execution::new("synthetic-busy".to_string(), "hold the desktop".to_string());
+        exec.status = status;
+        rt.active_executions
+            .write()
+            .await
+            .insert(exec.id.clone(), exec);
+    }
+
+    #[tokio::test]
+    async fn only_one_actuating_execution_can_run_at_a_time() {
+        let rt = ExecutionRuntime::new_offline_in_memory();
+        park_synthetic_run(&rt, ExecutionStatus::Executing).await;
+
+        let err = rt
+            .start_execution("cpu stats".to_string())
+            .await
+            .expect_err("a second actuating run must be refused");
+        assert!(
+            err.contains("already active"),
+            "unexpected refusal message: {err}"
+        );
+        assert!(
+            err.contains("synthetic-busy"),
+            "message should name the blocking run: {err}"
+        );
+
+        // Dry runs dispatch nothing, so they stay allowed while a live run holds the desktop.
+        assert!(rt
+            .start_execution_with_options("preview only".to_string(), true)
+            .await
+            .is_ok());
+
+        // Terminal states release the slot. "cpu stats" maps to the read-only
+        // get_system_stats tool, so even if the spawned task runs briefly it
+        // cannot actuate anything.
+        {
+            let mut active = rt.active_executions.write().await;
+            active
+                .get_mut("synthetic-busy")
+                .expect("synthetic run present")
+                .status = ExecutionStatus::Cancelled;
+        }
+        let started = rt
+            .start_execution("cpu stats".to_string())
+            .await
+            .expect("a released slot must accept a new run");
+        let _ = rt.cancel_execution(&started).await;
+    }
+
+    #[tokio::test]
+    async fn paused_run_still_holds_the_actuator_slot() {
+        let rt = ExecutionRuntime::new_offline_in_memory();
+        park_synthetic_run(&rt, ExecutionStatus::Paused).await;
+        let err = rt
+            .start_execution("type into the same window".to_string())
+            .await
+            .expect_err("a paused run can resume and actuate, so it must hold the slot");
+        assert!(err.contains("already active"));
     }
 }
