@@ -105,7 +105,14 @@ export const ChatView: React.FC = () => {
             content: prompt,
           });
           setInputValue('');
-          void startExecution(prompt);
+          // Backend can still refuse (single-actuator guard race); surface
+          // it instead of an unhandled rejection.
+          void startExecution(prompt).catch((err: unknown) => {
+            addMessage({
+              role: 'system',
+              content: `Failed to start execution: ${String(err)}`,
+            });
+          });
           webSpeechService.stopListening();
           setIsWebSpeechActive(false);
         }
