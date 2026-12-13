@@ -129,11 +129,14 @@ impl Win32ContextCollector {
 
     fn get_git_branch(repo_dir: &Path) -> Option<String> {
         let head_file = repo_dir.join(".git").join("HEAD");
-        if let Ok(content) = std::fs::read_to_string(head_file) {
-            let trimmed = content.trim();
-            if let Some(branch_ref) = trimmed.strip_prefix("ref: refs/heads/") {
-                return Some(branch_ref.to_string());
-            }
+        // Cap the read: HEAD is a one-liner in any sane repo.
+        if std::fs::metadata(&head_file).ok()?.len() > 4096 {
+            return None;
+        }
+        let content = std::fs::read_to_string(head_file).ok()?;
+        let trimmed = content.trim();
+        if let Some(branch_ref) = trimmed.strip_prefix("ref: refs/heads/") {
+            return Some(branch_ref.to_string());
         }
         None
     }
