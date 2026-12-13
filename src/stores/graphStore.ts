@@ -3,7 +3,7 @@
 import { create } from 'zustand';
 import { Node, Edge, applyNodeChanges, applyEdgeChanges, NodeChange, EdgeChange } from '@xyflow/react';
 import dagre from 'dagre';
-import { ExecutionEvent, ExecutionPlan } from '../types/execution';
+import { ExecutionEvent, ExecutionPlan, ExecutionStep } from '../types/execution';
 
 export interface GraphNodeData extends Record<string, unknown> {
   id: string;
@@ -33,6 +33,7 @@ interface GraphStoreState {
   selectNode: (nodeId: string | null) => void;
   setInspectorOpen: (open: boolean) => void;
   setGraphFromPlan: (goal: string, plan: ExecutionPlan) => void;
+  setGraphFromSteps: (goal: string, steps: ExecutionStep[]) => void;
   processEvent: (event: ExecutionEvent) => void;
 }
 
@@ -153,6 +154,19 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
 
     const { nodes, edges } = getLayoutedElements(rawNodes, rawEdges);
     set({ nodes, edges });
+  },
+
+  // Rebuild the graph from a loaded execution's flat step list (History
+  // replay — no PlanCreated event ever fires for these). Delegates to
+  // setGraphFromPlan with a synthetic plan so node shape/layout match.
+  setGraphFromSteps: (goal: string, steps: ExecutionStep[]) => {
+    get().setGraphFromPlan(goal, {
+      version: 1,
+      goal,
+      steps,
+      created_at_ms: Date.now(),
+    });
+    set({ selectedNodeId: null, isInspectorOpen: false });
   },
 
   processEvent: (event: ExecutionEvent) => {

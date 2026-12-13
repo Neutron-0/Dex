@@ -435,6 +435,7 @@ test('payload utils extract images and bound previews', async () => {
 
 test('execution store loadExecution + clearLoadedExecution (history replay path)', async () => {
   const { useExecutionStore } = await import('../src/stores/executionStore.ts');
+  const { useGraphStore } = await import('../src/stores/graphStore.ts');
   const store = useExecutionStore.getState();
 
   await store.loadExecution('exec_1');
@@ -442,6 +443,19 @@ test('execution store loadExecution + clearLoadedExecution (history replay path)
   assert.ok(loaded, 'loadExecution should populate currentExecution from history');
   assert.equal(typeof loaded.id, 'string');
   assert.ok(Array.isArray(loaded.steps));
+
+  // Graph must be rebuilt from the loaded steps (no PlanCreated event
+  // fires for history replay): input node + one node per step.
+  const graphNodes = useGraphStore.getState().nodes;
+  assert.equal(
+    graphNodes.length,
+    1 + loaded.steps.length,
+    'graph should contain input node plus one node per loaded step',
+  );
+  assert.ok(
+    graphNodes.some((n) => n.id === `step-${loaded.steps[0].id}`),
+    'graph should contain the first loaded step node',
+  );
 
   // While executing, clearing is refused (live run must not be wiped).
   await store.startExecution('Check system stats');

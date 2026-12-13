@@ -3,6 +3,7 @@
 import { create } from 'zustand';
 import { Execution, ExecutionEvent, ExecutionPlan, ExecutionStatus, ExecutionStep, StepStatus } from '../types/execution';
 import { tauriService, isTauri } from '../services/tauri';
+import { useGraphStore } from './graphStore';
 
 // In-flight approval resolutions, keyed by execution:step, to make
 // double-clicks on Authorize/Reject idempotent.
@@ -191,8 +192,19 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
         currentExecution: exec,
         status: exec.status,
         activeStepId: exec.active_step_id || null,
-        isExecuting: exec.status === 'executing' || exec.status === 'planning',
+        // Waiting/paused runs are still in flight from the user's point of
+        // view (approvable/resumable); treating them as idle would let the
+        // UI start a competing run (backend refuses, but confusingly).
+        isExecuting:
+          exec.status === 'executing' ||
+          exec.status === 'planning' ||
+          exec.status === 'waiting_approval' ||
+          exec.status === 'paused',
       });
+      // History replay receives no PlanCreated event — rebuild the graph
+      // from the loaded steps so the Graph tab shows THIS execution, not
+      // whatever the previous run left behind.
+      useGraphStore.getState().setGraphFromSteps(exec.goal, exec.steps ?? []);
     }
   },
 
