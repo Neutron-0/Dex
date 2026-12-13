@@ -104,6 +104,10 @@ pub struct ActionOutcome {
 
 pub struct ComputerUseEngine {
     perception: Arc<UnifiedPerceptionEngine>,
+    /// Window the engine last focused/switched to. Keyboard primitives are
+    /// refused when the foreground window no longer matches it, so stolen
+    /// focus cannot silently redirect typed text or hotkeys.
+    focus_binding: std::sync::Mutex<Option<win32::ForegroundBinding>>,
 }
 
 impl Default for ComputerUseEngine {
@@ -116,11 +120,44 @@ impl ComputerUseEngine {
     pub fn new() -> Self {
         Self {
             perception: Arc::new(UnifiedPerceptionEngine::new()),
+            focus_binding: std::sync::Mutex::new(None),
         }
     }
 
     pub fn perception(&self) -> &UnifiedPerceptionEngine {
         &self.perception
+    }
+
+    /// Bind keyboard input to the window that is foreground *now*.
+    fn remember_focus(&self) {
+        let snapshot = win32::foreground_window();
+        let mut guard = self
+            .focus_binding
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = snapshot;
+    }
+
+    fn clear_focus_binding(&self) {
+        let mut guard = self
+            .focus_binding
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        *guard = None;
+    }
+
+    /// Fail closed when keyboard input would land somewhere other than the
+    /// window this engine focused. No binding means "no declared target", in
+    /// which case behavior is unchanged (best-effort foreground typing).
+    fn assert_focus_held(&self) -> Result<(), String> {
+        let guard = self
+            .focus_binding
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        match guard.as_ref() {
+            Some(expected) => win32::verify_foreground(expected),
+            None => Ok(()),
+        }
     }
 
     /// Execute a single closed-loop `OBSERVE -> ACT -> VERIFY -> RECOVER` cycle.
@@ -308,10 +345,22 @@ impl ComputerUseEngine {
             }
 
             ActionPrimitive::FocusWindow { title } | ActionPrimitive::SwitchWindow { title } => {
-                win32::focus_window(title)
+                win32::focus_window(title)?;
+                // Bind keyboard input to what we just focused; if focus later
+                // drifts, typing/hotkeys fail instead of hitting another app.
+                self.remember_focus();
+                Ok(())
             }
 
-            ActionPrimitive::OpenApp { app_name } => win32::launch_app(app_name).map(|_| ()),
+            ActionPrimitive::OpenApp { app_name } => {
+                win32::launch_app(app_name)?;
+                // A launch changes foreground ownership in ways we cannot
+                // observe reliably (startup delay, UAC, single-instance
+                // activation). Dropping the old binding avoids typing into a
+                // stale target; a subsequent FocusWindow re-establishes one.
+                self.clear_focus_binding();
+                Ok(())
+            }
 
             ActionPrimitive::CloseApp { title } => win32::close_window(title),
 
@@ -419,11 +468,13 @@ impl ComputerUseEngine {
                     ComputerTool::background_click(grounded.center_x, grounded.center_y)?;
                     tokio::time::sleep(Duration::from_millis(50)).await;
                 }
+                self.assert_focus_held()?;
                 win32::type_text(text)
             }
 
             ActionPrimitive::SendHotkey { combination }
             | ActionPrimitive::KeyPressRelease { key: combination } => {
+                self.assert_focus_held()?;
                 win32::send_hotkey(combination)
             }
 
@@ -450,7 +501,10 @@ impl ComputerUseEngine {
                 Ok(())
             }
 
-            ActionPrimitive::SelectText => win32::send_hotkey("Ctrl+A"),
+            ActionPrimitive::SelectText => {
+                self.assert_focus_held()?;
+                win32::send_hotkey("Ctrl+A")
+            }
 
             ActionPrimitive::CopySelection => {
                 gate.check_access(
@@ -458,10 +512,14 @@ impl ComputerUseEngine {
                         .with_metadata("target_app", obs.active_process.clone()),
                 )
                 .map_err(|e| e.to_string())?;
+                self.assert_focus_held()?;
                 win32::send_hotkey("Ctrl+C")
             }
 
-            ActionPrimitive::PasteText => win32::send_hotkey("Ctrl+V"),
+            ActionPrimitive::PasteText => {
+                self.assert_focus_held()?;
+                win32::send_hotkey("Ctrl+V")
+            }
 
             ActionPrimitive::WaitForState {
                 target_or_title,

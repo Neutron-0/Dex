@@ -381,6 +381,49 @@ fn computer_use_alias_cannot_weaken_tiers() {
 }
 
 #[test]
+fn foreground_binding_refuses_drifted_or_forged_windows() {
+    use dex_lib::native::win32;
+
+    // Empty guard must never mean "allow" (contains("") would match anything).
+    assert!(win32::assert_foreground_matches("").is_err());
+    assert!(win32::assert_foreground_matches("   ").is_err());
+    // A guard that cannot plausibly be foreground must refuse, not pass.
+    assert!(win32::assert_foreground_matches("definitely-not-a-window-xyz").is_err());
+
+    // Read-only checks only: no focus changes, nothing is typed.
+    if let Some(current) = win32::foreground_window() {
+        assert!(win32::verify_foreground(&current).is_ok());
+
+        let mut forged_hwnd = current.clone();
+        forged_hwnd.hwnd = -1;
+        assert!(
+            win32::verify_foreground(&forged_hwnd).is_err(),
+            "a different hwnd must be refused"
+        );
+
+        if !current.process_name.is_empty() {
+            // HWND reuse: same handle, different process → refuse.
+            let mut reused = current.clone();
+            reused.process_name = "definitely-not-the-same.exe".to_string();
+            assert!(
+                win32::verify_foreground(&reused).is_err(),
+                "same hwnd but different process must be refused"
+            );
+            // The bound app's own name is accepted as a tool-level guard.
+            assert!(win32::assert_foreground_matches(&current.process_name).is_ok());
+        }
+        assert!(window_title_guard_accepts(&current.title));
+    }
+}
+
+fn window_title_guard_accepts(title: &str) -> bool {
+    use dex_lib::native::win32;
+    // Titles are matched case-insensitively; skip blank titles (own window).
+    let probe = title.trim();
+    probe.is_empty() || win32::assert_foreground_matches(&probe.to_ascii_lowercase()).is_ok()
+}
+
+#[test]
 fn strict_input_parsers_reject_garbage_without_sending() {
     // All of these must fail *before* any SendInput/mouse_event fires.
     assert!(dex_lib::native::win32::send_hotkey("Win+Bogus+R").is_err());

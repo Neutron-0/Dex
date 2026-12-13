@@ -2,7 +2,7 @@
 
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, CloseHandle};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetSystemMetrics, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
+    EnumWindows, GetForegroundWindow, GetSystemMetrics, GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
     PostMessageW, SetCursorPos, SetForegroundWindow, ShowWindow, SM_CXVIRTUALSCREEN,
     SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SW_MAXIMIZE, SW_MINIMIZE,
     SW_RESTORE, SW_SHOWNORMAL, WM_CLOSE,
@@ -55,6 +55,38 @@ pub fn list_windows() -> Vec<WindowInfo> {
     out
 }
 
+/// Resolve a PID to its executable file name (e.g. `notepad.exe`).
+fn process_name_for_pid(pid: u32) -> String {
+    if pid == 0 {
+        return String::new();
+    }
+    let mut process_name = String::new();
+    unsafe {
+        if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
+            let mut img_buf = [0u16; 512];
+            let mut img_len = img_buf.len() as u32;
+            if QueryFullProcessImageNameW(
+                handle,
+                PROCESS_NAME_FORMAT(0),
+                PWSTR(img_buf.as_mut_ptr()),
+                &mut img_len,
+            )
+            .is_ok()
+            {
+                let full_path = String::from_utf16_lossy(&img_buf[..img_len as usize]);
+                if let Some(file_name) = std::path::Path::new(&full_path)
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                {
+                    process_name = file_name.to_string();
+                }
+            }
+            let _ = CloseHandle(handle);
+        }
+    }
+    process_name
+}
+
 unsafe extern "system" fn enum_window_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
     let list = &mut *(lparam.0 as *mut Vec<WindowInfo>);
     if IsWindowVisible(hwnd).as_bool() {
@@ -65,25 +97,7 @@ unsafe extern "system" fn enum_window_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
             if !title.is_empty() && !is_own_title(&title) {
                 let mut pid: u32 = 0;
                 let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
-                let mut process_name = String::new();
-                if pid > 0 {
-                    if let Ok(handle) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid) {
-                        let mut img_buf = [0u16; 512];
-                        let mut img_len = img_buf.len() as u32;
-                        if QueryFullProcessImageNameW(
-                            handle,
-                            PROCESS_NAME_FORMAT(0),
-                            PWSTR(img_buf.as_mut_ptr()),
-                            &mut img_len,
-                        ).is_ok() {
-                            let full_path = String::from_utf16_lossy(&img_buf[..img_len as usize]);
-                            if let Some(file_name) = std::path::Path::new(&full_path).file_name().and_then(|n| n.to_str()) {
-                                process_name = file_name.to_string();
-                            }
-                        }
-                        let _ = CloseHandle(handle);
-                    }
-                }
+                let process_name = process_name_for_pid(pid);
 
                 list.push(WindowInfo {
                     minimized: IsIconic(hwnd).as_bool(),
@@ -152,6 +166,114 @@ pub fn focus_window(title: &str) -> Result<(), String> {
         let _ = SetForegroundWindow(HWND(hwnd as *mut _));
     }
     Ok(())
+}
+
+/// Identity of the window that currently receives synthetic keyboard input.
+///
+/// Keyboard primitives (`type_text`, `send_hotkey`, paste) have no target
+/// argument on Win32 — they go to whatever the OS says is foreground. That
+/// makes focus theft (notifications, the user clicking away, Dex itself
+/// stealing focus) a silent "typed into the wrong app" hazard. This snapshot
+/// lets the engine bind an intent (`FocusWindow`) to the window that was
+/// actually focused and then refuse to type if focus has moved.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ForegroundBinding {
+    pub hwnd: isize,
+    pub title: String,
+    pub process_name: String,
+}
+
+impl ForegroundBinding {
+    pub fn describe(&self) -> String {
+        let proc = if self.process_name.is_empty() {
+            "unknown process"
+        } else {
+            self.process_name.as_str()
+        };
+        format!("'{}' ({proc}, hwnd {})", self.title, self.hwnd)
+    }
+}
+
+/// Snapshot of the current foreground window, or `None` when there is none
+/// (locked desktop, secure desktop, or input blocked by UIPI).
+pub fn foreground_window() -> Option<ForegroundBinding> {
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.0.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 512];
+        let n = GetWindowTextW(hwnd, &mut buf);
+        let title = String::from_utf16_lossy(&buf[..n as usize]).trim().to_string();
+        let mut pid: u32 = 0;
+        let _ = GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        Some(ForegroundBinding {
+            hwnd: hwnd.0 as isize,
+            title,
+            process_name: process_name_for_pid(pid),
+        })
+    }
+}
+
+/// True when `current` is still the window described by `expected`.
+///
+/// HWND alone is not enough: handles are reused by the OS, so a recycled HWND
+/// belonging to another process would pass. When the binding recorded a
+/// process name, it must match too.
+fn foreground_matches(current: &ForegroundBinding, expected: &ForegroundBinding) -> bool {
+    current.hwnd == expected.hwnd
+        && (expected.process_name.is_empty()
+            || current
+                .process_name
+                .eq_ignore_ascii_case(&expected.process_name))
+}
+
+/// Fail-closed guard: refuse keyboard input when focus drifted off the bound
+/// window. Returns a descriptive error naming both windows so the agent can
+/// re-focus instead of typing blindly.
+pub fn verify_foreground(expected: &ForegroundBinding) -> Result<(), String> {
+    let current = foreground_window().ok_or_else(|| {
+        "Cannot confirm the foreground window (desktop may be locked or input is \
+         blocked); refusing to send keyboard input"
+            .to_string()
+    })?;
+    if foreground_matches(&current, expected) {
+        return Ok(());
+    }
+    Err(format!(
+        "Focus drifted: bound window {} is no longer foreground (now {}); refusing to \
+         send input to the wrong window — re-focus the intended window first",
+        expected.describe(),
+        current.describe()
+    ))
+}
+
+/// Refuse keyboard input unless the foreground window's title or process name
+/// matches `expected` (case-insensitive substring, `.exe` optional).
+///
+/// This is the tool-level counterpart of `verify_foreground` for callers that
+/// pass an app/window name instead of holding a binding.
+pub fn assert_foreground_matches(expected: &str) -> Result<(), String> {
+    let q = expected.trim().to_ascii_lowercase();
+    if q.is_empty() {
+        return Err("'expected window/app' must not be empty".to_string());
+    }
+    let current = foreground_window().ok_or_else(|| {
+        "Cannot confirm the foreground window (desktop may be locked or input is \
+         blocked); refusing to send keyboard input"
+            .to_string()
+    })?;
+    let title = current.title.to_ascii_lowercase();
+    let process = current.process_name.to_ascii_lowercase();
+    let process_stem = process.strip_suffix(".exe").unwrap_or(&process);
+    if title.contains(&q) || process.contains(&q) || process_stem == q {
+        return Ok(());
+    }
+    Err(format!(
+        "Foreground window {} does not match expected '{expected}'; refusing to send \
+         input to the wrong window",
+        current.describe()
+    ))
 }
 
 pub fn minimize_window(title: &str) -> Result<(), String> {

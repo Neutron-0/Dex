@@ -85,18 +85,36 @@ pub struct TypeTextTool;
 impl Tool for TypeTextTool {
     fn id(&self) -> &'static str { "type_text" }
     fn name(&self) -> &'static str { "Type Text" }
-    fn description(&self) -> &'static str { "Simulate typing text into the currently active application." }
+    fn description(&self) -> &'static str { "Simulate typing text into the currently active application. Optionally refuse unless a given app/window is foreground." }
     fn category(&self) -> ToolCategory { ToolCategory::System }
     fn input_schema(&self) -> serde_json::Value {
         json!({
             "type": "object",
             "required": ["text"],
-            "properties": { "text": { "type": "string", "description": "Text to type" } }
+            "properties": {
+                "text": { "type": "string", "description": "Text to type" },
+                "expected_app": {
+                    "type": "string",
+                    "description": "Optional guard: refuse to type unless this app name (e.g. 'notepad') or window title is the foreground window"
+                }
+            }
         })
     }
     fn requires_approval(&self, _args: &serde_json::Value) -> bool { true }
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let text = args.get("text").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'text'".into()))?;
+        // Typing has no target on Win32: without a guard, focus theft sends
+        // the text to whatever window happens to be active. Check right
+        // before dispatch so the refusal names the mismatch.
+        if let Some(expected) = args
+            .get("expected_app")
+            .or_else(|| args.get("expected_window"))
+            .or_else(|| args.get("app_name"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            win32::assert_foreground_matches(expected).map_err(ToolError::ExecutionFailed)?;
+        }
         win32::type_text(text).map_err(ToolError::ExecutionFailed)?;
         Ok(ToolOutput::text(format!("Typed {} characters into active window", text.len())))
     }

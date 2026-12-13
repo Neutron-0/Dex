@@ -35,8 +35,8 @@ flowchart TD
 |---|---|---|---|
 | `system_stats` | System | No | Queries Win32 kernel metrics for CPU, RAM, and battery state. |
 | `list_windows` | Windows | No | Enumerates all visible desktop top-level application windows. |
-| `focus_window` | Windows | No | Brings an application window to the foreground by title or process ID. |
-| `type_text` | System | Yes | Types simulated Unicode text into the active foreground window. |
+| `focus_window` | Windows | No | Brings an application window to the foreground by title or process ID, and binds synthetic keyboard input to it. |
+| `type_text` | System | Yes | Types simulated Unicode text into the active foreground window; optional `expected_app` guard refuses when that app/window is not foreground. |
 | `active_context` | System | No | Returns active foreground window, Git branch, and repo state. |
 | `execute_terminal` | System | Yes | Runs single-shot shell commands and captures exit codes and stdout. |
 | `snap_window` | Windows | No | Snaps active window to left, right, top, bottom, maximize, or minimize. |
@@ -69,6 +69,29 @@ flowchart TD
 | `remember` | Memory | No | Stores a semantic key-value fact into SQLite memory store. |
 | `recall` | Memory | No | Retrieves stored facts from semantic memory by key. |
 | `list_memories` | Memory | No | Lists all semantic memories recorded across sessions. |
+
+---
+
+## 2b. Keyboard Focus Binding (focus-drift guard)
+
+Keyboard primitives have no target argument on Win32: `type_text`, `send_hotkey`
+and paste go to whatever the OS reports as the foreground window. Focus theft
+(a toast notification, the user clicking away, Dex's own window) therefore used
+to redirect input silently.
+
+- `focus_window` / `switch_window` record the window that actually became
+  foreground (`hwnd` + process name). `ComputerUseEngine` refuses subsequent
+  keyboard primitives when the foreground window no longer matches, returning
+  an error that names both windows so the agent re-focuses instead of typing
+  into the wrong app.
+- HWND reuse is covered: a recycled handle belonging to another process fails
+  the process-name check.
+- `open_app` clears the binding (launch-time foreground ownership is not
+  deterministically observable), so a later `focus_window` re-establishes it.
+- Tool-level opt-in: `type_text` and `send_hotkey` accept
+  `expected_app` (app name, `.exe` optional, or window title substring) and
+  fail closed on mismatch. An empty guard is rejected rather than treated as
+  "match anything".
 
 ---
 

@@ -323,6 +323,10 @@ impl Tool for SendHotkeyTool {
                 "combination": {
                     "type": "string",
                     "description": "Key combination (e.g. 'Ctrl+S', 'Ctrl+Z', 'Alt+Tab', 'Enter', 'PageDown')"
+                },
+                "expected_app": {
+                    "type": "string",
+                    "description": "Optional guard: refuse to send unless this app name (e.g. 'notepad') or window title is the foreground window"
                 }
             }
         })
@@ -343,6 +347,17 @@ impl Tool for SendHotkeyTool {
             .get("combination")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'combination'".into()))?;
+
+        // Hotkeys are global; a drifted focus turns e.g. Ctrl+S into a save
+        // in the wrong document. Optional guard fails closed instead.
+        if let Some(expected) = args
+            .get("expected_app")
+            .or_else(|| args.get("expected_window"))
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+        {
+            win32::assert_foreground_matches(expected).map_err(ToolError::ExecutionFailed)?;
+        }
 
         win32::send_hotkey(combo).map_err(ToolError::ExecutionFailed)?;
         Ok(ToolOutput::text(format!("Sent hotkey combination: {combo}")))
