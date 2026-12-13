@@ -313,13 +313,16 @@ impl UnifiedPerceptionEngine {
             return Err("Target description cannot be empty".to_string());
         }
 
-        // 1. Match against grounded semantic elements in the current observation
+        // 1. Match against grounded semantic elements in the current observation.
+        // Ranked scoring (exact > phrase > token) instead of first-substring:
+        // the old `name.contains(query) || query.contains(name)` let a root
+        // window titled "...settings.json" or a 1-char element name ("e")
+        // win by enumeration order and get clicked at 0.96 confidence.
+        // 1a. SOM badge number references keep top priority (bounds permitting).
         if let Some(el) = obs.elements.iter().find(|e| {
-            let name_l = e.name.to_ascii_lowercase();
-            let sel_l = e.selector.as_deref().unwrap_or("").to_ascii_lowercase();
-            (!name_l.is_empty() && (name_l.contains(&query) || query.contains(&name_l)))
-                || (!sel_l.is_empty() && sel_l.contains(&query))
-                || e.som_number
+            e.bounds.width > 0
+                && e.bounds.height > 0
+                && e.som_number
                     .map(|n| query == format!("{n}") || query == format!("badge {n}") || query == format!("number {n}"))
                     .unwrap_or(false)
         }) {
@@ -336,8 +339,61 @@ impl UnifiedPerceptionEngine {
             });
         }
 
+        // 1b. Ranked name/selector match over elements with real bounds.
+        let mut best: Option<(u8, &ObservedElement)> = None;
+        let mut tied_labels: Vec<String> = Vec::new();
+        for el in obs.elements.iter().filter(|e| e.bounds.width > 0 && e.bounds.height > 0) {
+            let score = element_match_score(&query, el);
+            match best {
+                None if score > 0 => {
+                    best = Some((score, el));
+                    tied_labels.clear();
+                }
+                Some((bs, _bel)) if score > bs => {
+                    best = Some((score, el));
+                    tied_labels.clear();
+                }
+                Some((bs, bel)) if score == bs && score >= MIN_NAME_MATCH_SCORE => {
+                    if (el.center_x, el.center_y) != (bel.center_x, bel.center_y) {
+                        tied_labels.push(el.name.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        if let Some((score, el)) = best {
+            if score >= MIN_NAME_MATCH_SCORE {
+            if !tied_labels.is_empty() {
+                let this_label = if el.name.is_empty() { el.role.clone() } else { el.name.clone() };
+                return Err(format!(
+                    "Target '{target_description}' is ambiguous: multiple elements match equally ('{this_label}', {}). Refine the description.",
+                    tied_labels.join("', '")
+                ));
+            }
+            let confidence = confidence_for_score(score);
+            return Ok(GroundedTarget {
+                observation_id: obs.observation_id.clone(),
+                label: if el.name.is_empty() { el.role.clone() } else { el.name.clone() },
+                confidence,
+                center_x: el.center_x,
+                center_y: el.center_y,
+                bounds: el.bounds.clone(),
+                backend: el.backend,
+                selector: el.selector.clone(),
+                som_number: el.som_number,
+            });
+            }
+        }
+
         // 2. Fallback to VlmPerceptionEngine (UIA -> SOM -> VLM)
         let grounded = self.vlm.ground_element(target_description).await?;
+        if grounded.confidence < crate::native::vlm_perception::MIN_VLM_CONFIDENCE {
+            return Err(format!(
+                "Target '{target_description}' grounding confidence {:.2} below minimum {:.2}; refusing to actuate on a guess",
+                grounded.confidence,
+                crate::native::vlm_perception::MIN_VLM_CONFIDENCE
+            ));
+        }
         let backend = match grounded.source {
             GroundingSource::UiAutomation => PerceptionBackend::UiAutomation,
             GroundingSource::SetOfMarkGrid => PerceptionBackend::SetOfMark,
@@ -414,4 +470,143 @@ fn fnv1a_hash(bytes: &[u8]) -> u64 {
         hash = hash.wrapping_mul(0x100000001b3);
     }
     hash
+}
+
+/// Minimum ranked-match score for name/token grounding to be actionable.
+pub const MIN_NAME_MATCH_SCORE: u8 = 60;
+
+fn confidence_for_score(score: u8) -> f32 {
+    match score {
+        100 => 0.98,
+        85..=99 => 0.92,
+        75..=84 => 0.88,
+        65..=74 => 0.85,
+        _ => 0.82,
+    }
+}
+
+fn word_tokens(s: &str) -> Vec<String> {
+    s.split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(|t| t.to_ascii_lowercase())
+        .collect()
+}
+
+/// True if `needle` occurs in `haystack` bounded by non-alphanumeric
+/// characters (or string edges) — prevents "in" matching "settings".
+fn contains_phrase(haystack: &str, needle: &str) -> bool {
+    if needle.is_empty() || needle.len() > haystack.len() {
+        return false;
+    }
+    let hb = haystack.as_bytes();
+    let nb = needle.as_bytes();
+    hb.windows(nb.len()).any(|w| {
+        if w != nb {
+            return false;
+        }
+        let start = w.as_ptr() as usize - hb.as_ptr() as usize;
+        let before_ok = start == 0 || !hb[start - 1].is_ascii_alphanumeric();
+        let end = start + nb.len();
+        let after_ok = end >= hb.len() || !hb[end].is_ascii_alphanumeric();
+        before_ok && after_ok
+    })
+}
+
+/// Ranked match score for one element against a (lowercased) query.
+/// 0 = no match. Root Window elements never name-match: their "name" is
+/// the window title, which is a context, not a clickable control.
+pub fn element_match_score(query_l: &str, el: &ObservedElement) -> u8 {
+    let name_l = el.name.trim().to_ascii_lowercase();
+    let role_l = el.role.trim().to_ascii_lowercase();
+    if role_l == "window" {
+        return 0;
+    }
+    if !name_l.is_empty() {
+        if name_l == query_l {
+            return 100;
+        }
+        if name_l.len() >= 3 && contains_phrase(query_l, &name_l) {
+            return 85;
+        }
+        if query_l.len() >= 3 && contains_phrase(&name_l, query_l) {
+            return 75;
+        }
+        let name_toks = word_tokens(&name_l);
+        let query_toks = word_tokens(query_l);
+        // Token-subset scoring requires >=3-char tokens: 1-2 char tokens
+        // ("in", "on", "e") appear in virtually every sentence.
+        let all_name_in_query =
+            !name_toks.is_empty() && name_toks.iter().all(|t| t.len() >= 3 && query_toks.contains(t));
+        if all_name_in_query {
+            return 65;
+        }
+        let all_query_in_name =
+            !query_toks.is_empty() && query_toks.iter().all(|t| t.len() >= 3 && name_toks.contains(t));
+        if all_query_in_name {
+            return 60;
+        }
+    }
+    if let Some(sel) = el.selector.as_deref() {
+        let sel_l = sel.trim().to_ascii_lowercase();
+        if !sel_l.is_empty() && query_l.len() >= 3 && contains_phrase(&sel_l, query_l) {
+            return 40;
+        }
+    }
+    0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn el(name: &str, role: &str, cx: i32) -> ObservedElement {
+        ObservedElement {
+            id: format!("el-{name}"),
+            name: name.to_string(),
+            role: role.to_string(),
+            bounds: WindowRect { left: cx, top: 0, width: 80, height: 24 },
+            center_x: cx + 40,
+            center_y: 12,
+            is_interactive: true,
+            backend: PerceptionBackend::UiAutomation,
+            selector: None,
+            som_number: None,
+        }
+    }
+
+    #[test]
+    fn exact_name_beats_phrase_and_window_title_never_matches() {
+        let settings_btn = el("Settings", "Button", 0);
+        let window = el("App - settings.json", "Window", 500);
+        assert_eq!(element_match_score("settings", &settings_btn), 100);
+        assert_eq!(element_match_score("settings", &window), 0);
+    }
+
+    #[test]
+    fn short_names_do_not_substring_match_sentences() {
+        let e_in = el("In", "Button", 0);
+        let e_e = el("e", "Text", 100);
+        assert_eq!(element_match_score("open settings in the editor", &e_in), 0);
+        assert_eq!(element_match_score("delete the file", &e_e), 0);
+    }
+
+    #[test]
+    fn phrase_match_ranks_above_token_match() {
+        let save_as = el("Save As", "Button", 0);
+        let save = el("Save", "Button", 200);
+        // "save as..." query: Save As is a phrase in query (85); Save also
+        // phrase-matches (85) — both actionable, ranking handled by caller
+        // tie logic. Token-only case:
+        let save_file = el("Save File Now", "Button", 400);
+        assert!(element_match_score("click save as", &save_as) >= 85);
+        assert_eq!(element_match_score("save file now please", &save_file), 85);
+        assert_eq!(element_match_score("unrelated button", &save), 0);
+    }
+
+    #[test]
+    fn confidence_monotonic_in_score() {
+        assert!(confidence_for_score(100) > confidence_for_score(85));
+        assert!(confidence_for_score(85) > confidence_for_score(75));
+        assert!(confidence_for_score(75) > confidence_for_score(65));
+    }
 }

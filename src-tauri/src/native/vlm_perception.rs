@@ -36,6 +36,10 @@ pub struct ScreenVisualSummary {
     pub suggested_actions: Vec<String>,
 }
 
+/// Minimum VLM-reported confidence for a grounding to be actionable.
+/// Below this the model is guessing; acting on a guess clicks arbitrary UI.
+pub const MIN_VLM_CONFIDENCE: f32 = 0.60;
+
 /// Dual-Path Perception Coordinator
 #[derive(Clone, Default)]
 pub struct VlmPerceptionEngine;
@@ -53,8 +57,13 @@ impl VlmPerceptionEngine {
         // 1. Path A: Windows UI Automation inspection (0ms latency)
         let elements = UiAutomationEngine::get_active_window_elements().unwrap_or_default();
         if let Some(el) = elements.iter().find(|e| {
-            let name_match = !e.name.is_empty() && desc_lower.contains(&e.name.to_lowercase());
-            let class_match = desc_lower.contains(&e.class_name.to_lowercase());
+            // Require a meaningful name (>=3 chars): 1-2 char names ("in",
+            // "OK" fragments, single digits) substring-match almost any
+            // description and win by enumeration order over the real target.
+            let name_l = e.name.trim().to_ascii_lowercase();
+            let name_match = name_l.len() >= 3 && desc_lower.contains(&name_l);
+            let class_l = e.class_name.trim().to_ascii_lowercase();
+            let class_match = class_l.len() >= 3 && desc_lower.contains(&class_l);
             name_match || class_match
         }) {
             let (center_x, center_y) = el.bounds.center();
@@ -73,7 +82,8 @@ impl VlmPerceptionEngine {
         let som = SomOverlayMap::new();
         let badges = som.generate_badges(&elements);
         if let Some(badge) = badges.iter().find(|b| {
-            desc_lower.contains(&b.name.to_lowercase())
+            let name_l = b.name.trim().to_ascii_lowercase();
+            (name_l.len() >= 3 && desc_lower.contains(&name_l))
                 || desc_lower.contains(&format!("badge {}", b.number))
                 || desc_lower.contains(&format!("number {}", b.number))
         }) {
@@ -129,10 +139,19 @@ impl VlmPerceptionEngine {
             if let Ok(resp) = llm.complete_vision(&prompt, b64_jpeg).await {
                 let trimmed = resp.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
                 if let Ok(v) = serde_json::from_str::<serde_json::Value>(trimmed) {
-                    if v.get("found").and_then(|f| f.as_bool()).unwrap_or(true) {
-                        let norm_x = v.get("x").and_then(|x| x.as_f64()).unwrap_or(500.0).clamp(0.0, 1000.0);
-                        let norm_y = v.get("y").and_then(|y| y.as_f64()).unwrap_or(500.0).clamp(0.0, 1000.0);
-                        let conf = v.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.9) as f32;
+                    // Explicit found:false, missing coordinates, or a
+                    // low-confidence guess all mean "not grounded" — never
+                    // substitute a center/default point.
+                    let coords = (v.get("x").and_then(|x| x.as_f64()), v.get("y").and_then(|y| y.as_f64()));
+                    let conf = v.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.0) as f32;
+                    if v.get("found").and_then(|f| f.as_bool()).unwrap_or(false)
+                        && conf >= MIN_VLM_CONFIDENCE
+                        && coords.0.is_some()
+                        && coords.1.is_some()
+                    {
+                        let (raw_x, raw_y) = (coords.0.unwrap(), coords.1.unwrap());
+                        let norm_x = raw_x.clamp(0.0, 1000.0);
+                        let norm_y = raw_y.clamp(0.0, 1000.0);
 
                         let screen_x = win_left + ((norm_x * win_width as f64) / 1000.0).round() as i32;
                         let screen_y = win_top + ((norm_y * win_height as f64) / 1000.0).round() as i32;
@@ -152,19 +171,13 @@ impl VlmPerceptionEngine {
         }
         }
 
-        // Fallback to active window center if target element was not grounded
-        let center_x = win_left + (win_width / 2);
-        let center_y = win_top + (win_height / 2);
-
-        Ok(GroundedElement {
-            label: target_description.to_string(),
-            confidence: 0.50,
-            screen_x: center_x,
-            screen_y: center_y,
-            width: 80,
-            height: 30,
-            source: GroundingSource::LocalVisionModel,
-        })
+        // FAIL CLOSED: no UIA/SOM/VLM match. Previously this returned the
+        // active-window CENTER with confidence 0.50, and callers clicked it —
+        // the center of a dialog is often Delete/Submit/OK. Refuse instead;
+        // the caller must re-observe or ask the user for a better target.
+        Err(format!(
+            "Element '{target_description}' not grounded (no UIA/SOM/VLM match); refusing window-center fallback"
+        ))
     }
 
     /// Provide visual description and context awareness of current screen
