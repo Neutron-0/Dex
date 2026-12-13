@@ -404,7 +404,10 @@ pub fn start_pet_drag(app: &AppHandle) -> Result<(), String> {
 
     std::thread::spawn(move || {
         let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
-        while !stop.load(Ordering::SeqCst) {
+        // Safety bound: auto-stop after 30s so a missed mouse-up (focus
+        // loss) cannot leave a polling thread moving the window forever.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !stop.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
             unsafe {
                 let mut cursor = POINT::default();
                 if GetCursorPos(&mut cursor).is_ok() {
