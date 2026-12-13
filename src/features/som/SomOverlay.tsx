@@ -41,12 +41,20 @@ export const SomOverlay: React.FC = () => {
         if (cancelled) return;
         if (Array.isArray(event.payload)) {
           setSomBadges(event.payload);
+          // Mirror the backend's 120s badge-generation lifetime: clear the
+          // visual badges when clicks would start being refused as stale.
+          timers.push(
+            setTimeout(() => {
+              clearSomBadges();
+            }, 120_000),
+          );
         }
       });
       unlistenHighlight = await safeListen<HighlightTarget>('overlay:highlight', (event) => {
         if (cancelled) return;
         const item = { ...event.payload, id: `hl-${Date.now()}-${Math.random()}` };
-        setHighlights((prev) => [...prev, item]);
+        // Bound concurrent halos (a flooding emitter must not stack DOM).
+        setHighlights((prev) => [...prev.slice(-19), item]);
         timers.push(setTimeout(() => {
           setHighlights((prev) => prev.filter((h) => h.id !== item.id));
         }, 2000));
@@ -60,7 +68,7 @@ export const SomOverlay: React.FC = () => {
       unlistenPoint = await safeListen<PointTarget>('overlay:point', (event) => {
         if (cancelled) return;
         const item = { ...event.payload, id: `pt-${Date.now()}-${Math.random()}` };
-        setPoints((prev) => [...prev, item]);
+        setPoints((prev) => [...prev.slice(-19), item]);
         timers.push(setTimeout(() => {
           setPoints((prev) => prev.filter((p) => p.id !== item.id));
         }, 1500));
