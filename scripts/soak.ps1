@@ -42,7 +42,27 @@ $executionsSent = 0
 $lastExecution = Get-Date
 
 function Get-DexProcess {
-    Get-Process dex -ErrorAction SilentlyContinue | Select-Object -First 1
+    # Prefer the process running our target exe when several dex processes
+    # coexist (e.g. a test build side-by-side); fall back to any dex.
+    $all = @(Get-Process dex -ErrorAction SilentlyContinue)
+    if ($all.Count -eq 0) { return $null }
+    $mine = $all | Where-Object { $_.Path -eq $Exe } | Select-Object -First 1
+    if ($mine) { return $mine }
+    return $all | Select-Object -First 1
+}
+
+function Start-DexWithRetry([string]$Reason, [int]$Attempts = 5) {
+    # A single transient exit (user closed the window, AV scan delay, slow
+    # first paint) must not abort a multi-hour soak. Retry with a short
+    # settle before giving up; caller decides whether to throw.
+    for ($i = 1; $i -le $Attempts; $i++) {
+        Write-Warning "[soak] $Reason (attempt $i/$Attempts); launching $Exe"
+        Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) | Out-Null
+        Start-Sleep -Seconds 12
+        $p = Get-DexProcess
+        if ($p) { return $p }
+    }
+    return $null
 }
 
 function Get-WebviewFootprint {
@@ -59,8 +79,7 @@ function Get-WebviewFootprint {
 
 if (-not $Attach) {
     Write-Host "[soak] launching $Exe"
-    Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) | Out-Null
-    Start-Sleep -Seconds 12
+    $null = Start-DexWithRetry 'Dex did not start' -Attempts 3
 }
 
 $proc = Get-DexProcess
@@ -77,10 +96,12 @@ while ((Get-Date) -lt $deadline) {
     if (-not $proc) {
         Write-Warning '[soak] Dex exited during the run'
         $restarts++
-        Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) | Out-Null
-        Start-Sleep -Seconds 12
-        $proc = Get-DexProcess
-        if (-not $proc) { throw 'Dex could not be restarted' }
+        $proc = Start-DexWithRetry 'Dex exited during the run'
+        if (-not $proc) { throw 'Dex could not be restarted after 5 attempts' }
+        # New pid: previous CPU sample belongs to the dead process and would
+        # produce a bogus (even negative) delta. Force a fresh baseline.
+        $lastCpuSample = $null
+        $lastExecution = Get-Date
     }
 
     $proc.Refresh()
@@ -88,7 +109,9 @@ while ((Get-Date) -lt $deadline) {
     if ($lastCpuSample) {
         $deltaCpu = $proc.TotalProcessorTime.TotalSeconds - $lastCpuSample.Cpu
         $deltaWall = ((Get-Date) - $lastCpuSample.At).TotalSeconds
-        if ($deltaWall -gt 0) { $cpu = [math]::Round(($deltaCpu / $deltaWall) * 100, 2) }
+        if ($deltaWall -gt 0 -and $deltaCpu -ge 0) { $cpu = [math]::Round(($deltaCpu / $deltaWall) * 100, 2) }
+        # deltaCpu < 0 means the pid changed under us (external restart):
+        # leave $cpu $null for this sample instead of emitting garbage.
     }
     $lastCpuSample = @{ Cpu = $proc.TotalProcessorTime.TotalSeconds; At = Get-Date }
 
