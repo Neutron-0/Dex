@@ -134,10 +134,17 @@ export const FloatingWidget: React.FC = () => {
       setShowBubble(true);
       if (isFinal) {
         const p = transcript.trim();
-        if (p) {
-          void startExecution(p).catch(() => {});
+        if (!p) return;
+        // Busy guard (same contract as ChatView): without it the backend
+        // single-actuator refusal was swallowed silently and the spoken
+        // task was lost with no feedback.
+        if (useExecutionStore.getState().isExecuting) {
+          setBubbleText('Already working on a task — try again when it finishes.');
           webSpeechService.stopListening();
+          return;
         }
+        void startExecution(p).catch(() => {});
+        webSpeechService.stopListening();
       }
     });
 
