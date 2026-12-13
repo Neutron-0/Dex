@@ -200,14 +200,14 @@ impl ProactiveEngine {
     /// Explicitly set pet mood
     pub fn set_pet_mood(&self, mood: &str) {
         let mut pet = self.pet_state.write().unwrap_or_else(|e| e.into_inner());
-        pet.mood = mood.to_string();
+        pet.mood = mood.chars().take(32).collect();
         pet.last_reaction_utc = Utc::now().to_rfc3339();
     }
 
     /// Explicitly set pet speech bubble
     pub fn set_speech_bubble(&self, text: Option<String>) {
         let mut pet = self.pet_state.write().unwrap_or_else(|e| e.into_inner());
-        pet.speech_bubble = text;
+        pet.speech_bubble = text.map(|t| t.chars().take(200).collect());
         pet.last_reaction_utc = Utc::now().to_rfc3339();
     }
 }
