@@ -5,6 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::Arc;
+use futures_util::FutureExt as _;
 use tokio::sync::{broadcast, RwLock};
 
 use super::agent_loop::AgentTurnLoop;
@@ -171,14 +172,56 @@ impl ExecutionRuntime {
                 runtime: runtime_cloned.clone(),
                 execution_id: exec_id_cloned.clone(),
             };
-            crate::cancel::scope(
+            // Panic recovery: without this, a panic anywhere in the run
+            // (tool, planner, loop) kills the task and leaves the execution
+            // non-terminal in the active map forever — wedging the
+            // single-actuator slot until restart. Catch it, mark the run
+            // Failed, and notify listeners.
+            let run_fut = crate::cancel::scope(
                 token,
-                runtime_cloned.run_execution(exec_id_cloned, goal_cloned),
-            )
-            .await;
+                runtime_cloned.run_execution(exec_id_cloned.clone(), goal_cloned),
+            );
+            let outcome =
+                std::panic::AssertUnwindSafe(run_fut).catch_unwind().await;
+            if outcome.is_err() {
+                log::error!(target: "engine", "run task for {exec_id_cloned} panicked; marking failed");
+                runtime_cloned.mark_failed_after_panic(&exec_id_cloned).await;
+            }
         });
 
         Ok(execution_id)
+    }
+
+    /// Mark a non-terminal execution Failed after its run task panicked,
+    /// so the single-actuator slot is released. Terminal states are
+    /// preserved (a panic after completion must not rewrite history).
+    async fn mark_failed_after_panic(&self, execution_id: &str) {
+        let message = "Execution panicked internally and was marked failed".to_string();
+        let marked = {
+            let mut active = self.active_executions.write().await;
+            match active.get_mut(execution_id) {
+                Some(exec)
+                    if !matches!(
+                        exec.status,
+                        ExecutionStatus::Completed
+                            | ExecutionStatus::Failed
+                            | ExecutionStatus::Cancelled
+                    ) =>
+                {
+                    exec.status = ExecutionStatus::Failed;
+                    exec.error = Some(message.clone());
+                    true
+                }
+                _ => false,
+            }
+        };
+        if marked {
+            let _ = self.event_tx.send(ExecutionEvent::ExecutionFailed {
+                execution_id: execution_id.to_string(),
+                error: message,
+                timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+            });
+        }
     }
 
     /// Master execution dispatcher: uses dynamic ReAct turn loop if LLM is configured,
@@ -1182,6 +1225,38 @@ mod tests {
             e.dry_run = true;
         }
         assert!(rt.get_active_execution().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn panic_recovery_marks_live_run_failed_but_preserves_terminal() {
+        let rt = ExecutionRuntime::new_offline_in_memory();
+        park_synthetic_run(&rt, ExecutionStatus::Executing).await;
+
+        rt.mark_failed_after_panic("synthetic-busy").await;
+        let exec = rt.get_execution("synthetic-busy").await.unwrap();
+        assert_eq!(exec.status, ExecutionStatus::Failed);
+        assert!(
+            exec.error.as_deref().unwrap_or("").contains("panicked"),
+            "unexpected error: {:?}",
+            exec.error
+        );
+        assert!(
+            rt.get_active_execution().await.is_none(),
+            "panicked run must release the actuator slot"
+        );
+
+        // Already-terminal executions are not rewritten.
+        let mut done = Execution::new("done-1".to_string(), "goal".to_string());
+        done.status = ExecutionStatus::Completed;
+        rt.active_executions.write().await.insert(done.id.clone(), done);
+        rt.mark_failed_after_panic("done-1").await;
+        assert_eq!(
+            rt.get_execution("done-1").await.unwrap().status,
+            ExecutionStatus::Completed
+        );
+
+        // Unknown ids are a no-op (no panic).
+        rt.mark_failed_after_panic("missing").await;
     }
 
     #[tokio::test]
