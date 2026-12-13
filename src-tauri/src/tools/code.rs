@@ -8,6 +8,24 @@ use std::path::Path;
 
 pub struct CodeEditTool;
 
+/// Read a file for editing with the same size cap as read_file
+/// (native::files::MAX_FILE_BYTES) so a huge file cannot be loaded
+/// unbounded into memory by an edit/patch step.
+fn read_capped(path: &Path) -> Result<String, ToolError> {
+    let len = fs::metadata(path)
+        .map_err(|e| ToolError::ExecutionFailed(format!("Failed to stat file: {e}")))?
+        .len();
+    if len > crate::native::files::MAX_FILE_BYTES {
+        return Err(ToolError::ExecutionFailed(format!(
+            "File '{}' is {len} bytes, exceeding the {}-byte edit cap",
+            path.display(),
+            crate::native::files::MAX_FILE_BYTES
+        )));
+    }
+    fs::read_to_string(path)
+        .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read file: {e}")))
+}
+
 #[async_trait]
 impl Tool for CodeEditTool {
     fn id(&self) -> &'static str {
@@ -70,8 +88,7 @@ impl Tool for CodeEditTool {
             return Err(ToolError::ExecutionFailed(format!("File does not exist: {}", path_str)));
         }
 
-        let content = fs::read_to_string(path)
-            .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read file: {e}")))?;
+        let content = read_capped(path)?;
 
         let matches: Vec<_> = content.match_indices(target).collect();
         if matches.is_empty() {
@@ -174,8 +191,7 @@ impl Tool for ApplyPatchTool {
                 return Err(ToolError::ExecutionFailed(format!("File does not exist to patch: {}", path_str)));
             }
 
-            let existing = fs::read_to_string(path)
-                .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read file: {e}")))?;
+            let existing = read_capped(path)?;
 
             let (updated, hunks_applied) = apply_fuzzy_patch(&existing, patch_str)
                 .map_err(ToolError::ExecutionFailed)?;
@@ -210,8 +226,7 @@ impl Tool for ApplyPatchTool {
             .unwrap_or("append");
 
         let existing = if path.exists() {
-            fs::read_to_string(path)
-                .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read file: {e}")))?
+            read_capped(path)?
         } else {
             String::new()
         };
