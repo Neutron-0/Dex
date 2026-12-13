@@ -322,7 +322,7 @@ impl AgentTurnLoop {
                         let mut active = active_map.write().await;
                         if let Some(e) = active.get_mut(&self.execution_id) {
                             e.steps = execution.steps.clone();
-                                    e.payload_store = execution.payload_store.clone();
+                                    e.sync_payloads_from(execution);
                             e.final_answer = Some(final_text.clone());
                         }
                     }
@@ -416,7 +416,7 @@ impl AgentTurnLoop {
                                 if let Some(e) = active.get_mut(&self.execution_id) {
                                     e.status = ExecutionStatus::WaitingApproval;
                                     e.steps = execution.steps.clone();
-                                    e.payload_store = execution.payload_store.clone();
+                                    e.sync_payloads_from(execution);
                                 }
                             }
 
@@ -600,7 +600,7 @@ impl AgentTurnLoop {
                         let mut active = active_map.write().await;
                         if let Some(e) = active.get_mut(&self.execution_id) {
                             e.steps = execution.steps.clone();
-                                    e.payload_store = execution.payload_store.clone();
+                                    e.sync_payloads_from(execution);
                         }
                     }
 

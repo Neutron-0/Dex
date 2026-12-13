@@ -158,7 +158,7 @@ export const InspectorDrawer: React.FC = () => {
 
               {payloadState === 'missing' && (
                 <p className="text-[11px] text-amber-300 flex items-center gap-1.5">
-                  <AlertCircle className="w-3.5 h-3.5" /> Payload is no longer available (held in memory only for the live run).
+                  <AlertCircle className="w-3.5 h-3.5" /> Payload is no longer available (evicted under the retention bound, or from before a restart).
                 </p>
               )}
               {payloadState === 'error' && (

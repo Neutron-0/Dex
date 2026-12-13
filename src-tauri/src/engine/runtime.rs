@@ -213,12 +213,13 @@ impl ExecutionRuntime {
 
             let mut active = self.active_executions.write().await;
             if let Some(exec) = active.get_mut(&execution_id) {
-                exec.steps = temp_exec.steps;
-                exec.current_plan = temp_exec.current_plan;
+                // Sync payloads first: moves below partially move temp_exec.
                 // Tool payloads (screenshots, large observations) were
                 // dropped by this sync — get_payload always returned None
                 // for agent-loop executions.
-                exec.payload_store = temp_exec.payload_store;
+                exec.sync_payloads_from(&temp_exec);
+                exec.steps = temp_exec.steps;
+                exec.current_plan = temp_exec.current_plan;
 
                 let end_time = chrono::Utc::now().timestamp_millis() as u64;
                 let duration_ms = end_time.saturating_sub(exec.created_at_ms);
@@ -626,9 +627,10 @@ impl ExecutionRuntime {
                 });
             }
 
-            // Free large tool payloads (screenshots etc.); summaries and
-            // step metadata stay queryable via get_execution/history.
-            exec.payload_store.clear();
+            // Payloads are retained for the inspector, but bounded: the
+            // store evicts oldest-first past MAX_PAYLOAD_ENTRIES/bytes
+            // during the run, so a finished execution holds at most ~16 MB
+            // instead of every screenshot it ever took.
 
             let summary = ExecutionSummary {
                 id: exec.id.clone(),
