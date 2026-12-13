@@ -225,10 +225,19 @@ impl Default for AntiGravityHandoffAdapter {
 #[async_trait]
 impl DevelopmentAgentAdapter for AntiGravityHandoffAdapter {
     fn is_cli_available(&self) -> bool {
-        Command::new("agy")
-            .arg("--version")
-            .output()
-            .map(|o| o.status.success())
+        // Bounded probe: a hung `agy` must not block the calling async
+        // runtime thread indefinitely.
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let ok = Command::new("agy")
+                .arg("--version")
+                .stdin(std::process::Stdio::null())
+                .output()
+                .map(|o| o.status.success())
+                .unwrap_or(false);
+            let _ = tx.send(ok);
+        });
+        rx.recv_timeout(std::time::Duration::from_secs(3))
             .unwrap_or(false)
     }
 
@@ -285,37 +294,107 @@ impl DevelopmentAgentAdapter for AntiGravityHandoffAdapter {
         repo_path: &Path,
         verify_cmd: Option<&str>,
     ) -> Result<HandoffVerificationResult, String> {
-        let git_out = Command::new("git")
-            .args(["status", "--short"])
-            .current_dir(repo_path)
-            .output()
-            .map_err(|e| format!("Failed to run git status: {e}"))?;
+        // Bounded async subprocess execution (same pattern as the terminal
+        // tool): std Command::output here blocked a runtime thread with no
+        // timeout and unbounded capture.
+        async fn run_bounded(
+            mut cmd: tokio::process::Command,
+            timeout_secs: u64,
+        ) -> Result<(std::process::ExitStatus, String, String), String> {
+            use std::sync::atomic::AtomicUsize;
+            use std::sync::{Arc, Mutex};
+            cmd.kill_on_drop(true);
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| format!("Failed to spawn verification process: {e}"))?;
+            let stdout_buf = Arc::new(Mutex::new(Vec::new()));
+            let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+            let stdout_total = Arc::new(AtomicUsize::new(0));
+            let stderr_total = Arc::new(AtomicUsize::new(0));
+            let out_task = child.stdout.take().map(|pipe| {
+                tokio::spawn(crate::utils::drain_capped(
+                    pipe,
+                    stdout_buf.clone(),
+                    stdout_total.clone(),
+                    1_000_000,
+                ))
+            });
+            let err_task = child.stderr.take().map(|pipe| {
+                tokio::spawn(crate::utils::drain_capped(
+                    pipe,
+                    stderr_buf.clone(),
+                    stderr_total.clone(),
+                    1_000_000,
+                ))
+            });
+            let status = match tokio::time::timeout(
+                std::time::Duration::from_secs(timeout_secs),
+                child.wait(),
+            )
+            .await
+            {
+                Ok(Ok(s)) => s,
+                Ok(Err(e)) => return Err(format!("Verification process failed: {e}")),
+                Err(_) => {
+                    if let Some(t) = &out_task {
+                        t.abort();
+                    }
+                    if let Some(t) = &err_task {
+                        t.abort();
+                    }
+                    return Err(format!(
+                        "Verification command timed out after {timeout_secs}s"
+                    ));
+                }
+            };
+            for task in [out_task, err_task].into_iter().flatten() {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(1), task).await;
+            }
+            let stdout = String::from_utf8_lossy(
+                &stdout_buf.lock().unwrap_or_else(|e| e.into_inner()),
+            )
+            .into_owned();
+            let stderr = String::from_utf8_lossy(
+                &stderr_buf.lock().unwrap_or_else(|e| e.into_inner()),
+            )
+            .into_owned();
+            Ok((status, stdout, stderr))
+        }
 
-        let changed: Vec<String> = String::from_utf8_lossy(&git_out.stdout)
+        let mut git_cmd = tokio::process::Command::new("git");
+        git_cmd.args(["status", "--short"]).current_dir(repo_path);
+        git_cmd.stdin(std::process::Stdio::null());
+        git_cmd.stdout(std::process::Stdio::piped());
+        git_cmd.stderr(std::process::Stdio::piped());
+        let (_git_status, git_stdout, _git_stderr) = run_bounded(git_cmd, 30).await?;
+
+        let changed: Vec<String> = git_stdout
             .lines()
             .map(|l| l.trim().to_string())
             .filter(|l| !l.is_empty())
+            .take(500)
             .collect();
 
         if let Some(cmd_str) = verify_cmd {
-            let out = if cfg!(target_os = "windows") {
-                Command::new("powershell.exe")
-                    .args(["-NoProfile", "-NonInteractive", "-Command", cmd_str])
-                    .current_dir(repo_path)
-                    .output()
+            let mut cmd = if cfg!(target_os = "windows") {
+                let mut c = tokio::process::Command::new("powershell.exe");
+                c.args(["-NoProfile", "-NonInteractive", "-Command", cmd_str]);
+                c
             } else {
-                Command::new("sh").args(["-c", cmd_str]).current_dir(repo_path).output()
-            }
-            .map_err(|e| format!("Failed to run verification command: {e}"))?;
+                let mut c = tokio::process::Command::new("sh");
+                c.args(["-c", cmd_str]);
+                c
+            };
+            cmd.current_dir(repo_path);
+            cmd.stdin(std::process::Stdio::null());
+            cmd.stdout(std::process::Stdio::piped());
+            cmd.stderr(std::process::Stdio::piped());
+            let (status, stdout, stderr) = run_bounded(cmd, 120).await?;
 
-            let code = out.status.code().unwrap_or(-1);
-            let combined = format!(
-                "{}\n{}",
-                String::from_utf8_lossy(&out.stdout),
-                String::from_utf8_lossy(&out.stderr)
-            );
+            let code = status.code().unwrap_or(-1);
+            let combined = format!("{}\n{}", stdout, stderr);
             Ok(HandoffVerificationResult {
-                verified: out.status.success(),
+                verified: status.success(),
                 git_changed_files: changed,
                 test_exit_code: Some(code),
                 test_output_summary: crate::utils::truncate_with_ellipsis(combined.trim(), 1000),
