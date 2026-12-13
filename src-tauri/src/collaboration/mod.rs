@@ -13,6 +13,47 @@ use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+/// Current branch name from `.git/HEAD` (worktree-aware), or "unknown".
+/// Reads at most 4 KiB; detached HEAD falls back to "unknown" (the old
+/// subprocess call returned the short SHA there, which no consumer here
+/// depends on).
+fn current_branch_from_head(repo_path: &Path) -> String {
+    fn read_head_capped(path: &Path) -> Option<String> {
+        let metadata = std::fs::metadata(path).ok()?;
+        if metadata.len() > 4096 {
+            return None;
+        }
+        std::fs::read_to_string(path).ok()
+    }
+    fn parse_head(content: &str) -> Option<String> {
+        content
+            .trim()
+            .strip_prefix("ref: refs/heads/")
+            .map(|s| s.to_string())
+            .filter(|s| !s.is_empty())
+    }
+
+    let git_path = repo_path.join(".git");
+    // Worktree: `.git` is a file containing `gitdir: <path>`.
+    if git_path.is_file() {
+        if let Some(content) = read_head_capped(&git_path) {
+            if let Some(dir) = content.trim().strip_prefix("gitdir:") {
+                let git_dir = PathBuf::from(dir.trim());
+                if let Some(head) = read_head_capped(&git_dir.join("HEAD")) {
+                    if let Some(branch) = parse_head(&head) {
+                        return branch;
+                    }
+                }
+            }
+        }
+        return "unknown".to_string();
+    }
+    match read_head_capped(&git_path.join("HEAD")).and_then(|c| parse_head(&c)) {
+        Some(branch) => branch,
+        None => "unknown".to_string(),
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EngineeringHandoff {
     pub handoff_id: String,
@@ -147,15 +188,10 @@ impl AntiGravityHandoffAdapter {
         relevant_files: Vec<String>,
         acceptance_criteria: Vec<String>,
     ) -> EngineeringHandoff {
-        let branch = Command::new("git")
-            .args(["rev-parse", "--abbrev-ref", "HEAD"])
-            .current_dir(repo_path)
-            .output()
-            .ok()
-            .filter(|o| o.status.success())
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .filter(|s| !s.is_empty())
-            .unwrap_or_else(|| "unknown".to_string());
+        // Branch from .git/HEAD directly (worktree-aware): avoids spawning
+        // git on what may be a slow/network filesystem during handoff
+        // construction in async contexts.
+        let branch = current_branch_from_head(repo_path);
 
         let now_ms = chrono::Utc::now().timestamp_millis() as u64;
         EngineeringHandoff {
