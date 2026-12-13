@@ -5,6 +5,8 @@
 
 use crate::engine::llm::LlmClient;
 use serde::{Deserialize, Serialize};
+use std::net::IpAddr;
+use std::sync::OnceLock;
 use std::time::Instant;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -271,71 +273,200 @@ async fn search_bing_html(query: &str) -> Result<Vec<SearchResultItem>, String> 
     Ok(results)
 }
 
-pub async fn fetch_url(url: &str) -> Result<String, String> {
-    let clean_url = url.trim();
-    if !clean_url.starts_with("http://") && !clean_url.starts_with("https://") {
-        return Err("Invalid URL: only http:// and https:// URLs are supported".to_string());
+/// True when an IP is in a range fetch_url must never target: private,
+/// link-local (incl. cloud metadata 169.254.169.254), CGNAT, unspecified,
+/// multicast or broadcast. Loopback is deliberately allowed: same machine,
+/// same trust domain (local dev servers, Ollama, test fixtures).
+fn ip_is_ssrf_blocked(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                // 100.64.0.0/10 CGNAT — commonly internal/provider address space.
+                || (o[0] == 100 && (64..=127).contains(&o[1]))
+        }
+        IpAddr::V6(v6) => {
+            v6.is_unspecified()
+                || v6.is_multicast()
+                // fe80::/10 link-local + fc00::/7 unique-local
+                || (v6.segments()[0] & 0xffc0) == 0xfe80
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                // ::ffff:a.b.c.d — IPv4-mapped: judge by the embedded v4.
+                || v6.to_ipv4_mapped().is_some_and(|v4| ip_is_ssrf_blocked(IpAddr::V4(v4)))
+        }
     }
+}
 
-    // SSRF guard: never fetch LAN/private/link-local targets (routers,
-    // admin panels, cloud metadata 169.254.169.254) — a prompt-injected
-    // goal used fetch_url to probe those and exfiltrate responses through
-    // the LLM. Loopback (127.0.0.1/localhost/::1) stays allowed: same
-    // machine, same trust domain as the user (local dev servers, Ollama,
-    // test fixtures); *.localhost and *.local names stay blocked.
-    {
-        let after_scheme = clean_url.split_once("://").map(|(_, rest)| rest).unwrap_or(clean_url);
-        let host_part = after_scheme.rsplit('@').next().unwrap_or(after_scheme);
-        let host = if let Some(rest) = host_part.strip_prefix('[') {
-            rest.split(']').next().unwrap_or(rest)
-        } else {
-            host_part.split(['/', ':', '?', '#']).next().unwrap_or("")
-        };
-        let host_l = host.to_ascii_lowercase();
-        let blocked_name = (host_l.ends_with(".localhost") && host_l != "localhost")
-            || host_l.ends_with(".local");
-        let blocked_ip = host_l
-            .parse::<std::net::IpAddr>()
-            .map(|ip| match ip {
-                std::net::IpAddr::V4(v4) => {
-                    v4.is_private()
-                        || v4.is_link_local()
-                        || v4.is_unspecified()
-                        || v4.is_multicast()
-                        || v4.is_broadcast()
-                }
-                std::net::IpAddr::V6(v6) => {
-                    v6.is_unspecified()
-                        || v6.is_multicast()
-                        // fe80::/10 link-local + fc00::/7 unique-local
-                        || (v6.segments()[0] & 0xffc0) == 0xfe80
-                        || (v6.segments()[0] & 0xfe00) == 0xfc00
-                }
-            })
-            .unwrap_or(false);
-        if blocked_name || blocked_ip {
+/// Parse and validate a fetch target (sync half of the SSRF guard).
+///
+/// Uses the WHATWG URL parser via reqwest, so encoded hosts are normalized
+/// before checking: `http://3232235777/` (decimal 192.168.1.1),
+/// `http://0xa9fea9fe/` (hex 169.254.169.254) and userinfo tricks
+/// (`http://expected@192.168.1.1/`) all resolve to their real host here —
+/// the previous hand-split parser compared the raw text and missed those.
+fn parse_fetch_target(raw: &str) -> Result<reqwest::Url, String> {
+    let url = reqwest::Url::parse(raw.trim())
+        .map_err(|e| format!("Invalid URL '{raw}': {e}"))?;
+    if url.scheme() != "http" && url.scheme() != "https" {
+        return Err(format!(
+            "Invalid URL: only http:// and https:// URLs are supported (got '{}://')",
+            url.scheme()
+        ));
+    }
+    let host = url
+        .host_str()
+        .ok_or_else(|| format!("Invalid URL '{raw}': missing host"))?
+        .to_ascii_lowercase();
+
+    let blocked_name = (host.ends_with(".localhost") && host != "localhost")
+        || host.ends_with(".local");
+    if blocked_name {
+        return Err(format!(
+            "Blocked: fetch_url may not target private/loopback address '{host}'"
+        ));
+    }
+    if let Ok(ip) = bare_host(&host).parse::<IpAddr>() {
+        if ip_is_ssrf_blocked(ip) {
             return Err(format!(
                 "Blocked: fetch_url may not target private/loopback address '{host}'"
             ));
         }
     }
+    Ok(url)
+}
 
-    let gate = crate::privacy::PrivacyGate::shared();
-    gate.validate_egress(clean_url, clean_url)
-        .map_err(|e| format!("Privacy policy blocked web request: {e}"))?;
+/// `Url::host_str()` serializes IPv6 hosts with brackets (`[fe80::1]`);
+/// strip them so the value parses as an `IpAddr`.
+fn bare_host(host: &str) -> &str {
+    host.strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host)
+}
 
-    let client = crate::utils::shared_http_client();
+/// DNS half of the SSRF guard: a public *name* must not resolve to a
+/// blocked range either (e.g. a rebinding hostname pointing at
+/// 169.254.169.254 or a LAN router). Loopback resolutions stay allowed,
+/// matching the literal-IP policy.
+///
+/// Residual TOCTOU: reqwest re-resolves at connect time, so a hostile
+/// resolver could still race answers between this check and the connect.
+/// Pinning the validated IP would break TLS SNI/certificate verification;
+/// the check + per-redirect validation raise the bar to that exotic case.
+async fn check_host_resolves_public(url: &reqwest::Url) -> Result<(), String> {
+    let host = url.host_str().unwrap_or_default();
+    let host = bare_host(host);
+    if host.eq_ignore_ascii_case("localhost") || host.parse::<IpAddr>().is_ok() {
+        return Ok(());
+    }
+    let port = url
+        .port()
+        .unwrap_or(if url.scheme() == "https" { 443 } else { 80 });
+    let addrs = tokio::net::lookup_host((host, port)).await.map_err(|e| {
+        format!("DNS resolution failed for '{host}': {e}")
+    })?;
+    for addr in addrs {
+        if ip_is_ssrf_blocked(addr.ip()) {
+            return Err(format!(
+                "Blocked: hostname '{host}' resolves to a private/loopback address ({})",
+                addr.ip()
+            ));
+        }
+    }
+    Ok(())
+}
 
-    let text = client
-        .get(clean_url)
-        .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+/// Client with redirects disabled: fetch_url follows redirects manually so
+/// every hop passes the SSRF guard. The shared client follows redirects
+/// automatically under a privacy-only policy, which let a public URL 302
+/// straight to 169.254.169.254 or a LAN admin panel.
+fn fetch_http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    // Fail closed on build failure: falling back to a redirect-following
+    // default client would silently defeat the per-hop SSRF validation.
+    match reqwest::Client::builder()
         .timeout(std::time::Duration::from_secs(8))
-        .send()
-        .await
-        .map_err(|e| format!("Failed to fetch URL {url}: {e}"))?
-        .text()
-        .await
-        .map_err(|e| format!("Failed to read text from {url}: {e}"))?;
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+    {
+        Ok(client) => {
+            let _ = CLIENT.set(client);
+            Ok(CLIENT.get().expect("client just set"))
+        }
+        Err(e) => Err(format!("HTTP client unavailable: {e}")),
+    }
+}
+
+const MAX_FETCH_REDIRECTS: usize = 5;
+const MAX_FETCH_BODY_BYTES: usize = 2 * 1024 * 1024;
+
+pub async fn fetch_url(url: &str) -> Result<String, String> {
+    let clean_url = url.trim();
+    if clean_url.is_empty() {
+        return Err("Invalid URL: empty".to_string());
+    }
+
+    let client = fetch_http_client()?;
+    let gate = crate::privacy::PrivacyGate::shared();
+
+    let mut current = clean_url.to_string();
+    let mut redirects_followed: usize = 0;
+    let text: String = loop {
+        // Validate every hop: the initial URL and each redirect target.
+        let parsed = parse_fetch_target(&current)?;
+        check_host_resolves_public(&parsed).await?;
+        gate.validate_egress(parsed.as_str(), parsed.as_str())
+            .map_err(|e| format!("Privacy policy blocked web request: {e}"))?;
+
+        let mut resp = client
+            .get(parsed.clone())
+            .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
+            .send()
+            .await
+            .map_err(|e| format!("Failed to fetch URL {url}: {e}"))?;
+
+        if resp.status().is_redirection() {
+            if redirects_followed >= MAX_FETCH_REDIRECTS {
+                return Err(format!(
+                    "Blocked: too many redirects (>{MAX_FETCH_REDIRECTS}) while fetching '{url}'"
+                ));
+            }
+            redirects_followed += 1;
+            let location = resp
+                .headers()
+                .get(reqwest::header::LOCATION)
+                .and_then(|v| v.to_str().ok())
+                .ok_or_else(|| format!("Redirect from {url} had no Location header"))?
+                .to_string();
+            current = parsed
+                .join(&location)
+                .map_err(|e| format!("Invalid redirect Location '{location}': {e}"))?
+                .to_string();
+            continue;
+        }
+
+        // Bounded body read: a hostile/compromised server must not be able
+        // to grow memory with an unbounded response.
+        let mut buf: Vec<u8> = Vec::new();
+        while let Some(chunk) = resp
+            .chunk()
+            .await
+            .map_err(|e| format!("Failed to read text from {url}: {e}"))?
+        {
+            buf.extend_from_slice(&chunk);
+            if buf.len() >= MAX_FETCH_BODY_BYTES {
+                buf.truncate(MAX_FETCH_BODY_BYTES);
+                break;
+            }
+        }
+        break String::from_utf8_lossy(&buf).into_owned();
+    };
 
     let clean = clean_html_article(&text);
     let truncated = if clean.len() > 4000 {
@@ -566,4 +697,121 @@ fn clean_html_article(html: &str) -> String {
         }
     }
     clean_html(&stripped)
+}
+
+#[cfg(test)]
+mod ssrf_guard_tests {
+    use super::*;
+
+    #[test]
+    fn literal_private_and_metadata_targets_are_blocked() {
+        for url in [
+            "http://192.168.1.1/admin",
+            "https://10.0.0.5/",
+            "http://172.16.0.9/",
+            "http://169.254.169.254/latest/meta-data/",
+            "http://100.64.0.1/",
+            "http://[fe80::1]/",
+            "http://[fd00::1]/",
+            "http://[::ffff:192.168.1.1]/",
+            "http://0.0.0.0/",
+        ] {
+            let err = parse_fetch_target(url)
+                .expect_err(&format!("must block {url}"));
+            assert!(err.contains("Blocked"), "{url} -> {err}");
+        }
+    }
+
+    #[test]
+    fn encoded_ip_forms_are_normalized_then_blocked() {
+        // Decimal / hex IPv4 encodings the old raw-text parser missed; the
+        // WHATWG parser normalizes them to dotted quads before the check.
+        for url in [
+            "http://3232235777/",   // 192.168.1.1
+            "http://2852039166/",   // 169.254.169.254
+            "http://0xa9fea9fe/",   // 169.254.169.254 (hex)
+            "http://192.168.257/",  // 192.168.1.1 (overflow form)
+            "http://user:pass@192.168.1.1/",
+            "http://expected.example@10.1.2.3/",
+        ] {
+            assert!(
+                parse_fetch_target(url).is_err(),
+                "must block encoded target {url}"
+            );
+        }
+    }
+
+    #[test]
+    fn loopback_and_public_literals_are_allowed() {
+        for url in [
+            "http://127.0.0.1:11434/api",
+            "http://localhost:8080/",
+            "http://[::1]:3000/",
+            "https://8.8.8.8/",
+            "https://93.184.216.34/path",
+            "https://example.com/page?q=1",
+        ] {
+            assert!(parse_fetch_target(url).is_ok(), "must allow {url}");
+        }
+    }
+
+    #[test]
+    fn subdomain_and_scheme_rules_hold() {
+        assert!(parse_fetch_target("http://sub.localhost/").is_err());
+        assert!(parse_fetch_target("http://printer.local/").is_err());
+        assert!(parse_fetch_target("ftp://example.com/").is_err());
+        assert!(parse_fetch_target("file:///etc/passwd").is_err());
+        assert!(parse_fetch_target("").is_err());
+        assert!(parse_fetch_target("not a url").is_err());
+    }
+
+    #[tokio::test]
+    async fn dns_check_skips_literals_and_localhost() {
+        // No network needed: IP literals and localhost short-circuit.
+        let u = parse_fetch_target("http://127.0.0.1:9/").unwrap();
+        check_host_resolves_public(&u).await.unwrap();
+        let u = parse_fetch_target("http://8.8.8.8/").unwrap();
+        check_host_resolves_public(&u).await.unwrap();
+        let u = parse_fetch_target("http://localhost:9/").unwrap();
+        check_host_resolves_public(&u).await.unwrap();
+    }
+
+    /// One-shot loopback HTTP server returning a canned response.
+    fn spawn_one_shot_server(response: &'static str) -> u16 {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            if let Ok((mut stream, _)) = listener.accept() {
+                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(response.as_bytes());
+                let _ = stream.flush();
+            }
+        });
+        port
+    }
+
+    #[tokio::test]
+    async fn fetch_url_reads_loopback_body() {
+        let port = spawn_one_shot_server(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nConnection: close\r\n\r\n<html><body><p>hello dex fetch</p></body></html>",
+        );
+        let out = fetch_url(&format!("http://127.0.0.1:{port}/"))
+            .await
+            .expect("loopback fetch must succeed");
+        assert!(out.contains("hello dex fetch"), "unexpected body: {out}");
+    }
+
+    #[tokio::test]
+    async fn fetch_url_blocks_redirect_to_cloud_metadata() {
+        let port = spawn_one_shot_server(
+            "HTTP/1.1 302 Found\r\nLocation: http://169.254.169.254/latest/meta-data/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+        );
+        let err = fetch_url(&format!("http://127.0.0.1:{port}/"))
+            .await
+            .expect_err("redirect to link-local metadata must be blocked at hop 2");
+        assert!(err.contains("Blocked"), "unexpected error: {err}");
+    }
 }

@@ -67,7 +67,7 @@ flowchart TD
 | `git_status` | Files | No | Inspects Git status, modified files, staged files, and branch name. |
 | `voice_text_edit` | Voice | No | Voice-driven text manipulation: delete lines, replace text, indent, transform case. |
 | `web_search` | Web | No | Performs real-time web searches via DuckDuckGo API. |
-| `fetch_url` | Web | No | Fetches remote web pages and converts HTML to clean Markdown. |
+| `fetch_url` | Web | No | Fetches remote web pages and converts HTML to clean Markdown. SSRF-hardened: WHATWG-normalized host checks (encoded IPs, userinfo tricks), DNS resolution must not land in private/link-local/CGNAT ranges, redirects are re-validated per hop (max 5), body capped at 2 MB. Loopback stays allowed for local dev servers. |
 | `remember` | Memory | No | Stores a semantic key-value fact into SQLite memory store. |
 | `recall` | Memory | No | Retrieves stored facts from semantic memory by key. |
 | `list_memories` | Memory | No | Lists all semantic memories recorded across sessions. |
