@@ -57,6 +57,23 @@ pub fn save_memories(map: &HashMap<String, String>) -> Result<(), String> {
 }
 
 pub fn remember(key: &str, value: &str) -> Result<String, String> {
+    // Bound stored facts: keys/values come from model output and spoken
+    // dictation; unbounded values bloat the DB/file and every later
+    // list_memories payload.
+    const MAX_KEY_CHARS: usize = 256;
+    const MAX_VALUE_CHARS: usize = 10_000;
+    if key.trim().is_empty() {
+        return Err("Memory key must not be empty".to_string());
+    }
+    if key.chars().count() > MAX_KEY_CHARS {
+        return Err(format!("Memory key too long (max {MAX_KEY_CHARS} chars)"));
+    }
+    if value.chars().count() > MAX_VALUE_CHARS {
+        return Err(format!(
+            "Memory value too long ({} chars, max {MAX_VALUE_CHARS})",
+            value.chars().count()
+        ));
+    }
     if let Some(db) = Database::shared() {
         let _ = db.set_memory(key, value);
     }

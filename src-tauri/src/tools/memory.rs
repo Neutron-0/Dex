@@ -63,7 +63,22 @@ impl Tool for ListMemoriesTool {
     fn input_schema(&self) -> serde_json::Value { json!({ "type": "object", "properties": {} }) }
     async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let mems = memory::list_memories();
-        let summary = format!("Long-term memory ({} items):\n{}", mems.len(), mems.iter().map(|(k, v)| format!("- {k}: {v}")).collect::<Vec<_>>().join("\n"));
-        Ok(ToolOutput::with_data(summary, serde_json::to_value(&mems).unwrap_or_default()))
+        // Bound the payload: listing every fact unbounded would flood the
+        // observation on a long-lived install.
+        const MAX_LISTED: usize = 200;
+        let total = mems.len();
+        let shown: Vec<_> = mems.iter().take(MAX_LISTED).collect();
+        let summary = format!(
+            "Long-term memory ({} items{}):\n{}",
+            total,
+            if total > MAX_LISTED {
+                format!(", showing first {MAX_LISTED}")
+            } else {
+                String::new()
+            },
+            shown.iter().map(|(k, v)| format!("- {k}: {v}")).collect::<Vec<_>>().join("\n")
+        );
+        let capped: Vec<_> = mems.into_iter().take(MAX_LISTED).collect();
+        Ok(ToolOutput::with_data(summary, serde_json::to_value(&capped).unwrap_or_default()))
     }
 }
