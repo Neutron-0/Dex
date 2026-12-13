@@ -146,10 +146,8 @@ impl VlmPerceptionEngine {
                     let conf = v.get("confidence").and_then(|c| c.as_f64()).unwrap_or(0.0) as f32;
                     if v.get("found").and_then(|f| f.as_bool()).unwrap_or(false)
                         && conf >= MIN_VLM_CONFIDENCE
-                        && coords.0.is_some()
-                        && coords.1.is_some()
                     {
-                        let (raw_x, raw_y) = (coords.0.unwrap(), coords.1.unwrap());
+                      if let (Some(raw_x), Some(raw_y)) = coords {
                         let norm_x = raw_x.clamp(0.0, 1000.0);
                         let norm_y = raw_y.clamp(0.0, 1000.0);
 
@@ -165,6 +163,7 @@ impl VlmPerceptionEngine {
                             height: 30,
                             source: GroundingSource::CloudVisionModel,
                         });
+                      }
                     }
                 }
             }

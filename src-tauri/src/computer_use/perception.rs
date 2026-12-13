@@ -353,16 +353,17 @@ impl UnifiedPerceptionEngine {
                     best = Some((score, el));
                     tied_labels.clear();
                 }
-                Some((bs, bel)) if score == bs && score >= MIN_NAME_MATCH_SCORE => {
-                    if (el.center_x, el.center_y) != (bel.center_x, bel.center_y) {
-                        tied_labels.push(el.name.clone());
-                    }
+                Some((bs, bel))
+                    if score == bs
+                        && score >= MIN_NAME_MATCH_SCORE
+                        && (el.center_x, el.center_y) != (bel.center_x, bel.center_y) =>
+                {
+                    tied_labels.push(el.name.clone());
                 }
                 _ => {}
             }
         }
-        if let Some((score, el)) = best {
-            if score >= MIN_NAME_MATCH_SCORE {
+        if let Some((score, el)) = best.filter(|(score, _)| *score >= MIN_NAME_MATCH_SCORE) {
             if !tied_labels.is_empty() {
                 let this_label = if el.name.is_empty() { el.role.clone() } else { el.name.clone() };
                 return Err(format!(
@@ -382,7 +383,6 @@ impl UnifiedPerceptionEngine {
                 selector: el.selector.clone(),
                 som_number: el.som_number,
             });
-            }
         }
 
         // 2. Fallback to VlmPerceptionEngine (UIA -> SOM -> VLM)

@@ -296,8 +296,7 @@ pub fn type_text(text: &str) -> Result<(), String> {
         return Err("type_text requires non-empty text".to_string());
     }
     let total_units = text.encode_utf16().count();
-    let mut sent = 0usize;
-    for c in text.encode_utf16() {
+    for (sent, c) in text.encode_utf16().enumerate() {
         let mut input = INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {
@@ -319,7 +318,6 @@ pub fn type_text(text: &str) -> Result<(), String> {
                     "SendInput failed while typing (sent {sent}/{total_units} UTF-16 units); target may be elevated, locked, or hung"
                 ));
             }
-            sent += 1;
         }
     }
     Ok(())
