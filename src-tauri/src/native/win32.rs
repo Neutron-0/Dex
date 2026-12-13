@@ -424,6 +424,13 @@ pub fn type_text(text: &str) -> Result<(), String> {
     }
     let total_units = text.encode_utf16().count();
     for (sent, c) in text.encode_utf16().enumerate() {
+        // Long payloads take seconds to minutes; Stop/Esc must interrupt
+        // mid-typing instead of only at the next step boundary.
+        if crate::cancel::cancelled() {
+            return Err(format!(
+                "Typing cancelled by user after {sent}/{total_units} UTF-16 units"
+            ));
+        }
         let mut input = INPUT {
             r#type: INPUT_KEYBOARD,
             Anonymous: INPUT_0 {

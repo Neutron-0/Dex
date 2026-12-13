@@ -3,6 +3,7 @@
 pub mod activity;
 pub mod agents;
 pub mod attention;
+pub mod cancel;
 pub mod collaboration;
 pub mod commands;
 pub mod computer_use;

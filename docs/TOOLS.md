@@ -95,6 +95,24 @@ to redirect input silently.
 
 ---
 
+## 2c. Cooperative Cancellation (Stop/Esc mid-dispatch)
+
+`cancel_execution` now trips a per-execution `CancellationToken` before the
+status flip. The token is bound to the spawned run task (`crate::cancel::scope`),
+so *nested tool code* can observe it without changing the `Tool::execute`
+signature:
+
+- `win32::type_text` and the `computer` tool's typing loop abort between
+  keystrokes with `Typing cancelled by user after N/M units` (partial input is
+  reported, not hidden).
+- `ComputerUseEngine` aborts its retry loop and post-action verification polls,
+  and `WaitForState` aborts its polling loop.
+- Tokens are removed when the run task exits, so repeated runs cannot see a
+  stale cancelled flag. Outside an execution task (local bridge, voice skill)
+  `cancel::check()` is a no-op.
+
+---
+
 ## 3. How to Create a New Native Tool (Step-by-Step)
 
 ```mermaid

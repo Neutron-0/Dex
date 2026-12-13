@@ -380,6 +380,45 @@ fn computer_use_alias_cannot_weaken_tiers() {
     assert_eq!(tier, AutonomyTier::Tier1ReversibleInteraction);
 }
 
+#[tokio::test]
+async fn cancelled_token_aborts_inflight_wait_without_actuating() {
+    use dex_lib::cancel::{scope, CancellationToken};
+    use dex_lib::computer_use::{
+        ActionPrimitive, ActionRequest, ComputerUseEngine, VerificationSpec,
+    };
+
+    let engine = ComputerUseEngine::new();
+    let token = CancellationToken::new();
+    token.cancel();
+
+    let req = ActionRequest {
+        task_id: "cancel_test".to_string(),
+        step_id: "wait".to_string(),
+        primitive: ActionPrimitive::WaitForState {
+            target_or_title: "window-that-never-appears-xyz".to_string(),
+            timeout_ms: 5_000,
+        },
+        verify: VerificationSpec::None,
+        max_retries: 0,
+        observation_ttl_ms: 5_000,
+    };
+
+    let started = std::time::Instant::now();
+    let outcome = scope(token, engine.execute_action(req, None)).await;
+    let elapsed = started.elapsed();
+
+    assert!(!outcome.success, "cancelled action must not report success");
+    assert!(
+        elapsed < std::time::Duration::from_secs(4),
+        "cancelled action should abort promptly, not wait out the 5s timeout (took {elapsed:?})"
+    );
+    let reason = outcome.trace.failure_reason.clone().unwrap_or_default();
+    assert!(
+        reason.to_lowercase().contains("cancel"),
+        "failure reason must name cancellation: {reason}"
+    );
+}
+
 #[test]
 fn foreground_binding_refuses_drifted_or_forged_windows() {
     use dex_lib::native::win32;

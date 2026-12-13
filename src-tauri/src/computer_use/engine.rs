@@ -181,6 +181,11 @@ impl ComputerUseEngine {
         let mut last_error: Option<String> = None;
 
         for attempt in 0..=req.max_retries {
+            // Stop/Esc trips the execution's token; abort before re-actuating.
+            if crate::cancel::cancelled() {
+                last_error = Some(crate::cancel::CANCELLED_MESSAGE.to_string());
+                break;
+            }
             if attempt > 0 {
                 recovery_attempts += 1;
                 // RECOVER: collect fresh observation before retrying
@@ -225,6 +230,10 @@ impl ComputerUseEngine {
             };
             let (mut verified, mut detail) = (false, String::new());
             for settle_ms in verify_deadline_polls.iter() {
+                if crate::cancel::cancelled() {
+                    detail = crate::cancel::CANCELLED_MESSAGE.to_string();
+                    break;
+                }
                 tokio::time::sleep(Duration::from_millis(*settle_ms)).await;
                 let (v, d) = self.verify_postcondition(&req.verify, &obs).await;
                 verified = v;
@@ -534,6 +543,7 @@ impl ComputerUseEngine {
                 let deadline = Instant::now() + Duration::from_millis(capped_ms);
                 let needle = target_or_title.to_ascii_lowercase();
                 while Instant::now() < deadline {
+                    crate::cancel::check()?;
                     let current = self.perception.observe(false).await;
                     if current.active_title.to_ascii_lowercase().contains(&needle)
                         || current

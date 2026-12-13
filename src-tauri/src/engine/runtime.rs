@@ -13,6 +13,7 @@ use super::executor::Executor;
 use super::llm::LlmClient;
 use super::planner::Planner;
 use super::state::{Execution, ExecutionStatus, ExecutionSummary, StepStatus};
+use crate::cancel::CancellationToken;
 use crate::storage::Database;
 use crate::tools::{create_default_tool_registry, ToolRegistry};
 
@@ -25,6 +26,9 @@ pub struct ExecutionRuntime {
     event_tx: broadcast::Sender<ExecutionEvent>,
     db: Option<Arc<Database>>,
     offline_only: bool,
+    /// Per-execution cooperative cancel flags, shared with the spawned run
+    /// task so in-flight tools can abort mid-dispatch (not just between steps).
+    cancel_tokens: Arc<std::sync::Mutex<HashMap<String, CancellationToken>>>,
 }
 
 impl ExecutionRuntime {
@@ -47,6 +51,7 @@ impl ExecutionRuntime {
             event_tx,
             db,
             offline_only: false,
+            cancel_tokens: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -63,6 +68,7 @@ impl ExecutionRuntime {
             event_tx,
             db,
             offline_only: false,
+            cancel_tokens: Arc::new(std::sync::Mutex::new(HashMap::new())),
         }
     }
 
@@ -117,12 +123,30 @@ impl ExecutionRuntime {
             active.insert(execution_id.clone(), execution);
         }
 
-        // Spawn background task to run the execution
+        // Spawn background task to run the execution. The cancellation token
+        // is bound to this task so in-flight tools can abort mid-dispatch.
         let runtime_cloned = self.clone();
         let exec_id_cloned = execution_id.clone();
         let goal_cloned = goal.clone();
+        let token = CancellationToken::new();
+        {
+            let mut tokens = self
+                .cancel_tokens
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            tokens.insert(execution_id.clone(), token.clone());
+        }
         tokio::spawn(async move {
-            runtime_cloned.run_execution(exec_id_cloned, goal_cloned).await;
+            crate::cancel::scope(
+                token,
+                runtime_cloned.run_execution(exec_id_cloned.clone(), goal_cloned),
+            )
+            .await;
+            let mut tokens = runtime_cloned
+                .cancel_tokens
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            tokens.remove(&exec_id_cloned);
         });
 
         Ok(execution_id)
@@ -684,6 +708,19 @@ impl ExecutionRuntime {
 
     /// Cancel a running execution.
     pub async fn cancel_execution(&self, execution_id: &str) -> Result<(), String> {
+        // Trip the cooperative token first: an in-flight tool (long typing,
+        // polling wait) must stop even though the status flip below is only
+        // observed at the next step boundary.
+        let token = {
+            let tokens = self
+                .cancel_tokens
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            tokens.get(execution_id).cloned()
+        };
+        if let Some(token) = token {
+            token.cancel();
+        }
         let mut active = self.active_executions.write().await;
         if let Some(exec) = active.get_mut(execution_id) {
             // Terminal states are final: cancelling a completed/failed
@@ -797,6 +834,7 @@ impl Clone for ExecutionRuntime {
             event_tx: self.event_tx.clone(),
             db: self.db.clone(),
             offline_only: self.offline_only,
+            cancel_tokens: self.cancel_tokens.clone(),
         }
     }
 }

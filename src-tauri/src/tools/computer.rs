@@ -488,7 +488,12 @@ impl Tool for ComputerTool {
 
                 // Send unicode keystrokes
                 unsafe {
-                    for ch in text.encode_utf16() {
+                    for (sent, ch) in text.encode_utf16().enumerate() {
+                        if crate::cancel::cancelled() {
+                            return Err(ToolError::ExecutionFailed(format!(
+                                "Typing cancelled by user after {sent} of {char_count} characters"
+                            )));
+                        }
                         let input_down = INPUT {
                             r#type: INPUT_KEYBOARD,
                             Anonymous: INPUT_0 {
