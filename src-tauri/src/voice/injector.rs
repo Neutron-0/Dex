@@ -68,9 +68,16 @@ impl TextInjector {
                 },
             };
             unsafe {
-                let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                // Verify insertion: silently dropping keystrokes would
+                // corrupt dictated text without any signal to the caller.
+                let pressed = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
                 input.Anonymous.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-                let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                let released = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                if pressed != 1 || released != 1 {
+                    return Err(format!(
+                        "SendInput keystroke partially inserted (down={pressed}, up={released}); target may be elevated or hung"
+                    ));
+                }
             }
         }
         Ok(())
@@ -143,17 +150,27 @@ impl TextInjector {
                 },
             ];
 
-            SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            let inserted = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+
+            // 3. Grace delay to allow target application to process paste message
+            std::thread::sleep(Duration::from_millis(self.restore_grace_ms));
+
+            // 4. Restore the original clipboard ONLY if it still holds our
+            // injected text. Unconditional restore would clobber anything
+            // the user copied during the grace window (same guard the
+            // multi-app orchestrator uses).
+            if let Some(prev) = previous_text {
+                if clipboard.get_text().ok().as_deref() == Some(text) {
+                    let _ = clipboard.set_text(prev);
+                }
+            }
+
+            if inserted != 4 {
+                return Err(format!(
+                    "SendInput inserted {inserted}/4 paste events; target may be elevated or hung"
+                ));
+            }
+            Ok(())
         }
-
-        // 3. Grace delay to allow target application to process paste message
-        std::thread::sleep(Duration::from_millis(self.restore_grace_ms));
-
-        // 4. Restore original clipboard content if available
-        if let Some(prev) = previous_text {
-            let _ = clipboard.set_text(prev);
-        }
-
-        Ok(())
     }
 }
