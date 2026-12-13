@@ -196,6 +196,15 @@ pub async fn delete_user_data(
     for name in ["dictionary.json", "timeline.json", "personalization.json"] {
         let _ = std::fs::remove_file(data_dir.join(name));
     }
+    // Semantic-memory JSON mirror lives under config_dir/dex-pet (see
+    // native::memory::get_memory_file_path) — without removing it, the
+    // DB-empty fallback in load_memories would resurrect every memory
+    // right after a wipe.
+    if let Some(memory_file) = dirs::config_dir()
+        .map(|d| d.join("dex-pet").join("memory.json"))
+    {
+        let _ = std::fs::remove_file(memory_file);
+    }
     if include_settings {
         let _ = std::fs::remove_file(data_dir.join("privacy.json"));
     }
