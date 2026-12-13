@@ -102,6 +102,12 @@ fn required_scope(method: &str, path: &str) -> BridgeScope {
     }
 }
 
+/// Maximum concurrent bridge connections. The accept loop spawns a task
+/// per connection (each can buffer up to the 512KB request cap); without a
+/// bound, any local process could exhaust memory/FDs with a flood of
+/// slow-loris sockets that never complete a request.
+const MAX_BRIDGE_CONNECTIONS: usize = 32;
+
 #[derive(Debug, Clone)]
 pub struct BridgeTokens {
     pub full: String,
@@ -249,6 +255,9 @@ impl LocalBridgeServer {
                         }
                     };
 
+                    let conn_semaphore =
+                        Arc::new(tokio::sync::Semaphore::new(MAX_BRIDGE_CONNECTIONS));
+
                     loop {
                         // Survive transient accept errors: previously the
                         // `while let Ok(...)` loop exited permanently on the
@@ -261,6 +270,15 @@ impl LocalBridgeServer {
                                 continue;
                             }
                         };
+                        // Connection cap: drop (close) sockets beyond the
+                        // limit instead of spawning unbounded tasks.
+                        let permit = match conn_semaphore.clone().try_acquire_owned() {
+                            Ok(p) => p,
+                            Err(_) => {
+                                log::warn!(target: "bridge", "connection cap ({MAX_BRIDGE_CONNECTIONS}) reached; dropping connection");
+                                continue;
+                            }
+                        };
                         let runtime = self.runtime.clone();
                         // Snapshot tokens per connection so generated/
                         // revoked scoped tokens apply without a restart.
@@ -269,6 +287,7 @@ impl LocalBridgeServer {
                             .unwrap_or_else(|poisoned| poisoned.into_inner())
                             .clone();
                         tokio::spawn(async move {
+                            let _permit = permit;
                             let mut req_bytes = Vec::new();
                             let mut temp_buf = [0u8; 4096];
                             let mut content_length: Option<usize> = None;

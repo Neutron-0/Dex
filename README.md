@@ -1706,7 +1706,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
-| `lib.rs` (inline) | 20 | Agent loop parsing, router classification, skill init, code patching, voice commands, VAD, win32 |
+| `src-tauri/src/**` (lib unit tests) | 88 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, ConPTY caps |
 | `activity_tests` | 5 | Activity normalization, dedup, bounded timeline, attention modes |
 | `agent_tests` | 7 | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking |
 | `browser_bridge_tests` | 4 | Chrome native messaging, DOM lifecycle, tabs |
@@ -1715,7 +1715,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | `developer_tools_tests` | 6 | Terminal exec, code edit, patch apply, git status |
 | `e2e_integration_tests` | 4 | Voice→activity→proactive pipeline, context casing, privacy lockdown, model switching |
 | `engine_tests` | 2 | Runtime execution, tool registry |
-| `model_tests` | 6 | Model catalog, status, download, activation, warmup, continuous listening |
+| `model_tests` | 5 | Model catalog, status, download, activation, warmup, continuous listening |
 | `privacy_tests` | 12 | PrivacyGate, secret redaction, egress policy, feature flags, onboarding |
 | `proactive_tests` | 5 | Suggestion generation, cooldown, DND suppression, pet mood, dismissal |
 | `skills_tests` | 5 | Preset init, phrase matching, custom learning, dual-model switching, Whisper enforcement |
@@ -1725,7 +1725,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | `uia_som_tools_tests` | 4 | SOM lifecycle, UIA inspection, snap/hardware tools, voice text edit |
 | `vlm_perception_tests` | 2 | VLM grounding lifecycle, VLM tools |
 | `voice_assistant_tests` | 14 | Deterministic routing (open/close/stats/screenshot/SOM/media/scroll/hotkey), compound fallback, meta-questions, performance benchmark, model routing |
-| `voice_tests` | 7 | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state |
+| `voice_tests` | 8 | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state |
 | `wakeword_aec_tests` | 4 | AEC subtraction, wake word detection, barge-in, follow-up timeout |
 
 ---
