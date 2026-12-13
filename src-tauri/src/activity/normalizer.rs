@@ -11,6 +11,16 @@ pub struct ActivityNormalizer;
 impl ActivityNormalizer {
     /// Normalize an ExecutionEvent into an ActivityItem if it represents a meaningful user milestone.
     pub fn normalize_execution_event(event: &ExecutionEvent) -> Option<ActivityItem> {
+        let mut item = Self::normalize_inner(event)?;
+        // Bound persisted/emitted text: goals, final answers, and tool
+        // observations can be arbitrarily long, and the timeline store
+        // persists every item to disk (500 retained).
+        item.title = crate::utils::truncate_str(&item.title, 200).to_string();
+        item.summary = crate::utils::truncate_str(&item.summary, 500).to_string();
+        Some(item)
+    }
+
+    fn normalize_inner(event: &ExecutionEvent) -> Option<ActivityItem> {
         match event {
             ExecutionEvent::ExecutionStarted {
                 execution_id,
@@ -171,7 +181,11 @@ impl ActivityNormalizer {
     fn is_milestone_tool(tool_name: &str) -> bool {
         matches!(
             tool_name,
-            "take_screenshot" | "write_file" | "focus_window" | "remember"
+            "take_screenshot"
+                | "take_region_screenshot"
+                | "write_file"
+                | "focus_window"
+                | "remember"
         )
     }
 }
