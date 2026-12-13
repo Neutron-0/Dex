@@ -16,7 +16,7 @@ interface ExecutionStoreState {
   error: string | null;
   
   // Actions
-  startExecution: (goal: string) => Promise<string>;
+  startExecution: (goal: string, dryRun?: boolean) => Promise<string>;
   cancelExecution: () => Promise<void>;
   pauseExecution: () => Promise<void>;
   resumeExecution: () => Promise<void>;
@@ -32,7 +32,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
   isExecuting: false,
   error: null,
 
-  startExecution: async (goal: string) => {
+  startExecution: async (goal: string, dryRun = false) => {
     // Single-flight: voice/chat/widget paths must not spawn competing
     // executions whose terminal events clobber each other's UI state.
     // (Thrown before any state mutation so a running execution is untouched.)
@@ -41,7 +41,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
     }
     try {
       set({ status: 'received', isExecuting: true });
-      const executionId = await tauriService.startExecution(goal);
+      const executionId = await tauriService.startExecution(goal, dryRun);
       set((_state) => ({
         currentExecution: {
           id: executionId,
@@ -51,6 +51,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
           status: 'received',
           plan_history: [],
           steps: [],
+          dry_run: dryRun,
         },
       }));
 

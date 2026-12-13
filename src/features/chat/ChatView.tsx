@@ -33,6 +33,7 @@ export const ChatView: React.FC = () => {
   const { startExecution, isExecuting, status: execStatus, pauseExecution, resumeExecution, cancelExecution } =
     useExecutionStore();
   const [activeSpeakingId, setActiveSpeakingId] = useState<string | null>(null);
+  const [dryRun, setDryRun] = useState(false);
   const {
     state: voiceState,
     sessionType,
@@ -70,13 +71,13 @@ export const ChatView: React.FC = () => {
     // 1. Add user message to chat transcript
     addMessage({
       role: 'user',
-      content: prompt,
+      content: dryRun ? `[Dry run] ${prompt}` : prompt,
     });
     setInputValue('');
 
     // 2. Trigger Authoritative Rust Execution Engine
     try {
-      await startExecution(prompt);
+      await startExecution(prompt, dryRun);
     } catch (err: any) {
       addMessage({
         role: 'system',
@@ -365,6 +366,22 @@ export const ChatView: React.FC = () => {
             title={isDictationActive ? 'Stop dictation' : 'Start Universal Dictation (F8)'}
           >
             {isDictationActive ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+          </button>
+
+          {/* Dry-run toggle: preview the plan (would-be tools/args/targets)
+              without actuating anything. */}
+          <button
+            type="button"
+            onClick={() => setDryRun((prev) => !prev)}
+            aria-pressed={dryRun}
+            title="Dry run: show the plan and would-be actions without executing anything"
+            className={`px-2.5 py-2.5 rounded-xl border text-[11px] font-semibold transition-all shrink-0 ${
+              dryRun
+                ? 'bg-amber-600/25 text-amber-300 border-amber-500/50'
+                : 'bg-[#181928] hover:bg-[#23263b] text-gray-400 hover:text-amber-300 border-[#2c2f48]'
+            }`}
+          >
+            Dry run
           </button>
 
           <button

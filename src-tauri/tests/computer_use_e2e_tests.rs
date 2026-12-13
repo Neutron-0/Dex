@@ -391,3 +391,68 @@ fn strict_input_parsers_reject_garbage_without_sending() {
     assert!(dex_lib::native::win32::scroll_mouse(100_000).is_err());
     assert!(dex_lib::native::win32::type_text("").is_err());
 }
+
+#[tokio::test]
+async fn dry_run_previews_plan_without_dispatching() {
+    use dex_lib::engine::{ExecutionStatus, StepStatus};
+
+    async fn wait_completed(
+        runtime: &ExecutionRuntime,
+        id: &str,
+    ) -> dex_lib::engine::Execution {
+        for _ in 0..150 {
+            let exec = runtime.get_execution(id).await.expect("execution exists");
+            if matches!(
+                exec.status,
+                ExecutionStatus::Completed
+                    | ExecutionStatus::Failed
+                    | ExecutionStatus::Cancelled
+            ) {
+                return exec;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        }
+        panic!("dry-run execution did not terminate");
+    }
+
+    let runtime = ExecutionRuntime::new_offline_in_memory();
+
+    // Tier1 friendly launch: previewed, never dispatched.
+    let id = runtime
+        .start_execution_with_options("launch notepad".to_string(), true)
+        .await
+        .unwrap();
+    let exec = wait_completed(&runtime, &id).await;
+    assert!(exec.dry_run);
+    assert_eq!(exec.status, ExecutionStatus::Completed);
+    assert!(!exec.steps.is_empty());
+    for step in &exec.steps {
+        assert_eq!(step.status, StepStatus::Success, "step: {:?}", step.intent);
+        let obs = step.observation_summary.clone().unwrap_or_default();
+        assert!(obs.contains("DRY RUN"), "observation missing dry-run marker: {obs}");
+    }
+    assert!(
+        exec.steps
+            .iter()
+            .any(|s| s.observation_summary.as_deref().unwrap_or("").contains("launch_app")),
+        "preview should name the would-be tool"
+    );
+    let answer = exec.final_answer.clone().unwrap_or_default();
+    assert!(answer.starts_with("[Dry run"), "final answer should be marked: {answer}");
+
+    // Tier3 path launch (approval-tier): dry-run previews instead of parking
+    // in WaitingApproval forever or — worse — dispatching.
+    let id2 = runtime
+        .start_execution_with_options(
+            r"launch C:\Windows\System32\cmd.exe".to_string(),
+            true,
+        )
+        .await
+        .unwrap();
+    let exec2 = wait_completed(&runtime, &id2).await;
+    assert_eq!(exec2.status, ExecutionStatus::Completed);
+    assert!(
+        exec2.steps.iter().all(|s| s.status == StepStatus::Success),
+        "approval-tier steps must simulate to Success in dry-run"
+    );
+}

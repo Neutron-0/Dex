@@ -266,6 +266,7 @@ impl Database {
                 duration_ms: duration_i64.map(|d| d as u64),
                 step_count: step_count_i64 as usize,
                 has_error: has_error_i32 != 0,
+                dry_run: false, // not persisted in history rows (pre-dry-run schema)
             })
         }).map_err(|e| format!("Failed to query execution history: {e}"))?;
 

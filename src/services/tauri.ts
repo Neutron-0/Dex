@@ -9,8 +9,10 @@ export { isTauri };
 
 export const tauriService = {
   // Execution Commands
-  async startExecution(goal: string): Promise<string> {
-    return safeInvoke<string>('start_execution', { goal });
+  async startExecution(goal: string, dryRun = false): Promise<string> {
+    return dryRun
+      ? safeInvoke<string>('start_execution_dry_run', { goal })
+      : safeInvoke<string>('start_execution', { goal });
   },
 
   async cancelExecution(executionId: string): Promise<void> {

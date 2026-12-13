@@ -457,16 +457,19 @@ async fn handle_request(
 
         ("POST", "/api/goal") => {
             let goal = body_json.get("goal").and_then(|v| v.as_str()).unwrap_or("");
+            // Optional dry-run preview: plan + simulate without actuating.
+            let dry_run = body_json.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
             if goal.is_empty() {
                 ("400 Bad Request", json!({"error": "Missing 'goal' in request body"}).to_string())
             } else {
-                match runtime.start_execution(goal.to_string()).await {
+                match runtime.start_execution_with_options(goal.to_string(), dry_run).await {
                     Ok(execution_id) => (
                         "200 OK",
                         json!({
                             "execution_id": execution_id,
                             "status": "started",
-                            "goal": goal
+                            "goal": goal,
+                            "dry_run": dry_run
                         }).to_string(),
                     ),
                     Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),

@@ -440,6 +440,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::execution::start_execution,
+            commands::execution::start_execution_dry_run,
             commands::execution::cancel_execution,
             commands::execution::pause_execution,
             commands::execution::resume_execution,

@@ -154,6 +154,10 @@ pub struct Execution {
     /// Final natural language synthesis / result
     pub final_answer: Option<String>,
     pub error: Option<String>,
+    /// Dry-run preview: plan and simulate every step without dispatching
+    /// any tool. Nothing actuates; step observations describe what would run.
+    #[serde(default)]
+    pub dry_run: bool,
     /// In-memory cache of large payloads (e.g. screenshots, full web dumps)
     #[serde(skip)]
     pub payload_store: HashMap<String, serde_json::Value>,
@@ -174,6 +178,7 @@ impl Execution {
             active_step_id: None,
             final_answer: None,
             error: None,
+            dry_run: false,
             payload_store: HashMap::new(),
         }
     }
@@ -205,4 +210,6 @@ pub struct ExecutionSummary {
     pub duration_ms: Option<u64>,
     pub step_count: usize,
     pub has_error: bool,
+    #[serde(default)]
+    pub dry_run: bool,
 }

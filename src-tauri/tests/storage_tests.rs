@@ -33,6 +33,7 @@ fn test_execution_history_persistence() {
         duration_ms: Some(250),
         step_count: 2,
         has_error: false,
+        dry_run: false,
     };
 
     let summary2 = ExecutionSummary {
@@ -43,6 +44,7 @@ fn test_execution_history_persistence() {
         duration_ms: Some(120),
         step_count: 1,
         has_error: true,
+        dry_run: true,
     };
 
     db.save_execution(&summary1, Some("CPU: 15%")).expect("Save exec 1 failed");

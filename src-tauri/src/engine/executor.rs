@@ -231,4 +231,83 @@ impl Executor {
             Ok(summary)
         }
     }
+
+    /// Dry-run simulation of one step: emits the same started/completed
+    /// event shape as real execution and records a would-be-action summary,
+    /// but never touches a tool. Deliberately takes no `ToolRegistry`
+    /// parameter so dispatch is structurally impossible on this path.
+    pub fn simulate_step(
+        &self,
+        execution: &mut Execution,
+        step_idx: usize,
+        event_tx: &Sender<ExecutionEvent>,
+    ) -> Result<String, String> {
+        let (step_id, step_number, intent, tool_name, args_preview) = {
+            let step = execution
+                .steps
+                .get(step_idx)
+                .ok_or_else(|| "Invalid step index".to_string())?;
+            let raw_args = step
+                .tool_arguments
+                .clone()
+                .map(|v| v.to_string())
+                .unwrap_or_else(|| "{}".to_string());
+            // Preview only: sanitize secrets and bound the length so the
+            // dry-run transcript cannot leak full credential payloads.
+            let sanitized = crate::privacy::PrivacyGate::shared().sanitize_text(&raw_args);
+            let preview: String = sanitized.chars().take(300).collect();
+            (
+                step.id.clone(),
+                step.step_number,
+                step.intent.clone(),
+                step.tool_name.clone(),
+                preview,
+            )
+        };
+
+        let start_time = chrono::Utc::now().timestamp_millis() as u64;
+        let _ = event_tx.send(ExecutionEvent::StepStarted {
+            execution_id: execution.id.clone(),
+            step_id: step_id.clone(),
+            step_number,
+            tool_name: tool_name.clone(),
+            intent: intent.clone(),
+            timestamp_ms: start_time,
+        });
+
+        if let Some(tool_id) = &tool_name {
+            let _ = event_tx.send(ExecutionEvent::ToolCalled {
+                execution_id: execution.id.clone(),
+                step_id: step_id.clone(),
+                tool_name: tool_id.clone(),
+                args_summary: args_preview.clone(),
+                timestamp_ms: start_time,
+            });
+        }
+
+        let summary = match &tool_name {
+            Some(tool_id) => format!(
+                "DRY RUN — would execute {} with args {} (intent: {})",
+                tool_id, args_preview, intent
+            ),
+            None => format!("DRY RUN — reasoning step, no tool would run (intent: {intent})"),
+        };
+
+        let end_time = chrono::Utc::now().timestamp_millis() as u64;
+        if let Some(step) = execution.steps.get_mut(step_idx) {
+            step.started_at_ms = Some(start_time);
+            step.completed_at_ms = Some(end_time);
+            step.status = StepStatus::Success;
+            step.observation_summary = Some(summary.clone());
+        }
+        let _ = event_tx.send(ExecutionEvent::StepCompleted {
+            execution_id: execution.id.clone(),
+            step_id,
+            step_number,
+            observation_summary: Some(summary.clone()),
+            timestamp_ms: end_time,
+        });
+        sync_plan_step(execution, step_idx);
+        Ok(summary)
+    }
 }

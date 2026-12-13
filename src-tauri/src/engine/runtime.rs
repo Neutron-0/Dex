@@ -87,8 +87,21 @@ impl ExecutionRuntime {
 
     /// Start a new autonomous execution run for a goal.
     pub async fn start_execution(&self, goal: String) -> Result<String, String> {
+        self.start_execution_with_options(goal, false).await
+    }
+
+    /// Start an execution, optionally as a dry run: the plan is built and
+    /// every step is simulated (would-be tool, args preview, intent) without
+    /// dispatching anything. Approval parking is skipped in dry-run because
+    /// nothing actuates — the preview itself is the decision surface.
+    pub async fn start_execution_with_options(
+        &self,
+        goal: String,
+        dry_run: bool,
+    ) -> Result<String, String> {
         let execution_id = uuid::Uuid::new_v4().to_string();
-        let execution = Execution::new(execution_id.clone(), goal.clone());
+        let mut execution = Execution::new(execution_id.clone(), goal.clone());
+        execution.dry_run = dry_run;
         let start_time = execution.created_at_ms;
 
         // 1. Emit ExecutionStarted
@@ -120,7 +133,13 @@ impl ExecutionRuntime {
     async fn run_execution(&self, execution_id: String, goal: String) {
         let llm = LlmClient::from_settings();
         let gate = crate::privacy::PrivacyGate::shared();
-        let can_use_llm = !self.offline_only && llm.can_dispatch(gate);
+        // Dry runs always take the planned path: the ReAct loop actuates
+        // inline per turn and cannot preview without dispatching.
+        let dry_run = {
+            let active = self.active_executions.read().await;
+            active.get(&execution_id).map(|e| e.dry_run).unwrap_or(false)
+        };
+        let can_use_llm = !dry_run && !self.offline_only && llm.can_dispatch(gate);
 
         if can_use_llm {
             let agent_loop = AgentTurnLoop::new(
@@ -190,6 +209,7 @@ impl ExecutionRuntime {
                     duration_ms: Some(duration_ms),
                     step_count: exec.steps.len(),
                     has_error: exec.error.is_some(),
+                    dry_run: exec.dry_run,
                 };
 
                 if let Some(d) = &self.db {
@@ -242,6 +262,7 @@ impl ExecutionRuntime {
 
         enum Gate {
             Run(Box<Execution>, usize),
+            Simulate(Box<Execution>, usize),
             ParkedApproval,
             ParkedPaused,
             Advance,
@@ -266,6 +287,12 @@ impl ExecutionRuntime {
                     Gate::Done
                 } else {
                     match exec.steps[step_idx].status {
+                        StepStatus::WaitingApproval if exec.dry_run => {
+                            // Dry run: preview instead of parking for approval.
+                            exec.status = ExecutionStatus::Executing;
+                            exec.active_step_id = Some(exec.steps[step_idx].id.clone());
+                            Gate::Simulate(Box::new(exec.clone()), step_idx)
+                        }
                         StepStatus::WaitingApproval => {
                             let already_waiting =
                                 exec.status == ExecutionStatus::WaitingApproval;
@@ -314,6 +341,10 @@ impl ExecutionRuntime {
                                 );
                                 step_idx += 1;
                                 Gate::Advance
+                            } else if exec.dry_run {
+                                exec.status = ExecutionStatus::Executing;
+                                exec.active_step_id = Some(exec.steps[step_idx].id.clone());
+                                Gate::Simulate(Box::new(exec.clone()), step_idx)
                             } else {
                                 exec.status = ExecutionStatus::Executing;
                                 exec.active_step_id = Some(exec.steps[step_idx].id.clone());
@@ -363,6 +394,42 @@ impl ExecutionRuntime {
                         tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
                     }
                     continue;
+                }
+                Gate::Simulate(mut work, idx) => {
+                    waiting_since = None;
+                    // simulate_step takes no ToolRegistry by construction:
+                    // dispatch is structurally impossible on this path.
+                    match self.executor.simulate_step(&mut work, idx, &self.event_tx) {
+                        Ok(obs) => {
+                            last_observation = obs;
+                            last_failed = false;
+                            failure_reason = None;
+                            step_idx += 1;
+                        }
+                        Err(err) => {
+                            last_failed = true;
+                            failure_reason = Some(err);
+                            step_idx += 1;
+                        }
+                    }
+                    {
+                        let mut active = self.active_executions.write().await;
+                        if let Some(entry) = active.get_mut(&execution_id) {
+                            let externally_cancelled =
+                                entry.status == ExecutionStatus::Cancelled;
+                            let externally_paused =
+                                entry.status == ExecutionStatus::Paused;
+                            *entry = *work;
+                            if externally_cancelled {
+                                entry.status = ExecutionStatus::Cancelled;
+                            } else if externally_paused {
+                                entry.status = ExecutionStatus::Paused;
+                            }
+                        }
+                    }
+                    if step_idx >= max_steps {
+                        break;
+                    }
                 }
                 Gate::Run(mut work, idx) => {
                     waiting_since = None;
@@ -486,7 +553,7 @@ impl ExecutionRuntime {
                 });
             } else if exec.status != ExecutionStatus::Failed {
                 exec.status = ExecutionStatus::Completed;
-                let final_ans = if !last_observation.is_empty()
+                let base_ans = if !last_observation.is_empty()
                     && !last_observation.starts_with("Completed reasoning for:")
                 {
                     last_observation.clone()
@@ -495,6 +562,11 @@ impl ExecutionRuntime {
                         "Completed task: {}. (Tip: Configure an API key or local model in Settings / Setup Wizard to enable full AI reasoning.)",
                         exec.goal
                     )
+                };
+                let final_ans = if exec.dry_run {
+                    format!("[Dry run — nothing was executed] {base_ans}")
+                } else {
+                    base_ans
                 };
                 exec.final_answer = Some(final_ans.clone());
                 let _ = self.event_tx.send(ExecutionEvent::ExecutionCompleted {
@@ -518,6 +590,7 @@ impl ExecutionRuntime {
                 step_count: exec.steps.len(),
                 has_error: exec.error.is_some()
                     || exec.steps.iter().any(|s| s.status == StepStatus::Failed),
+                dry_run: exec.dry_run,
             };
             let final_answer = exec.final_answer.clone();
             (summary, final_answer)

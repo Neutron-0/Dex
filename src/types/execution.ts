@@ -79,6 +79,8 @@ export interface Execution {
   active_step_id?: string | null;
   final_answer?: string | null;
   error?: string | null;
+  /** Dry-run preview: nothing was dispatched. */
+  dry_run?: boolean;
 }
 
 export interface ExecutionSummary {
@@ -89,6 +91,7 @@ export interface ExecutionSummary {
   duration_ms?: number | null;
   step_count: number;
   has_error: boolean;
+  dry_run?: boolean;
 }
 
 // ─── Discriminated Event Union ───────────────────────────────────

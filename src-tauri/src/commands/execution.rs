@@ -11,6 +11,17 @@ pub async fn start_execution(
     runtime.start_execution(goal).await
 }
 
+/// Dry-run preview: build the plan and simulate every step without
+/// dispatching any tool, so the user/agents can review would-be actions,
+/// targets, and arguments before committing to a real run.
+#[tauri::command]
+pub async fn start_execution_dry_run(
+    goal: String,
+    runtime: State<'_, ExecutionRuntime>,
+) -> Result<String, String> {
+    runtime.start_execution_with_options(goal, true).await
+}
+
 #[tauri::command]
 pub async fn cancel_execution(
     execution_id: String,
