@@ -86,8 +86,9 @@ difference between a comfortable idle footprint and a tight one.
 | WebView2 runtime required | Windows 10/11 only, ~300–400 MB baseline | Accepted; could offer a Tauri "webview fixed version" bundle |
 | Three windows live at startup (`widget`, `main`, `overlay`) | Widget and overlay renderers cost ~40–90 MB each | Dashboard is now lazy; overlay could be created on first computer-use action (est. −60–90 MB idle) |
 | GIF clips | ~5 MB assets, one decodes at a time | Fine; avoid preloading all 19 if memory-critical |
+| Dashboard-show CPU burst | Showing the dashboard (tray/hotkey/second launch) can drive dex.exe to ~2 cores for the first minutes (WebView2 controller + renderer warmup; one thread measured 315 CPU-seconds over 13 h ≈ 0.7% avg), then settles to ~0.1–0.3% idle | Acceptable warmup cost; steady-state idle unaffected. Tracked for a future wry/composition investigation |
 | No response streaming | Long answers appear only when complete | Non-streaming client by design; streaming is the top UX gap |
-| No auto-update / signing / crash reporting | Distribution and support friction | See production checklist |
+| CA signing pending | Releases carry a self-signed test signature until SignPath/Azure activation (SmartScreen may warn); auto-update + crash reporting are implemented | See production checklist |
 | Vision role unassigned | VLM features need a vision-capable model | Assign one when the account catalogue offers it |
 | `panic = "abort"` in release | A panic terminates instead of unwinding | Deliberate size/speed trade-off; crash reporting would cover it |
 
