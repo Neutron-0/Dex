@@ -39,6 +39,7 @@ impl Planner {
                 ("wait_for_screen_change", "Wait until the screen settles (mode=settle, default) or visibly changes (mode=change) instead of a fixed sleep: {\"mode\": optional, \"timeout_ms\": optional, \"stable_ms\": optional}"),
                 ("type_text", "Type simulated text into foreground window: {\"text\": string, \"expected_app\": optional app/window guard}"),
                 ("take_screenshot", "Capture desktop screenshot buffer"),
+                ("take_region_screenshot", "Capture a screenshot of one screen region instead of the whole desktop: {\"x\": int, \"y\": int, \"width\": int, \"height\": int}"),
                 ("read_file", "Read text contents of a file on disk: {\"path\": string}"),
                 ("write_file", "Write text contents to a file on disk: {\"path\": string, \"content\": string}"),
                 ("list_directory", "List files and folders in directory: {\"path\": string}"),

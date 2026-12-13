@@ -55,6 +55,7 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(computer_use::ComputerUseTool::new()));
     reg.register(Arc::new(computer::ComputerTool::new()));
     reg.register(Arc::new(screen::TakeScreenshotTool));
+    reg.register(Arc::new(screen::TakeRegionScreenshotTool));
     reg.register(Arc::new(screen_wait::WaitForScreenChangeTool));
     reg.register(Arc::new(som::ShowSomNumbersTool));
     reg.register(Arc::new(som::ClickSomNumberTool));

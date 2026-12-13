@@ -179,6 +179,7 @@ impl AutonomyPolicy {
             | "list_windows"
             | "active_context"
             | "take_screenshot"
+            | "take_region_screenshot"
             | "show_som_numbers"
             | "find_ui_element"
             | "dump_window_accessibility_tree"

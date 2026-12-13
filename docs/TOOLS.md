@@ -1,7 +1,7 @@
 # DEX — Native Tool System & Developer Guide
 
 > **Specification**: Revision 5.0 (Authoritative Hands-Free Zero-Touch Computing Release)  
-> **Total Built-in Native Tools**: 48 registered (all listed in §2; README has the full ID mapping)
+> **Total Built-in Native Tools**: 49 registered (all listed in §2; README has the full ID mapping)
 > **Tool Interface**: Asynchronous `Tool` Trait (`id`, `name`, `description`, `category`, `input_schema`, `requires_approval`, `execute`)  
 
 ---
@@ -48,6 +48,7 @@ flowchart TD
 | `terminal_read_output` | System | No | Reads recent scrollback lines with ANSI stripping from terminal session. |
 | `terminal_close_session` | System | No | Closes and cleans up an interactive ConPTY terminal session. |
 | `take_screenshot` | Screen | No | Captures a high-resolution PNG screen buffer of the desktop. |
+| `take_region_screenshot` | Screen | No | Captures one virtual-screen region (`x/y/width/height`, negative origins allowed, 64M-pixel cap). Privacy-gated like `take_screenshot`; prefer it when only one window matters. |
 | `show_som_numbers` | Screen | No | Generates sequential Set-of-Mark numbered badges across all UI elements. |
 | `click_som_number` | Screen | No | Clicks a specific Set-of-Mark numbered badge with DPI-normalized coordinates. |
 | `find_ui_element` | Screen | No | Searches Windows UI Automation accessibility tree by name or class name. |

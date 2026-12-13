@@ -412,6 +412,21 @@ fn wait_for_window_tool_is_registered_and_read_only() {
         .evaluate_tool("wait_for_screen_change", &serde_json::json!({ "mode": "change" }));
     assert_eq!(tier, AutonomyTier::Tier0Observation);
     assert!(matches!(decision, AutonomyDecision::AllowAutonomous));
+
+    // Region screenshots are observation-class too (privacy gate still
+    // applies at execute time, like take_screenshot).
+    let region_shot = registry
+        .get("take_region_screenshot")
+        .expect("take_region_screenshot must be registered");
+    assert!(!region_shot.requires_approval(&serde_json::json!({
+        "x": 0, "y": 0, "width": 10, "height": 10
+    })));
+    let (tier, decision) = AutonomyPolicy::current().evaluate_tool(
+        "take_region_screenshot",
+        &serde_json::json!({ "x": 0, "y": 0, "width": 10, "height": 10 }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier0Observation);
+    assert!(matches!(decision, AutonomyDecision::AllowAutonomous));
 }
 
 #[tokio::test]
