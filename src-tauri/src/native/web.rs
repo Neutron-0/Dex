@@ -107,7 +107,7 @@ async fn search_duckduckgo_post(query: &str) -> Result<Vec<SearchResultItem>, St
         .await
         .map_err(|e| format!("Request failed: {e}"))?;
 
-    let html = resp.text().await.map_err(|e| format!("Text error: {e}"))?;
+    let html = read_body_capped(resp, SEARCH_BODY_CAP).await?;
     let mut results = Vec::new();
 
     for block in html.split("class=\"result results_links results_links_deep web-result") {
@@ -144,16 +144,14 @@ async fn search_duckduckgo_lite(query: &str) -> Result<Vec<SearchResultItem>, St
     let client = crate::utils::shared_http_client();
 
     let url = format!("https://lite.duckduckgo.com/lite/?q={}", urlencoding(query));
-    let html = client
+    let resp = client
         .get(&url)
         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36")
         .timeout(std::time::Duration::from_secs(6))
         .send()
         .await
-        .map_err(|e| format!("Request failed: {e}"))?
-        .text()
-        .await
-        .map_err(|e| format!("Text error: {e}"))?;
+        .map_err(|e| format!("Request failed: {e}"))?;
+    let html = read_body_capped(resp, SEARCH_BODY_CAP).await?;
 
     let mut results = Vec::new();
     for part in html.split("class=\"result-link\"") {
@@ -180,13 +178,13 @@ async fn search_duckduckgo_api(query: &str) -> Result<Vec<SearchResultItem>, Str
     let client = crate::utils::shared_http_client();
 
     let url = format!("https://api.duckduckgo.com/?q={}&format=json&no_html=1&skip_disambig=1", urlencoding(query));
-    let resp: serde_json::Value = client
+    let http_resp = client
         .get(&url)
         .send()
         .await
-        .map_err(|e| format!("Request failed: {e}"))?
-        .json()
-        .await
+        .map_err(|e| format!("Request failed: {e}"))?;
+    let body_bytes = read_bytes_capped(http_resp, SEARCH_BODY_CAP).await?;
+    let resp: serde_json::Value = serde_json::from_slice(&body_bytes)
         .map_err(|e| format!("JSON error: {e}"))?;
 
     let mut results = Vec::new();
@@ -225,16 +223,14 @@ async fn search_bing_html(query: &str) -> Result<Vec<SearchResultItem>, String> 
     let client = crate::utils::shared_http_client();
 
     let url = format!("https://www.bing.com/search?q={}", urlencoding(query));
-    let html = client
+    let resp = client
         .get(&url)
         .header("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36 Edg/130.0.0.0")
         .timeout(std::time::Duration::from_secs(6))
         .send()
         .await
-        .map_err(|e| format!("Request failed: {e}"))?
-        .text()
-        .await
-        .map_err(|e| format!("Text error: {e}"))?;
+        .map_err(|e| format!("Request failed: {e}"))?;
+    let html = read_body_capped(resp, SEARCH_BODY_CAP).await?;
 
     let mut results = Vec::new();
     for block in html.split("<li class=\"b_algo\">") {
@@ -405,6 +401,35 @@ fn fetch_http_client() -> Result<&'static reqwest::Client, String> {
 
 const MAX_FETCH_REDIRECTS: usize = 5;
 const MAX_FETCH_BODY_BYTES: usize = 2 * 1024 * 1024;
+/// Cap for search-engine HTML/JSON bodies (they are normally <300KB).
+const SEARCH_BODY_CAP: usize = 512 * 1024;
+
+/// Read a response body with a hard byte cap (surplus is drained-discarded
+/// only up to the cap point — we stop reading entirely at the cap; the
+/// caller only needs the head of search/fetch documents).
+async fn read_bytes_capped(
+    mut resp: reqwest::Response,
+    cap: usize,
+) -> Result<Vec<u8>, String> {
+    let mut buf: Vec<u8> = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Text error: {e}"))?
+    {
+        buf.extend_from_slice(&chunk);
+        if buf.len() >= cap {
+            buf.truncate(cap);
+            break;
+        }
+    }
+    Ok(buf)
+}
+
+async fn read_body_capped(resp: reqwest::Response, cap: usize) -> Result<String, String> {
+    let bytes = read_bytes_capped(resp, cap).await?;
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
 
 pub async fn fetch_url(url: &str) -> Result<String, String> {
     let clean_url = url.trim();
@@ -453,18 +478,9 @@ pub async fn fetch_url(url: &str) -> Result<String, String> {
 
         // Bounded body read: a hostile/compromised server must not be able
         // to grow memory with an unbounded response.
-        let mut buf: Vec<u8> = Vec::new();
-        while let Some(chunk) = resp
-            .chunk()
+        let buf = read_bytes_capped(resp, MAX_FETCH_BODY_BYTES)
             .await
-            .map_err(|e| format!("Failed to read text from {url}: {e}"))?
-        {
-            buf.extend_from_slice(&chunk);
-            if buf.len() >= MAX_FETCH_BODY_BYTES {
-                buf.truncate(MAX_FETCH_BODY_BYTES);
-                break;
-            }
-        }
+            .map_err(|e| format!("Failed to read text from {url}: {e}"))?;
         break String::from_utf8_lossy(&buf).into_owned();
     };
 
