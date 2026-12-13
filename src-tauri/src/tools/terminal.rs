@@ -7,38 +7,12 @@ use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::AsyncRead;
-use tokio::io::AsyncReadExt;
 use tokio::process::Command;
 
 /// Per-stream capture cap. Output beyond this is drained (so the child
 /// never blocks on a full pipe) but discarded, with the true byte total
 /// still counted for the truncation notice.
 const MAX_STREAM_BYTES: usize = 1_000_000;
-
-/// Drain a child pipe into a shared buffer, retaining at most `cap` bytes
-/// while counting every byte seen.
-async fn read_capped<R: AsyncRead + Unpin>(
-    mut reader: R,
-    buf: Arc<std::sync::Mutex<Vec<u8>>>,
-    total: Arc<AtomicUsize>,
-    cap: usize,
-) {
-    let mut chunk = [0u8; 8192];
-    loop {
-        match reader.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-                total.fetch_add(n, Ordering::Relaxed);
-                let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
-                if guard.len() < cap {
-                    let take = (cap - guard.len()).min(n);
-                    guard.extend_from_slice(&chunk[..take]);
-                }
-            }
-        }
-    }
-}
 
 pub struct ExecuteTerminalTool;
 
@@ -136,7 +110,7 @@ impl Tool for ExecuteTerminalTool {
         let stderr_total = Arc::new(AtomicUsize::new(0));
 
         let out_task = child.stdout.take().map(|pipe| {
-            tokio::spawn(read_capped(
+            tokio::spawn(crate::utils::drain_capped(
                 pipe,
                 stdout_buf.clone(),
                 stdout_total.clone(),
@@ -144,7 +118,7 @@ impl Tool for ExecuteTerminalTool {
             ))
         });
         let err_task = child.stderr.take().map(|pipe| {
-            tokio::spawn(read_capped(
+            tokio::spawn(crate::utils::drain_capped(
                 pipe,
                 stderr_buf.clone(),
                 stderr_total.clone(),

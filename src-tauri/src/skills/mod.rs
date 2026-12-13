@@ -585,21 +585,79 @@ impl SkillManager {
             }
         }
 
+        cmd.stdin(Stdio::null());
         cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
         // See terminal tool: without kill_on_drop a timed-out skill process
         // keeps running after we report "timed out".
         cmd.kill_on_drop(true);
 
-        let output = tokio::time::timeout(Duration::from_secs(30), cmd.output())
-            .await
-            .map_err(|_| "Skill execution timed out after 30 seconds".to_string())?
+        // Streaming capped capture (same pattern as the terminal tool):
+        // cmd.output() would buffer unbounded script output in memory.
+        const SKILL_OUTPUT_CAP: usize = 1_000_000;
+        let mut child = cmd
+            .spawn()
             .map_err(|e| format!("Failed to execute skill process: {e}"))?;
+        let stdout_buf = Arc::new(Mutex::new(Vec::new()));
+        let stderr_buf = Arc::new(Mutex::new(Vec::new()));
+        let stdout_total = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let stderr_total = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let out_task = child.stdout.take().map(|pipe| {
+            tokio::spawn(crate::utils::drain_capped(
+                pipe,
+                stdout_buf.clone(),
+                stdout_total.clone(),
+                SKILL_OUTPUT_CAP,
+            ))
+        });
+        let err_task = child.stderr.take().map(|pipe| {
+            tokio::spawn(crate::utils::drain_capped(
+                pipe,
+                stderr_buf.clone(),
+                stderr_total.clone(),
+                SKILL_OUTPUT_CAP,
+            ))
+        });
+
+        let status = match tokio::time::timeout(Duration::from_secs(30), child.wait()).await {
+            Ok(Ok(status)) => status,
+            Ok(Err(e)) => {
+                if let Some(t) = &out_task {
+                    t.abort();
+                }
+                if let Some(t) = &err_task {
+                    t.abort();
+                }
+                return Err(format!("Failed to execute skill process: {e}"));
+            }
+            Err(_) => {
+                if let Some(t) = &out_task {
+                    t.abort();
+                }
+                if let Some(t) = &err_task {
+                    t.abort();
+                }
+                // Child dropped here → kill_on_drop terminates the skill.
+                return Err("Skill execution timed out after 30 seconds".to_string());
+            }
+        };
+
+        for task in [out_task, err_task].into_iter().flatten() {
+            let _ = tokio::time::timeout(Duration::from_secs(1), task).await;
+        }
 
         let duration_ms = start.elapsed().as_millis() as u64;
-        let success = output.status.success();
-        let exit_code = output.status.code().unwrap_or(if success { 0 } else { 1 });
-        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        let success = status.success();
+        let exit_code = status.code().unwrap_or(if success { 0 } else { 1 });
+        let stdout = String::from_utf8_lossy(
+            &stdout_buf.lock().unwrap_or_else(|e| e.into_inner()),
+        )
+        .trim()
+        .to_string();
+        let stderr = String::from_utf8_lossy(
+            &stderr_buf.lock().unwrap_or_else(|e| e.into_inner()),
+        )
+        .trim()
+        .to_string();
 
         // Update statistics
         {

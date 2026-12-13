@@ -39,6 +39,34 @@ pub fn shared_http_client() -> &'static reqwest::Client {
     })
 }
 
+/// Drain an async reader into a shared buffer, retaining at most `cap`
+/// bytes while counting every byte seen in `total`. Surplus bytes are
+/// discarded so the writer never blocks on a full pipe, but memory stays
+/// bounded by `cap` regardless of how much the writer produces.
+pub async fn drain_capped<R: tokio::io::AsyncRead + Unpin>(
+    mut reader: R,
+    buf: std::sync::Arc<std::sync::Mutex<Vec<u8>>>,
+    total: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    cap: usize,
+) {
+    use std::sync::atomic::Ordering;
+    use tokio::io::AsyncReadExt;
+    let mut chunk = [0u8; 8192];
+    loop {
+        match reader.read(&mut chunk).await {
+            Ok(0) | Err(_) => break,
+            Ok(n) => {
+                total.fetch_add(n, Ordering::Relaxed);
+                let mut guard = buf.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.len() < cap {
+                    let take = (cap - guard.len()).min(n);
+                    guard.extend_from_slice(&chunk[..take]);
+                }
+            }
+        }
+    }
+}
+
 /// Safely truncate a string slice at a UTF-8 character boundary <= `max_bytes`.
 pub fn truncate_str(s: &str, max_bytes: usize) -> &str {
     if s.len() <= max_bytes {
