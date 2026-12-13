@@ -4,6 +4,7 @@
 //! execution for all Dex capabilities without any UI coupling.
 
 use async_trait::async_trait;
+use futures_util::FutureExt as _;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -152,6 +153,93 @@ impl ToolRegistry {
         if let crate::computer_use::AutonomyDecision::Block { reason } = decision {
             return Err(ToolError::PermissionDenied(reason));
         }
-        tool.execute(args).await
+        // Panic isolation: a panicking tool must fail its step, not unwind
+        // through the executor/agent loop (which would abort the whole run
+        // — and wedged it pre-recovery). Convert to ExecutionFailed here,
+        // the single choke point for every dispatch path.
+        match std::panic::AssertUnwindSafe(tool.execute(args)).catch_unwind().await {
+            Ok(result) => result,
+            Err(_) => {
+                log::error!(target: "tools", "tool '{id}' panicked during execution; converting to step failure");
+                Err(ToolError::ExecutionFailed(format!(
+                    "Tool '{id}' panicked during execution (internal error)"
+                )))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct PanicTool;
+    struct OkTool;
+
+    #[async_trait]
+    impl Tool for PanicTool {
+        fn id(&self) -> &'static str {
+            "panic_tool"
+        }
+        fn name(&self) -> &'static str {
+            "Panic Tool"
+        }
+        fn description(&self) -> &'static str {
+            "Always panics"
+        }
+        fn category(&self) -> ToolCategory {
+            ToolCategory::System
+        }
+        fn input_schema(&self) -> serde_json::Value {
+            serde_json::json!({})
+        }
+        async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+            panic!("intentional test panic");
+        }
+    }
+
+    #[async_trait]
+    impl Tool for OkTool {
+        fn id(&self) -> &'static str {
+            "ok_tool"
+        }
+        fn name(&self) -> &'static str {
+            "OK Tool"
+        }
+        fn description(&self) -> &'static str {
+            "Always succeeds"
+        }
+        fn category(&self) -> ToolCategory {
+            ToolCategory::System
+        }
+        fn input_schema(&self) -> serde_json::Value {
+            serde_json::json!({})
+        }
+        async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+            Ok(ToolOutput::text("fine"))
+        }
+    }
+
+    #[tokio::test]
+    async fn panicking_tool_becomes_step_failure_not_unwind() {
+        let mut reg = ToolRegistry::new();
+        reg.register(Arc::new(PanicTool));
+        reg.register(Arc::new(OkTool));
+
+        let err = reg
+            .execute("panic_tool", serde_json::json!({}))
+            .await
+            .expect_err("panic must convert to Err, not unwind");
+        assert!(
+            matches!(&err, ToolError::ExecutionFailed(m) if m.contains("panicked")),
+            "unexpected error: {err:?}"
+        );
+
+        // Registry stays usable after the panic.
+        let ok = reg
+            .execute("ok_tool", serde_json::json!({}))
+            .await
+            .expect("registry must remain usable");
+        assert_eq!(ok.summary, "fine");
     }
 }
