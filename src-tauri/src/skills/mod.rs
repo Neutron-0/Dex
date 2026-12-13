@@ -737,6 +737,10 @@ impl SkillManager {
 
     fn validate_script_safety(script_code: &str) -> Result<(), String> {
         let lower_code = script_code.to_lowercase();
+        // Keep in sync with the autonomy Tier-4 destructive patterns
+        // (computer_use::autonomy) plus shutdown/disk-wipe verbs: a
+        // self-engineered script is test-run immediately, so its bar is
+        // at least the dispatch-time blocking bar.
         let destructive_patterns = [
             "format-volume",
             "format-partition",
@@ -747,6 +751,12 @@ impl SkillManager {
             "restart-computer",
             "bcdedit",
             "diskpart",
+            "cipher /w",
+            "reg delete",
+            "vssadmin delete",
+            "wbadmin delete",
+            "clear-disk",
+            "initialize-disk",
         ];
         for pat in destructive_patterns {
             if lower_code.contains(pat) {
@@ -791,6 +801,30 @@ mod tests {
         let matched = mgr.find_matching_skill("lock screen");
         assert!(matched.is_some());
         assert_eq!(matched.unwrap().id, "lock_pc");
+    }
+
+    #[test]
+    fn validate_script_safety_rejects_destructive_patterns() {
+        for script in [
+            "Format-Volume -DriveLetter D",
+            "Remove-Item -Recurse C:\\Users\\x\\data",
+            "cipher /w:C",
+            "reg delete HKLM\\Software\\X /f",
+            "vssadmin delete shadows /all",
+            "Clear-Disk -Number 1 -RemoveData",
+            "Stop-Computer -Force",
+        ] {
+            assert!(
+                SkillManager::validate_script_safety(script).is_err(),
+                "must reject: {script}"
+            );
+        }
+        // Ordinary automation scripts pass.
+        assert!(SkillManager::validate_script_safety(
+            "Set-Location $HOME; Get-ChildItem | Select-Object -First 5"
+        )
+        .is_ok());
+        assert!(SkillManager::validate_script_safety("Write-Output 'hello'").is_ok());
     }
 }
 
