@@ -167,7 +167,8 @@ impl AutonomyPolicy {
         (tier, decision)
     }
 
-    pub fn classify_tool(&self, tool_id: &str, args: &Value) -> AutonomyTier {        // Check for Tier 4 destructive patterns in shell/script/file arguments first
+    pub fn classify_tool(&self, tool_id: &str, args: &Value) -> AutonomyTier {
+        // Check for Tier 4 destructive patterns in shell/script/file arguments first
         if Self::contains_tier4_destructive_pattern(args) {
             return AutonomyTier::Tier4RestrictedBlocked;
         }
@@ -194,6 +195,7 @@ impl AutonomyPolicy {
             | "fetch_url" => AutonomyTier::Tier0Observation,
 
             "wait_for_window" => AutonomyTier::Tier0Observation,
+            "wait_for_screen_change" => AutonomyTier::Tier0Observation,
 
             // Tier 1: Reversible desktop/browser/memory interaction
             "focus_window"

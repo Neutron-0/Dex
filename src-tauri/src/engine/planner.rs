@@ -36,6 +36,7 @@ impl Planner {
                 ("list_windows", "List all visible desktop application windows with titles and process IDs"),
                 ("focus_window", "Bring an application window to foreground by title: {\"title\": string}"),
                 ("wait_for_window", "Wait for a launched window/app to appear before focusing or typing: {\"query\": string, \"timeout_ms\": optional}"),
+                ("wait_for_screen_change", "Wait until the screen settles (mode=settle, default) or visibly changes (mode=change) instead of a fixed sleep: {\"mode\": optional, \"timeout_ms\": optional, \"stable_ms\": optional}"),
                 ("type_text", "Type simulated text into foreground window: {\"text\": string, \"expected_app\": optional app/window guard}"),
                 ("take_screenshot", "Capture desktop screenshot buffer"),
                 ("read_file", "Read text contents of a file on disk: {\"path\": string}"),

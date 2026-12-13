@@ -800,35 +800,36 @@ pub trait Tool: Send + Sync {
 | 18 | `ComputerUseTool` | Screen | No | Closed-loop CUA engine (observe/act/verify/recover) |
 | 19 | `ComputerTool` | Screen | No | CUA-style screenshot + click/type/scroll |
 | 20 | `TakeScreenshotTool` | Screen | No | Capture current screen |
-| 21 | `ShowSomNumbersTool` | Screen | No | Show numbered SOM overlay |
-| 22 | `ClickSomNumberTool` | Screen | No | Click SOM badge by number |
-| 23 | `FindUiElementTool` | UIA | No | Search UIA accessibility tree |
-| 24 | `UiAutomationActuatorTool` | UIA | No | Interact with UIA elements |
-| 25 | `DumpWindowAccessibilityTreeTool` | UIA | No | Full tree dump |
-| 26 | `VlmVisualGroundTool` | VLM | No | Locate element by visual description |
-| 27 | `VlmDescribeScreenTool` | VLM | No | Describe screen contents |
-| 28 | `BrowserDomInspectTool` | Browser | No | Chrome DOM accessibility tree |
-| 29 | `BrowserActuateTool` | Browser | No | Click/type/navigate in Chrome |
-| 30 | `BrowserTabsTool` | Browser | No | Manage Chrome tabs |
-| 31 | `ReadFileTool` | Files | No | Read file contents |
-| 32 | `WriteFileTool` | Files | **Yes** | Write/create files |
-| 33 | `ListDirectoryTool` | Files | No | List directory contents |
-| 34 | `SearchFilesTool` | Files | No | Search for files by pattern |
-| 35 | `CodeEditTool` | Code | **Yes** | Exact string replacement in code |
-| 36 | `ApplyPatchTool` | Code | **Yes** | Append/prepend code patches |
-| 37 | `GitStatusTool` | Code | No | Git status + recent log |
-| 38 | `CodingAgentTool` | Code | No | Agentic coding loop |
-| 39 | `VoiceTextEditTool` | Voice | No | Select/delete/navigate text via voice |
-| 40 | `WebSearchTool` | Web | No | Multi-engine web search |
-| 41 | `FetchUrlTool` | Web | No | Fetch and extract web page content |
-| 42 | `DeepResearchTool` | Web | No | Autonomous multi-page research synthesis |
-| 43 | `RememberTool` | Memory | No | Store semantic memory |
-| 44 | `RecallTool` | Memory | No | Retrieve memories by query |
-| 45 | `ListMemoriesTool` | Memory | No | List all stored memories |
-| 46 | `ExecuteSkillTool` | Skills | No | Run a registered skill script |
-| 47 | `SelfEngineerSkillTool` | Skills | No | LLM generates + tests + persists a skill |
+| 21 | `WaitForScreenChangeTool` | Screen | No | Wait for the screen to settle/change instead of a fixed sleep (read-only) |
+| 22 | `ShowSomNumbersTool` | Screen | No | Show numbered SOM overlay |
+| 23 | `ClickSomNumberTool` | Screen | No | Click SOM badge by number |
+| 24 | `FindUiElementTool` | UIA | No | Search UIA accessibility tree |
+| 25 | `UiAutomationActuatorTool` | UIA | No | Interact with UIA elements |
+| 26 | `DumpWindowAccessibilityTreeTool` | UIA | No | Full tree dump |
+| 27 | `VlmVisualGroundTool` | VLM | No | Locate element by visual description |
+| 28 | `VlmDescribeScreenTool` | VLM | No | Describe screen contents |
+| 29 | `BrowserDomInspectTool` | Browser | No | Chrome DOM accessibility tree |
+| 30 | `BrowserActuateTool` | Browser | No | Click/type/navigate in Chrome |
+| 31 | `BrowserTabsTool` | Browser | No | Manage Chrome tabs |
+| 32 | `ReadFileTool` | Files | No | Read file contents |
+| 33 | `WriteFileTool` | Files | **Yes** | Write/create files |
+| 34 | `ListDirectoryTool` | Files | No | List directory contents |
+| 35 | `SearchFilesTool` | Files | No | Search for files by pattern |
+| 36 | `CodeEditTool` | Code | **Yes** | Exact string replacement in code |
+| 37 | `ApplyPatchTool` | Code | **Yes** | Append/prepend code patches |
+| 38 | `GitStatusTool` | Code | No | Git status + recent log |
+| 39 | `CodingAgentTool` | Code | No | Agentic coding loop |
+| 40 | `VoiceTextEditTool` | Voice | No | Select/delete/navigate text via voice |
+| 41 | `WebSearchTool` | Web | No | Multi-engine web search |
+| 42 | `FetchUrlTool` | Web | No | Fetch and extract web page content |
+| 43 | `DeepResearchTool` | Web | No | Autonomous multi-page research synthesis |
+| 44 | `RememberTool` | Memory | No | Store semantic memory |
+| 45 | `RecallTool` | Memory | No | Retrieve memories by query |
+| 46 | `ListMemoriesTool` | Memory | No | List all stored memories |
+| 47 | `ExecuteSkillTool` | Skills | No | Run a registered skill script |
+| 48 | `SelfEngineerSkillTool` | Skills | No | LLM generates + tests + persists a skill |
 
-> **Note**: 47 tools are registered. Approval is decided per tool *and* by the effect-based autonomy policy: `type_text`, terminal exec, file writes and code edits/patches always prompt, while Tier-3 classified actions (explicit-path launches, destructive clicks/tab closes, `close_app`) prompt at dispatch time regardless of which tool name carries them.
+> **Note**: 48 tools are registered. Approval is decided per tool *and* by the effect-based autonomy policy: `type_text`, terminal exec, file writes and code edits/patches always prompt, while Tier-3 classified actions (explicit-path launches, destructive clicks/tab closes, `close_app`) prompt at dispatch time regardless of which tool name carries them.
 
 ---
 
@@ -1630,7 +1631,7 @@ Dex/
 │   │   ├── 📄 main.rs             # Entry point
 │   │   ├── 📁 engine/             # ExecutionRuntime, Planner, AgentLoop, LLM, Router
 │   │   ├── 📁 voice/              # Pipeline, VAD, AEC, WakeWord, ASR (Multi/Vosk/CloudWhisper)
-│   │   ├── 📁 tools/              # 47 Tool implementations, Registry
+│   │   ├── 📁 tools/              # 48 Tool implementations, Registry
 │   │   ├── 📁 skills/             # ★ NEW — SkillManager, presets, self-engineering
 │   │   ├── 📁 native/             # Win32, Web research, Overlay events, Local bridge
 │   │   ├── 📁 commands/           # 89 IPC command handlers (15 modules)
@@ -1831,7 +1832,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [BACKEND.md](docs/BACKEND.md) | Rust backend, Tokio threading, SQLite schema, module layout |
 | [FRONTEND.md](docs/FRONTEND.md) | React 19 architecture, Zustand stores, Dagre layout, UI hierarchy |
 | [IPC.md](docs/IPC.md) | Full IPC catalog — 89 commands & 10 event streams |
-| [TOOLS.md](docs/TOOLS.md) | 47-tool catalog, Tool trait, approval gating |
+| [TOOLS.md](docs/TOOLS.md) | 48-tool catalog, Tool trait, approval gating |
 | [VOICE.md](docs/VOICE.md) | Audio pipeline, WASAPI, multi-tier ASR, smart formatting |
 | [EXPANSION_PLAN.md](docs/EXPANSION_PLAN.md) | v1.0 roadmap — 6 pillars, phased delivery |
 | [SECURITY.md](docs/SECURITY.md) | PrivacyGate, SecretRedactor, DataEgressPolicy |

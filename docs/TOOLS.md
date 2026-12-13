@@ -1,7 +1,7 @@
 # DEX — Native Tool System & Developer Guide
 
 > **Specification**: Revision 5.0 (Authoritative Hands-Free Zero-Touch Computing Release)  
-> **Total Built-in Native Tools**: 47 registered (all listed in §2; README has the full ID mapping)
+> **Total Built-in Native Tools**: 48 registered (all listed in §2; README has the full ID mapping)
 > **Tool Interface**: Asynchronous `Tool` Trait (`id`, `name`, `description`, `category`, `input_schema`, `requires_approval`, `execute`)  
 
 ---
@@ -37,6 +37,7 @@ flowchart TD
 | `list_windows` | Windows | No | Enumerates all visible desktop top-level application windows. |
 | `focus_window` | Windows | No | Brings an application window to the foreground by title or process ID, and binds synthetic keyboard input to it. |
 | `wait_for_window` | Windows | No | Polls (read-only) until a window matching a title/process/alias appears, bounded by `timeout_ms`; use it between `launch_app` and focus/type instead of racing the launch. |
+| `wait_for_screen_change` | Screen | No | Polls a coarse luminance fingerprint of the desktop (96x54 grid, no PNG encode) until it settles (`mode: settle`, default) or visibly changes (`mode: change`), bounded by `timeout_ms`. Replaces fixed sleeps after clicks/launches; a single caret/cursor cell is ignored. |
 | `type_text` | System | Yes | Types simulated Unicode text into the active foreground window; optional `expected_app` guard refuses when that app/window is not foreground. |
 | `active_context` | System | No | Returns active foreground window, Git branch, and repo state. |
 | `execute_terminal` | System | Yes | Runs single-shot shell commands and captures exit codes and stdout. |

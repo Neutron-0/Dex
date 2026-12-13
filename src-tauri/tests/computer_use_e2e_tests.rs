@@ -398,6 +398,20 @@ fn wait_for_window_tool_is_registered_and_read_only() {
         AutonomyPolicy::default().evaluate_tool("wait_for_window", &serde_json::json!({ "query": "notepad" }));
     assert_eq!(tier, AutonomyTier::Tier0Observation);
     assert!(matches!(decision, AutonomyDecision::AllowAutonomous));
+
+    // Screen-change waits are observation-class too: they read pixels, never
+    // move the cursor or type. Privacy still gates the capture at execute().
+    let screen_wait = registry
+        .get("wait_for_screen_change")
+        .expect("wait_for_screen_change must be registered");
+    assert!(
+        !screen_wait.requires_approval(&serde_json::json!({ "mode": "settle" })),
+        "waiting for the screen must not require approval"
+    );
+    let (tier, decision) = AutonomyPolicy::current()
+        .evaluate_tool("wait_for_screen_change", &serde_json::json!({ "mode": "change" }));
+    assert_eq!(tier, AutonomyTier::Tier0Observation);
+    assert!(matches!(decision, AutonomyDecision::AllowAutonomous));
 }
 
 #[tokio::test]
