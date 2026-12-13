@@ -5,7 +5,16 @@
 // them. These pure helpers turn an arbitrary payload into something the
 // inspector can render safely (image data URL or truncated pretty JSON).
 
-const IMAGE_KEYS = ['image_base64', 'screenshot_base64', 'png_base64', 'image', 'screenshot'];
+const IMAGE_KEYS = [
+  'base64_png',
+  'image_base64',
+  'screenshot_base64',
+  'png_base64',
+  'base64',
+  'image',
+  'screenshot',
+  'png',
+];
 const MIME_KEYS = ['mime', 'mime_type', 'media_type'];
 
 function asDataUrl(base64: string, mime: string): string | null {

@@ -407,6 +407,11 @@ test('payload utils extract images and bound previews', async () => {
 
   assert.equal(extractImageDataUrl({ image_base64: 'aGVsbG8=' }), 'data:image/png;base64,aGVsbG8=');
   assert.equal(
+    extractImageDataUrl({ base64_png: 'aGVsbG8=', bytes: 5 }),
+    'data:image/png;base64,aGVsbG8=',
+    'take_screenshot payloads use base64_png',
+  );
+  assert.equal(
     extractImageDataUrl({ screenshot: 'aGk=', mime_type: 'image/webp' }),
     'data:image/webp;base64,aGk=',
   );
