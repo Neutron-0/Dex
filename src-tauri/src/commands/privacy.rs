@@ -177,10 +177,20 @@ This folder is a user-readable export, not a restorable backup of secrets.\n";
 /// Delete local history, memory, dictionary and timeline. With
 /// `include_settings` the encrypted provider key and all preferences go too.
 #[tauri::command]
-pub async fn delete_user_data(include_settings: bool) -> Result<(), String> {
+pub async fn delete_user_data(
+    include_settings: bool,
+    runtime: State<'_, crate::engine::ExecutionRuntime>,
+    timeline: State<'_, Arc<crate::activity::TimelineStore>>,
+) -> Result<(), String> {
     let db = crate::storage::Database::shared()
         .ok_or_else(|| "Local database is not available".to_string())?;
     db.clear_user_data(include_settings)?;
+
+    // Clear in-memory caches too, or deleted runs/timeline items would
+    // resurrect from RAM (get_history merges memory over DB). A live
+    // execution is left running by clear_finished_caches.
+    runtime.clear_finished_caches().await;
+    timeline.clear();
 
     let data_dir = dex_data_dir();
     for name in ["dictionary.json", "timeline.json", "personalization.json"] {

@@ -981,6 +981,43 @@ impl ExecutionRuntime {
             .cloned()
     }
 
+    /// Drop in-memory execution caches after a user-data wipe: the history
+    /// vec and terminal entries in the active map. A live (non-terminal)
+    /// execution is left untouched — it is still running and will
+    /// re-finalize (and re-save) on its own. Without this, `get_history`'s
+    /// memory-wins merge resurrects DB-deleted runs immediately.
+    pub async fn clear_finished_caches(&self) {
+        {
+            let mut hist = self.history.write().await;
+            hist.clear();
+        }
+        let mut removed_ids = Vec::new();
+        {
+            let mut active = self.active_executions.write().await;
+            active.retain(|id, e| {
+                let terminal = matches!(
+                    e.status,
+                    ExecutionStatus::Completed
+                        | ExecutionStatus::Failed
+                        | ExecutionStatus::Cancelled
+                );
+                if terminal {
+                    removed_ids.push(id.clone());
+                }
+                !terminal
+            });
+        }
+        if !removed_ids.is_empty() {
+            let mut tokens = self
+                .cancel_tokens
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            for id in &removed_ids {
+                tokens.remove(id);
+            }
+        }
+    }
+
     /// Get execution history.
     pub async fn get_history(&self, limit: usize) -> Vec<ExecutionSummary> {
         // Merge DB + memory by id (memory wins: it is fresher). Previously a
@@ -1188,6 +1225,41 @@ mod tests {
         );
 
         assert!(rt.get_execution("unknown_id").await.is_none());
+    }
+
+    #[tokio::test]
+    async fn clear_finished_caches_drops_deleted_history_but_keeps_live_run() {
+        let rt = ExecutionRuntime::new_in_memory();
+        park_synthetic_run(&rt, ExecutionStatus::Executing).await;
+
+        // A finished run in both caches (as after a completed execution).
+        let mut done = Execution::new("done-1".to_string(), "finished goal".to_string());
+        done.status = ExecutionStatus::Completed;
+        rt.active_executions
+            .write()
+            .await
+            .insert(done.id.clone(), done.clone());
+        rt.history.write().await.push(ExecutionSummary {
+            id: done.id.clone(),
+            goal: done.goal.clone(),
+            status: ExecutionStatus::Completed,
+            created_at_ms: done.created_at_ms,
+            duration_ms: Some(5),
+            step_count: 0,
+            has_error: false,
+            dry_run: false,
+        });
+        assert_eq!(rt.get_history(10).await.len(), 1);
+
+        rt.clear_finished_caches().await;
+
+        assert!(rt.get_history(10).await.is_empty(), "deleted history must not resurrect from memory");
+        assert!(rt.get_execution("done-1").await.is_none());
+        let live = rt
+            .get_active_execution()
+            .await
+            .expect("live run must be left untouched");
+        assert_eq!(live.id, "synthetic-busy");
     }
 
     async fn park_plan_gated_run(rt: &ExecutionRuntime, gate: bool) -> String {
