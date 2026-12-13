@@ -466,6 +466,16 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'revoke_bridge_token':
       return undefined as unknown as T;
 
+    case 'get_memories':
+      return [
+        { key: 'user_preferred_theme', value: 'dark obsidian glass' },
+        { key: 'default_editor', value: 'VS Code' },
+      ] as unknown as T;
+
+    case 'remember_memory':
+    case 'forget_memory':
+      return undefined as unknown as T;
+
     case 'list_skills':
       return [
         {

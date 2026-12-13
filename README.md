@@ -1178,9 +1178,9 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 
 ---
 
-## 17. IPC Layer — 92 Commands & 10 Event Streams
+## 17. IPC Layer — 95 Commands & 10 Event Streams
 
-### Command Catalog (92 Commands across 15 Modules)
+### Command Catalog (95 Commands across 16 Modules)
 
 #### Execution (9)
 | Command | Signature |
@@ -1635,7 +1635,7 @@ Dex/
 │   │   ├── 📁 tools/              # 49 Tool implementations, Registry
 │   │   ├── 📁 skills/             # ★ NEW — SkillManager, presets, self-engineering
 │   │   ├── 📁 native/             # Win32, Web research, Overlay events, Local bridge
-│   │   ├── 📁 commands/           # 92 IPC command handlers (15 modules)
+│   │   ├── 📁 commands/           # 95 IPC command handlers (16 modules)
 │   │   ├── 📁 activity/           # Bus, Normalizer, Deduplicator, Timeline
 │   │   ├── 📁 agents/             # Cursor + Claude monitoring
 │   │   ├── 📁 attention/          # Policy, Diagnostics
@@ -1703,11 +1703,11 @@ npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (246 Tests across 25 Files)
+### Test Suite Breakdown (247 Tests across 25 Files)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
-| `src-tauri/src/**` (lib unit tests) | 105 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, ConPTY caps |
+| `src-tauri/src/**` (lib unit tests) | 106 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, ConPTY caps |
 | `activity_tests` | 5 | Activity normalization, dedup, bounded timeline, attention modes |
 | `agent_tests` | 7 | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking |
 | `browser_bridge_tests` | 4 | Chrome native messaging, DOM lifecycle, tabs |
@@ -1832,7 +1832,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture, topology, execution state machine (rev 5.0) |
 | [BACKEND.md](docs/BACKEND.md) | Rust backend, Tokio threading, SQLite schema, module layout |
 | [FRONTEND.md](docs/FRONTEND.md) | React 19 architecture, Zustand stores, Dagre layout, UI hierarchy |
-| [IPC.md](docs/IPC.md) | Full IPC catalog — 92 commands & 10 event streams |
+| [IPC.md](docs/IPC.md) | Full IPC catalog — 95 commands & 10 event streams |
 | [TOOLS.md](docs/TOOLS.md) | 49-tool catalog, Tool trait, approval gating |
 | [VOICE.md](docs/VOICE.md) | Audio pipeline, WASAPI, multi-tier ASR, smart formatting |
 | [EXPANSION_PLAN.md](docs/EXPANSION_PLAN.md) | v1.0 roadmap — 6 pillars, phased delivery |
@@ -1888,5 +1888,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 246 Tests · 19 Subsystems · 49 Tools · 92 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 247 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>

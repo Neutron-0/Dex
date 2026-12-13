@@ -1,8 +1,8 @@
 // Semantic Long-Term Memory Explorer
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { Database, Plus, Trash2, Search, Sparkles } from 'lucide-react';
-import { useExecutionStore } from '../../stores/executionStore';
+import { tauriService } from '../../services/tauri';
 
 interface MemoryItem {
   key: string;
@@ -10,24 +10,41 @@ interface MemoryItem {
 }
 
 export const MemoryView: React.FC = () => {
-  const [memories, setMemories] = useState<MemoryItem[]>([
-    { key: 'user_preferred_theme', value: 'dark obsidian glass' },
-    { key: 'default_editor', value: 'VS Code' },
-  ]);
+  const [memories, setMemories] = useState<MemoryItem[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [newKey, setNewKey] = useState('');
   const [newValue, setNewValue] = useState('');
-  const { startExecution } = useExecutionStore();
+
+  const refresh = useCallback(async () => {
+    try {
+      const list = await tauriService.getMemories();
+      setMemories(list);
+      setError(null);
+    } catch (e: unknown) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
 
   const handleAddMemory = async () => {
     if (!newKey.trim() || !newValue.trim()) return;
     const item = { key: newKey.trim(), value: newValue.trim() };
-    setMemories((prev) => [...prev, item]);
+    const previous = memories;
+    setMemories((prev) => [...prev.filter((m) => m.key !== item.key), item]);
+    setError(null);
     try {
-      await startExecution(`remember key '${item.key}' with value '${item.value}'`);
-    } catch {
+      await tauriService.rememberMemory(item.key, item.value);
+    } catch (e: unknown) {
       // Roll back the optimistic entry so UI and backend stay in sync.
-      setMemories((prev) => prev.filter((m) => m.key !== item.key));
+      setMemories(previous);
+      setError(String(e));
       return;
     }
     setNewKey('');
@@ -53,6 +70,18 @@ export const MemoryView: React.FC = () => {
           </p>
         </div>
       </div>
+
+      {error && (
+        <p className="text-xs text-rose-300 px-3 py-2 rounded-xl bg-rose-600/10 border border-rose-500/40">
+          {error}
+        </p>
+      )}
+      {loading && <p className="text-xs text-gray-500">Loading memories…</p>}
+      {!loading && !error && memories.length === 0 && (
+        <p className="text-xs text-gray-500">
+          No memories stored yet. Add one above, or ask Dex to remember a fact.
+        </p>
+      )}
 
       {/* Add New Memory */}
       <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
@@ -114,11 +143,14 @@ export const MemoryView: React.FC = () => {
                 // removal deleted the wrong memory while a search filter
                 // was active, diverging UI from backend).
                 const removed = item;
+                const previous = memories;
                 setMemories((prev) => prev.filter((m) => m.key !== removed.key));
+                setError(null);
                 try {
-                  await startExecution(`forget key '${removed.key}'`);
-                } catch {
-                  setMemories((prev) => [...prev, removed]);
+                  await tauriService.forgetMemory(removed.key);
+                } catch (e: unknown) {
+                  setMemories(previous);
+                  setError(String(e));
                 }
               }}
               title="Delete memory"

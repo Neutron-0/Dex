@@ -57,6 +57,19 @@ export const tauriService = {
     return safeInvoke<void>('revoke_bridge_token', { scope });
   },
 
+  // Semantic long-term memory (direct IPC — not via executions).
+  async getMemories(): Promise<{ key: string; value: string }[]> {
+    return safeInvoke<{ key: string; value: string }[]>('get_memories');
+  },
+
+  async rememberMemory(key: string, value: string): Promise<void> {
+    return safeInvoke<void>('remember_memory', { key, value });
+  },
+
+  async forgetMemory(key: string): Promise<void> {
+    return safeInvoke<void>('forget_memory', { key });
+  },
+
   // Settings & System Commands
   async getAppSettings(): Promise<AppSettings> {
     return safeInvoke<AppSettings>('get_app_settings');

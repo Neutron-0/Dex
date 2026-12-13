@@ -116,3 +116,21 @@ pub fn list_memories() -> Vec<(String, String)> {
     let map = load_memories();
     map.into_iter().collect()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn remember_rejects_oversize_and_empty_inputs_before_storing() {
+        // Validation happens before any DB/file write, so these are
+        // side-effect free.
+        assert!(remember("", "v").is_err(), "empty key");
+        assert!(remember("   ", "v").is_err(), "blank key");
+        assert!(remember(&"k".repeat(257), "v").is_err(), "key over 256 chars");
+        assert!(
+            remember("fine-key", &"v".repeat(10_001)).is_err(),
+            "value over 10k chars"
+        );
+    }
+}
