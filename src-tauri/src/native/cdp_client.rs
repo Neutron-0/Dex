@@ -194,8 +194,8 @@ impl CdpClient {
             .await
             .map_err(|e| format!("CDP connection failed: {e}"))?;
 
-        res.json::<CdpVersion>()
-            .await
+        let bytes = crate::native::web::read_bytes_capped(res, 512 * 1024).await?;
+        serde_json::from_slice(&bytes)
             .map_err(|e| format!("Failed to parse CDP version: {e}"))
     }
 
@@ -209,9 +209,8 @@ impl CdpClient {
             .await
             .map_err(|e| format!("Failed to query CDP tabs: {e}"))?;
 
-        let tabs = res
-            .json::<Vec<CdpTab>>()
-            .await
+        let bytes = crate::native::web::read_bytes_capped(res, 512 * 1024).await?;
+        let tabs: Vec<CdpTab> = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Failed to parse CDP tabs list: {e}"))?;
 
         // Filter for interactive pages
@@ -227,8 +226,21 @@ impl CdpClient {
         }))
     }
 
-    /// Open a new browser tab
+    /// Open a new browser tab. Only http/https URLs are accepted: a
+    /// prompt-injected plan must not open file:// tabs and then read
+    /// local HTML files back through DOM inspection.
     pub async fn create_tab(&self, url: &str) -> Result<CdpTab, String> {
+        let trimmed = url.trim();
+        if trimmed != "about:blank" {
+            let parsed = reqwest::Url::parse(trimmed)
+                .map_err(|e| format!("Invalid tab URL '{url}': {e}"))?;
+            if parsed.scheme() != "http" && parsed.scheme() != "https" {
+                return Err(format!(
+                    "Refusing to open tab with non-http(s) URL scheme '{}'",
+                    parsed.scheme()
+                ));
+            }
+        }
         let endpoint = format!("{}/json/new?{}", self.base_url(), url);
         let res = self
             .client
@@ -237,14 +249,18 @@ impl CdpClient {
             .await
             .map_err(|e| format!("Failed to create new CDP tab: {e}"))?;
 
-        res.json::<CdpTab>()
-            .await
+        let bytes = crate::native::web::read_bytes_capped(res, 512 * 1024).await?;
+        serde_json::from_slice(&bytes)
             .map_err(|e| format!("Failed to parse new tab result: {e}"))
     }
 
     /// Bring a browser tab to focus
     pub async fn activate_tab(&self, tab_id: &str) -> Result<(), String> {
-        let endpoint = format!("{}/json/activate/{}", self.base_url(), tab_id);
+        let endpoint = format!(
+            "{}/json/activate/{}",
+            self.base_url(),
+            encode_path_segment(tab_id)
+        );
         self.client
             .get(&endpoint)
             .send()
