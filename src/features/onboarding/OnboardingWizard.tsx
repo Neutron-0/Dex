@@ -610,7 +610,13 @@ export const OnboardingWizard: React.FC = () => {
           {currentStep < totalSteps ? (
             <div className="flex items-center gap-2">
               <button
-                onClick={() => void completeOnboarding()}
+                onClick={async () => {
+                  try {
+                    await completeOnboarding();
+                  } catch (err: unknown) {
+                    setSaveError(`Could not finish setup: ${String(err)}`);
+                  }
+                }}
                 className="px-3.5 py-2 rounded-xl text-gray-400 hover:text-gray-200 text-xs font-medium transition-colors cursor-pointer"
               >
                 Skip Setup
