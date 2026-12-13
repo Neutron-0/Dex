@@ -292,6 +292,11 @@ pub fn get_system_stats() -> SystemStats {
 }
 
 pub fn type_text(text: &str) -> Result<(), String> {
+    if text.is_empty() {
+        return Err("type_text requires non-empty text".to_string());
+    }
+    let total_units = text.encode_utf16().count();
+    let mut sent = 0usize;
     for c in text.encode_utf16() {
         let mut input = INPUT {
             r#type: INPUT_KEYBOARD,
@@ -306,9 +311,15 @@ pub fn type_text(text: &str) -> Result<(), String> {
             },
         };
         unsafe {
-            let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+            let down = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
             input.Anonymous.ki.dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP;
-            let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+            let up = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+            if down != 1 || up != 1 {
+                return Err(format!(
+                    "SendInput failed while typing (sent {sent}/{total_units} UTF-16 units); target may be elevated, locked, or hung"
+                ));
+            }
+            sent += 1;
         }
     }
     Ok(())
@@ -447,59 +458,89 @@ pub fn click_mouse_at(x: i32, y: i32) -> Result<(), String> {
 }
 
 pub fn scroll_mouse(delta_lines: i32) -> Result<(), String> {
+    // Checked arithmetic: delta*120 previously overflowed/panicked for
+    // huge inputs and silently reversed direction after wrap.
+    let wheel = delta_lines
+        .checked_mul(120)
+        .filter(|_| delta_lines.abs() <= 1000)
+        .ok_or_else(|| format!("scroll delta {delta_lines} out of range (max 1000 lines)"))?;
     unsafe {
-        mouse_event(MOUSEEVENTF_WHEEL, 0, 0, delta_lines * 120, 0);
+        mouse_event(MOUSEEVENTF_WHEEL, 0, 0, wheel, 0);
     }
     Ok(())
 }
 
 pub fn send_hotkey(combination: &str) -> Result<(), String> {
     let parts: Vec<&str> = combination.split('+').map(|s| s.trim()).collect();
+    // Strict contract: 1..=4 parts, no empties, no duplicates, no
+    // modifier-only combos, and unknown keys are an error — previously
+    // `Win+Bogus+R` silently sent Win+R (unknown parts were skipped).
+    if parts.is_empty() || parts.len() > 4 || parts.iter().any(|p| p.is_empty()) {
+        return Err(format!("Invalid key combination: '{combination}' (expected 1-4 keys)"));
+    }
     let mut keys_down = Vec::new();
+    let mut unknown: Vec<&str> = Vec::new();
+    let mut all_modifiers = true;
 
-    for part in parts {
-        let vk = match part.to_lowercase().as_str() {
-            "ctrl" | "control" => VK_CONTROL,
-            "shift" => VK_SHIFT,
-            "alt" => VK_MENU,
-            "win" | "windows" | "super" => VK_LWIN,
-            "enter" | "return" => VK_RETURN,
-            "esc" | "escape" => VK_ESCAPE,
-            "tab" => VK_TAB,
-            "space" | "spacebar" => VK_SPACE,
-            "backspace" | "back" => VK_BACK,
-            "delete" | "del" => VK_DELETE,
-            "pageup" | "pgup" => VK_PRIOR,
-            "pagedown" | "pgdn" => VK_NEXT,
-            "up" => VK_UP,
-            "down" => VK_DOWN,
-            "left" => VK_LEFT,
-            "right" => VK_RIGHT,
-            s if s.len() == 1 => {
+    for part in &parts {
+        let lowered = part.to_lowercase();
+        let vk_opt = match lowered.as_str() {
+            "ctrl" | "control" => Some(VK_CONTROL),
+            "shift" => Some(VK_SHIFT),
+            "alt" => Some(VK_MENU),
+            "win" | "windows" | "super" => Some(VK_LWIN),
+            "enter" | "return" => Some(VK_RETURN),
+            "esc" | "escape" => Some(VK_ESCAPE),
+            "tab" => Some(VK_TAB),
+            "space" | "spacebar" => Some(VK_SPACE),
+            "backspace" | "back" => Some(VK_BACK),
+            "delete" | "del" => Some(VK_DELETE),
+            "pageup" | "pgup" => Some(VK_PRIOR),
+            "pagedown" | "pgdn" => Some(VK_NEXT),
+            "up" => Some(VK_UP),
+            "down" => Some(VK_DOWN),
+            "left" => Some(VK_LEFT),
+            "right" => Some(VK_RIGHT),
+            s if s.len() == 1 && s.is_ascii() => {
                 let ch = s.chars().next().unwrap().to_ascii_uppercase();
-                VIRTUAL_KEY(ch as u16)
+                Some(VIRTUAL_KEY(ch as u16))
             }
-            s if s.starts_with('f') && s.len() <= 3 => {
-                if let Ok(num) = s[1..].parse::<u16>() {
-                    if (1..=24).contains(&num) {
-                        VIRTUAL_KEY(0x6F + num)
-                    } else {
-                        continue;
-                    }
-                } else {
-                    continue;
+            s if s.starts_with('f') && s.len() >= 2 && s.len() <= 3 && s[1..].chars().all(|c| c.is_ascii_digit()) => {
+                match s[1..].parse::<u16>() {
+                    Ok(num) if (1..=24).contains(&num) => Some(VIRTUAL_KEY(0x6F + num)),
+                    _ => None,
                 }
             }
-            _ => continue,
+            _ => None,
         };
-        keys_down.push(vk);
+        match vk_opt {
+            Some(vk) => {
+                if !matches!(lowered.as_str(), "ctrl" | "control" | "shift" | "alt" | "win" | "windows" | "super") {
+                    all_modifiers = false;
+                }
+                if keys_down.contains(&vk) {
+                    return Err(format!("Duplicate key '{part}' in combination: '{combination}'"));
+                }
+                keys_down.push(vk);
+            }
+            None => unknown.push(part),
+        }
     }
 
-    if keys_down.is_empty() {
-        return Err(format!("Unrecognized key combination: '{combination}'"));
+    if !unknown.is_empty() {
+        return Err(format!(
+            "Unrecognized key(s) {} in combination: '{combination}'",
+            unknown.join(", ")
+        ));
+    }
+    if keys_down.is_empty() || all_modifiers {
+        return Err(format!(
+            "Key combination must include a non-modifier key: '{combination}'"
+        ));
     }
 
     unsafe {
+        let mut down_failed = false;
         for &vk in &keys_down {
             let input = INPUT {
                 r#type: INPUT_KEYBOARD,
@@ -513,7 +554,9 @@ pub fn send_hotkey(combination: &str) -> Result<(), String> {
                     },
                 },
             };
-            let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+            if SendInput(&[input], std::mem::size_of::<INPUT>() as i32) != 1 {
+                down_failed = true;
+            }
         }
 
         for &vk in keys_down.iter().rev() {
@@ -530,6 +573,11 @@ pub fn send_hotkey(combination: &str) -> Result<(), String> {
                 },
             };
             let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+        }
+        if down_failed {
+            return Err(format!(
+                "SendInput failed for combination '{combination}'; target may be elevated, locked, or hung"
+            ));
         }
     }
 

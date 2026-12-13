@@ -256,16 +256,18 @@ impl Tool for ComputerTool {
             .and_then(|v| {
                 if let Some(arr) = v.as_array() {
                     if arr.len() >= 2 {
-                        let x = arr[0].as_i64()? as i32;
-                        let y = arr[1].as_i64()? as i32;
+                        // Checked conversion: `as i32` silently wrapped
+                        // huge coordinates to unrelated screen locations.
+                        let x = i32::try_from(arr[0].as_i64()?).ok()?;
+                        let y = i32::try_from(arr[1].as_i64()?).ok()?;
                         return Some((x, y));
                     }
                 }
                 None
             })
             .or_else(|| {
-                let x = arguments.get("x").and_then(|v| v.as_i64())? as i32;
-                let y = arguments.get("y").and_then(|v| v.as_i64())? as i32;
+                let x = i32::try_from(arguments.get("x").and_then(|v| v.as_i64())?).ok()?;
+                let y = i32::try_from(arguments.get("y").and_then(|v| v.as_i64())?).ok()?;
                 Some((x, y))
             });
 
@@ -347,11 +349,17 @@ impl Tool for ComputerTool {
             }
 
             "left_click" | "right_click" | "double_click" | "triple_click" | "middle_click" => {
-                if let Some((x, y)) = coord {
-                    crate::native::overlay_events::emit_overlay_point(x, y, Some(action));
-                    Self::move_cursor_to(x, y);
-                    tokio::time::sleep(Duration::from_millis(30)).await;
-                }
+                // Never click at the user's current cursor position: a
+                // missing coordinate used to fall through and click wherever
+                // the cursor happened to rest (possibly over Delete).
+                let (x, y) = coord.ok_or_else(|| {
+                    ToolError::InvalidArguments(format!(
+                        "{action} requires 'coordinate: [x, y]' (implicit current-cursor clicks are refused)"
+                    ))
+                })?;
+                crate::native::overlay_events::emit_overlay_point(x, y, Some(action));
+                Self::move_cursor_to(x, y);
+                tokio::time::sleep(Duration::from_millis(30)).await;
 
                 match action {
                     "left_click" => unsafe {
@@ -383,9 +391,7 @@ impl Tool for ComputerTool {
                     _ => {}
                 }
 
-                let target_str = coord
-                    .map(|(x, y)| format!(" at ({x}, {y})"))
-                    .unwrap_or_else(|| " at current cursor position".to_string());
+                let target_str = format!(" at ({x}, {y})");
                 Ok(ToolOutput::text(format!("Executed {action}{target_str}")))
             }
 
@@ -407,12 +413,20 @@ impl Tool for ComputerTool {
                     .and_then(|v| v.as_array())
                     .and_then(|arr| {
                         if arr.len() >= 2 {
-                            Some((arr[0].as_i64()? as i32, arr[1].as_i64()? as i32))
+                            Some((
+                                i32::try_from(arr[0].as_i64()?).ok()?,
+                                i32::try_from(arr[1].as_i64()?).ok()?,
+                            ))
                         } else {
                             None
                         }
                     })
-                    .unwrap_or(to_coord);
+                    .ok_or_else(|| {
+                        ToolError::InvalidArguments(
+                            "left_click_drag requires 'startCoordinate: [x, y]' (missing start previously defaulted to a no-op drag reported as success)"
+                                .into(),
+                        )
+                    })?;
 
                 Self::smooth_drag(from_coord.0, from_coord.1, to_coord.0, to_coord.1, 15, 10);
                 Ok(ToolOutput::text(format!(
@@ -450,6 +464,18 @@ impl Tool for ComputerTool {
                     .get("text")
                     .and_then(|v| v.as_str())
                     .ok_or_else(|| ToolError::InvalidArguments("'type' requires 'text'".into()))?;
+                if text.is_empty() {
+                    return Err(ToolError::InvalidArguments("'type' text must not be empty".into()));
+                }
+                // At ~8ms/char a huge payload blocks the serialized queue for
+                // minutes and cannot be cancelled; long text belongs in a
+                // paste path, not synthetic keystrokes.
+                let char_count = text.chars().count();
+                if char_count > 10_000 {
+                    return Err(ToolError::InvalidArguments(format!(
+                        "'type' text too long ({char_count} chars, max 10000)"
+                    )));
+                }
 
                 if let Some((x, y)) = coord {
                     Self::move_cursor_to(x, y);
@@ -487,12 +513,17 @@ impl Tool for ComputerTool {
                                 },
                             },
                         };
-                        let _ = SendInput(&[input_down, input_up], std::mem::size_of::<INPUT>() as i32);
+                        let inserted = SendInput(&[input_down, input_up], std::mem::size_of::<INPUT>() as i32);
+                        if inserted != 2 {
+                            return Err(ToolError::ExecutionFailed(format!(
+                                "SendInput inserted {inserted}/2 events while typing; target may be elevated, locked, or hung"
+                            )));
+                        }
                         std::thread::sleep(Duration::from_millis(8));
                     }
                 }
 
-                Ok(ToolOutput::text(format!("Typed {} characters", text.len())))
+                Ok(ToolOutput::text(format!("Typed {} characters", char_count)))
             }
 
             "key" => {
@@ -510,17 +541,23 @@ impl Tool for ComputerTool {
                     .get("scrollDirection")
                     .and_then(|v| v.as_str())
                     .unwrap_or("down");
-                let amount = arguments
+                let amount_raw = arguments
                     .get("scrollAmount")
                     .and_then(|v| v.as_i64())
-                    .unwrap_or(3) as i32;
+                    .unwrap_or(3);
+                if !(0..=100).contains(&amount_raw) {
+                    return Err(ToolError::InvalidArguments(format!(
+                        "'scrollAmount' out of range ({amount_raw}, expected 0..=100 ticks)"
+                    )));
+                }
+                let amount = amount_raw as i32;
 
                 if let Some((x, y)) = coord {
                     Self::move_cursor_to(x, y);
                     tokio::time::sleep(Duration::from_millis(30)).await;
                 }
 
-                let wheel_delta = 120 * amount;
+                let wheel_delta = 120 * amount; // amount bounded 0..=100 above, no overflow
                 unsafe {
                     match direction {
                         "up" => mouse_event(MOUSEEVENTF_WHEEL, 0, 0, wheel_delta, 0),

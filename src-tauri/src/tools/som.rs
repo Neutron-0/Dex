@@ -92,11 +92,21 @@ impl Tool for ClickSomNumberTool {
         })
     }
 
+    fn requires_approval(&self, _args: &serde_json::Value) -> bool {
+        // A SOM-badge click is the same physical click as ComputerTool
+        // left_click (which requires approval); it must not be a weaker door.
+        true
+    }
+
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
-        let badge_num = args
+        let badge_raw = args
             .get("badge_number")
             .and_then(|v| v.as_u64())
-            .ok_or_else(|| ToolError::InvalidArguments("Missing 'badge_number'".into()))? as u32;
+            .ok_or_else(|| ToolError::InvalidArguments("Missing 'badge_number'".into()))?;
+        // Reject overflow instead of wrapping (4294967301 as u32 == badge 5).
+        let badge_num = u32::try_from(badge_raw).map_err(|_| {
+            ToolError::InvalidArguments(format!("'badge_number' out of range: {badge_raw}"))
+        })?;
 
         let badge = get_global_som()
             .get_badge_target(badge_num)
@@ -112,9 +122,10 @@ impl Tool for ClickSomNumberTool {
             )
         };
 
-        // Calculate Win32 normalized absolute coordinates (0..65535)
-        let norm_x = ((badge.center_x as f64 * 65535.0) / screen_w).round() as i32;
-        let norm_y = ((badge.center_y as f64 * 65535.0) / screen_h).round() as i32;
+        // Calculate Win32 normalized absolute coordinates (0..65535), clamped:
+        // a badge on a secondary monitor can exceed the primary metrics.
+        let norm_x = ((badge.center_x as f64 * 65535.0) / screen_w).round().clamp(0.0, 65535.0) as i32;
+        let norm_y = ((badge.center_y as f64 * 65535.0) / screen_h).round().clamp(0.0, 65535.0) as i32;
 
         unsafe {
             let inputs = [
@@ -159,7 +170,13 @@ impl Tool for ClickSomNumberTool {
                 },
             ];
 
-            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            let inserted = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            if inserted != 3 {
+                return Err(ToolError::ExecutionFailed(format!(
+                    "SendInput inserted {inserted}/3 events for badge #{}; target may be elevated or hung",
+                    badge.number
+                )));
+            }
         }
 
         let summary = format!(

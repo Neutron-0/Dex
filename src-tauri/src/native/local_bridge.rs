@@ -236,6 +236,39 @@ fn secrets_equal(a: &str, b: &str) -> bool {
     diff == 0
 }
 
+/// Parse a required bridge coordinate pair: explicit integers, checked
+/// i32 conversion, and inside the virtual-screen rect (negative origins
+/// on secondary monitors are valid; wrapping/defaulting to (0,0) is not).
+fn bridge_point(body: &Value) -> Result<(i32, i32), String> {
+    let x_raw = body
+        .get("x")
+        .and_then(|v| v.as_i64())
+        .ok_or("Missing integer 'x' in request body")?;
+    let y_raw = body
+        .get("y")
+        .and_then(|v| v.as_i64())
+        .ok_or("Missing integer 'y' in request body")?;
+    let x = i32::try_from(x_raw).map_err(|_| format!("'x' out of range: {x_raw}"))?;
+    let y = i32::try_from(y_raw).map_err(|_| format!("'y' out of range: {y_raw}"))?;
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
+        let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if vw > 0 && vh > 0 && (x < vx || y < vy || x >= vx + vw || y >= vy + vh) {
+            return Err(format!(
+                "Point ({x}, {y}) outside virtual screen ({vx}, {vy}, {vw}x{vh})"
+            ));
+        }
+    }
+    Ok((x, y))
+}
+
 async fn handle_request(
     req: &str,
     runtime: &Arc<ExecutionRuntime>,
@@ -341,6 +374,8 @@ async fn handle_request(
         ("POST", "/api/type"),
         ("POST", "/api/hotkey"),
         ("POST", "/api/app"),
+        // Warps the user's real cursor — same consent class as click.
+        ("POST", "/api/cursor"),
     ];
     if ACTUATION_ROUTES.contains(&(method, path)) {
         let allowed = crate::privacy::PrivacyGate::shared()
@@ -440,8 +475,9 @@ async fn handle_request(
         }
 
         ("POST", "/api/click") => {
-            let x = body_json.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            let y = body_json.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+            match bridge_point(&body_json) {
+                Err(e) => ("400 Bad Request", json!({"error": e}).to_string()),
+                Ok((x, y)) => {
             let background = body_json.get("background").and_then(|v| v.as_bool()).unwrap_or(false);
 
             let res = if background {
@@ -458,48 +494,73 @@ async fn handle_request(
                 ),
                 Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
             }
+                }
+            }
         }
 
         ("POST", "/api/type") => {
             let text = body_json.get("text").and_then(|v| v.as_str()).unwrap_or("");
-            match crate::native::win32::type_text(text) {
-                Ok(()) => ("200 OK", json!({"success": true, "typed_chars": text.len()}).to_string()),
-                Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+            let char_count = text.chars().count();
+            if char_count == 0 {
+                ("400 Bad Request", json!({"error": "Missing or empty 'text' in request body"}).to_string())
+            } else if char_count > 4000 {
+                ("400 Bad Request", json!({"error": format!("'text' too long ({char_count} chars, max 4000)")}).to_string())
+            } else {
+                match crate::native::win32::type_text(text) {
+                    Ok(()) => ("200 OK", json!({"success": true, "typed_chars": char_count}).to_string()),
+                    Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+                }
             }
         }
 
         ("POST", "/api/hotkey") => {
             let combination = body_json.get("combination").and_then(|v| v.as_str()).unwrap_or("");
-            match crate::native::win32::send_hotkey(combination) {
-                Ok(()) => ("200 OK", json!({"success": true, "hotkey": combination}).to_string()),
-                Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+            if combination.trim().is_empty() || combination.len() > 64 {
+                ("400 Bad Request", json!({"error": "Missing or invalid 'combination' in request body"}).to_string())
+            } else {
+                match crate::native::win32::send_hotkey(combination) {
+                    Ok(()) => ("200 OK", json!({"success": true, "hotkey": combination}).to_string()),
+                    Err(e) => ("400 Bad Request", json!({"error": e}).to_string()),
+                }
             }
         }
 
         ("POST", "/api/cursor") => {
-            let x = body_json.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            let y = body_json.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            let label = body_json.get("label").and_then(|v| v.as_str());
-            crate::native::overlay_events::emit_overlay_point(x, y, label);
-            crate::native::win32::move_cursor_to(x, y);
-            ("200 OK", json!({"success": true, "x": x, "y": y}).to_string())
+            match bridge_point(&body_json) {
+                Err(e) => ("400 Bad Request", json!({"error": e}).to_string()),
+                Ok((x, y)) => {
+                    let label = body_json.get("label").and_then(|v| v.as_str());
+                    crate::native::overlay_events::emit_overlay_point(x, y, label);
+                    crate::native::win32::move_cursor_to(x, y);
+                    ("200 OK", json!({"success": true, "x": x, "y": y}).to_string())
+                }
+            }
         }
 
         ("POST", "/api/rect") => {
-            let x = body_json.get("x").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            let y = body_json.get("y").and_then(|v| v.as_i64()).unwrap_or(0) as i32;
-            let width = body_json.get("width").and_then(|v| v.as_i64()).unwrap_or(100) as i32;
-            let height = body_json.get("height").and_then(|v| v.as_i64()).unwrap_or(50) as i32;
+            match bridge_point(&body_json) {
+                Err(e) => ("400 Bad Request", json!({"error": e}).to_string()),
+                Ok((x, y)) => {
+            let width = body_json.get("width").and_then(|v| v.as_i64()).unwrap_or(100);
+            let height = body_json.get("height").and_then(|v| v.as_i64()).unwrap_or(50);
+            let width = i32::try_from(width).unwrap_or(100).clamp(1, 10000);
+            let height = i32::try_from(height).unwrap_or(50).clamp(1, 10000);
             let label = body_json.get("label").and_then(|v| v.as_str()).unwrap_or("target");
             crate::native::overlay_events::emit_overlay_highlight(x, y, width, height, Some(label));
             ("200 OK", json!({"success": true, "x": x, "y": y, "width": width, "height": height}).to_string())
+                }
+            }
         }
 
             ("POST", "/api/app") => {
             let app = body_json.get("app").and_then(|v| v.as_str()).unwrap_or("");
-            match crate::native::win32::launch_app(app) {
-                Ok(msg) => ("200 OK", json!({"success": true, "message": msg}).to_string()),
-                Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+            if app.trim().is_empty() {
+                ("400 Bad Request", json!({"error": "Missing 'app' in request body"}).to_string())
+            } else {
+                match crate::native::win32::launch_app(app) {
+                    Ok(msg) => ("200 OK", json!({"success": true, "message": msg}).to_string()),
+                    Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+                }
             }
         }
 

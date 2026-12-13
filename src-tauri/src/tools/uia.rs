@@ -108,6 +108,14 @@ impl Tool for UiAutomationActuatorTool {
         let success = UiAutomationEngine::invoke_element(element_id)
             .map_err(ToolError::ExecutionFailed)?;
 
+        // invoke_element can report false (pattern unavailable / element
+        // gone); that is a failed actuation, not a successful one.
+        if !success {
+            return Err(ToolError::ExecutionFailed(format!(
+                "UI element '{}' could not be actuated (InvokePattern unavailable or element stale)",
+                element_id
+            )));
+        }
         let summary = format!("Successfully actuated UI element '{}'", element_id);
         Ok(ToolOutput::with_data(summary, json!({ "element_id": element_id, "success": success })))
     }
@@ -138,10 +146,16 @@ impl Tool for DumpWindowAccessibilityTreeTool {
     }
 
     async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
-        let elements = UiAutomationEngine::get_active_window_elements()
+        let mut elements = UiAutomationEngine::get_active_window_elements()
             .map_err(ToolError::ExecutionFailed)?;
 
-        let summary = format!("Extracted {} accessible UI controls from active window", elements.len());
-        Ok(ToolOutput::with_data(summary, json!({ "elements": elements })))
+        // Cap the dump: unbounded trees flood the model with every label on
+        // screen (including sensitive window contents) and blow context.
+        const MAX_DUMP_ELEMENTS: usize = 200;
+        let total = elements.len();
+        elements.truncate(MAX_DUMP_ELEMENTS);
+
+        let summary = format!("Extracted {} accessible UI controls from active window (showing {}, total {})", elements.len(), elements.len(), total);
+        Ok(ToolOutput::with_data(summary, json!({ "elements": elements, "total_count": total })))
     }
 }

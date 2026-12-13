@@ -262,6 +262,21 @@ impl Tool for LaunchAppTool {
         })
     }
 
+    fn requires_approval(
+        &self,
+        args: &serde_json::Value,
+    ) -> bool {
+        // Delegate to the same classifier the agent/planner paths use so
+        // this tool is never a weaker door than the autonomy policy.
+        let (_tier, decision) =
+            crate::computer_use::AutonomyPolicy::default().evaluate_tool(self.id(), args);
+        matches!(
+            decision,
+            crate::computer_use::AutonomyDecision::RequireApproval { .. }
+                | crate::computer_use::AutonomyDecision::Block { .. }
+        )
+    }
+
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let app_name = args
             .get("app_name")
@@ -270,6 +285,10 @@ impl Tool for LaunchAppTool {
             .or_else(|| args.get("application"))
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'app_name' parameter".into()))?;
+
+        if app_name.trim().is_empty() {
+            return Err(ToolError::InvalidArguments("'app_name' must not be empty".into()));
+        }
 
         let res = win32::launch_app(app_name).map_err(ToolError::ExecutionFailed)?;
         Ok(ToolOutput::text(res))
@@ -307,6 +326,16 @@ impl Tool for SendHotkeyTool {
                 }
             }
         })
+    }
+
+    fn requires_approval(&self, args: &serde_json::Value) -> bool {
+        let (_tier, decision) =
+            crate::computer_use::AutonomyPolicy::default().evaluate_tool(self.id(), args);
+        matches!(
+            decision,
+            crate::computer_use::AutonomyDecision::RequireApproval { .. }
+                | crate::computer_use::AutonomyDecision::Block { .. }
+        )
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
@@ -354,10 +383,18 @@ impl Tool for ScrollMouseTool {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
-        let delta = args
+        // Required (no silent -3 default) and range-checked: `as i32`
+        // truncation + unchecked delta*120 previously wrapped direction.
+        let delta_raw = args
             .get("delta_lines")
             .and_then(|v| v.as_i64())
-            .unwrap_or(-3) as i32;
+            .ok_or_else(|| ToolError::InvalidArguments("Missing 'delta_lines' parameter".into()))?;
+        if !(-50..=50).contains(&delta_raw) {
+            return Err(ToolError::InvalidArguments(format!(
+                "'delta_lines' out of range ({delta_raw}, expected -50..=50)"
+            )));
+        }
+        let delta = delta_raw as i32;
 
         win32::scroll_mouse(delta).map_err(ToolError::ExecutionFailed)?;
         let direction = if delta > 0 { "up" } else { "down" };

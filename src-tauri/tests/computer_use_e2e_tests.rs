@@ -309,3 +309,76 @@ async fn test_autonomy_tiers_and_perception_latency_benchmark() {
     assert!(!obs_semantic.observation_id.is_empty());
     assert!(obs_visual.timestamp_ms >= obs_semantic.timestamp_ms);
 }
+
+#[test]
+fn computer_use_alias_cannot_weaken_tiers() {
+    // Regression: computer_use primitives used to default to Tier1, so a
+    // Win+R -> powershell -> type chain ran approval-free while the same
+    // actions via standalone tools were Tier3.
+    let policy = AutonomyPolicy::default();
+
+    let (tier, dec) = policy.evaluate_tool(
+        "computer_use",
+        &json!({ "primitive": "send_hotkey", "combination": "win+r" }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+    assert!(matches!(dec, AutonomyDecision::RequireApproval { .. }));
+
+    let (tier, _) = policy.evaluate_tool(
+        "computer_use",
+        &json!({ "primitive": "type_text", "text": "powershell -enc AAAA" }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+
+    let (tier, _) = policy.evaluate_tool(
+        "computer_use",
+        &json!({ "primitive": "paste_text" }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+
+    // Bare shell names are code execution, not friendly aliases.
+    let (tier, _) = policy.evaluate_tool(
+        "computer_use",
+        &json!({ "primitive": "open_app", "app_name": "powershell" }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+
+    let (tier, _) = policy.evaluate_tool(
+        "launch_app",
+        &json!({ "app_name": "C:\\Windows\\System32\\cmd.exe" }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+
+    // Destructive click targets escalate; benign ones stay Tier1.
+    let (tier, _) = policy.evaluate_tool(
+        "computer_use",
+        &json!({ "primitive": "click_element", "target": "Delete file permanently" }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+
+    let (tier, dec) = policy.evaluate_tool(
+        "computer_use",
+        &json!({ "primitive": "click_element", "target": "Settings gear icon" }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier1ReversibleInteraction);
+    assert_eq!(dec, AutonomyDecision::AllowAutonomous);
+
+    // Read-only primitives stay Tier0.
+    let (tier, _) = policy.evaluate_tool(
+        "computer_use",
+        &json!({ "primitive": "read_ui_state" }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier0Observation);
+}
+
+#[test]
+fn strict_input_parsers_reject_garbage_without_sending() {
+    // All of these must fail *before* any SendInput/mouse_event fires.
+    assert!(dex_lib::native::win32::send_hotkey("Win+Bogus+R").is_err());
+    assert!(dex_lib::native::win32::send_hotkey("Ctrl+Shift").is_err()); // modifier-only
+    assert!(dex_lib::native::win32::send_hotkey("").is_err());
+    assert!(dex_lib::native::win32::send_hotkey("Ctrl+Ctrl+A").is_err()); // duplicate
+    assert!(dex_lib::native::win32::send_hotkey("Ctrl+Alt+Shift+F24+Extra+More").is_err()); // >4 parts
+    assert!(dex_lib::native::win32::scroll_mouse(100_000).is_err());
+    assert!(dex_lib::native::win32::type_text("").is_err());
+}
