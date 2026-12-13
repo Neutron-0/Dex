@@ -136,6 +136,8 @@ impl AutonomyPolicy {
             | "web_search"
             | "fetch_url" => AutonomyTier::Tier0Observation,
 
+            "wait_for_window" => AutonomyTier::Tier0Observation,
+
             // Tier 1: Reversible desktop/browser/memory interaction
             "focus_window"
             | "snap_window"

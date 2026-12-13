@@ -35,6 +35,7 @@ impl Planner {
                 ("get_system_stats", "Query Win32 kernel metrics for CPU, RAM, and battery state"),
                 ("list_windows", "List all visible desktop application windows with titles and process IDs"),
                 ("focus_window", "Bring an application window to foreground by title: {\"title\": string}"),
+                ("wait_for_window", "Wait for a launched window/app to appear before focusing or typing: {\"query\": string, \"timeout_ms\": optional}"),
                 ("type_text", "Type simulated text into foreground window: {\"text\": string, \"expected_app\": optional app/window guard}"),
                 ("take_screenshot", "Capture desktop screenshot buffer"),
                 ("read_file", "Read text contents of a file on disk: {\"path\": string}"),

@@ -783,50 +783,52 @@ pub trait Tool: Send + Sync {
 | 1 | `SystemStatsTool` | System | No | CPU, RAM, disk, uptime, temperatures |
 | 2 | `ListWindowsTool` | System | No | Enumerate open windows with PIDs |
 | 3 | `FocusWindowTool` | System | No | Bring window to foreground |
-| 4 | `TypeTextTool` | System | No | Inject text via clipboard + Ctrl+V |
-| 5 | `ActiveContextTool` | System | No | Get foreground window + Git context |
-| 6 | `ExecuteTerminalTool` | System | **Yes** | Run PowerShell/shell commands |
-| 7 | `SnapWindowTool` | Windows | No | Position windows (left/right/maximize/minimize) |
-| 8 | `ControlHardwareSettingTool` | Windows | No | Volume, media playback, brightness |
-| 9 | `LaunchAppTool` | Windows | No | Universal app launcher (ShellExecuteW + Start Menu) |
-| 10 | `SendHotkeyTool` | Windows | No | Inject keyboard shortcuts |
-| 11 | `ScrollMouseTool` | Windows | No | Mouse wheel scroll events |
-| 12 | `MultiAppOrchestratorTool` | Windows | No | Multi-app coordination sequences |
-| 13 | `TerminalSessionCreateTool` | Terminal | No | Create ConPTY interactive session |
-| 14 | `TerminalSessionSendTool` | Terminal | No | Send input to session |
-| 15 | `TerminalSessionReadTool` | Terminal | No | Read session output |
-| 16 | `TerminalSessionCloseTool` | Terminal | No | Close session |
-| 17 | `ComputerTool` | Screen | No | CUA-style screenshot + click/type/scroll |
-| 18 | `TakeScreenshotTool` | Screen | No | Capture current screen |
-| 19 | `ShowSomNumbersTool` | Screen | No | Show numbered SOM overlay |
-| 20 | `ClickSomNumberTool` | Screen | No | Click SOM badge by number |
-| 21 | `FindUiElementTool` | UIA | No | Search UIA accessibility tree |
-| 22 | `UiAutomationActuatorTool` | UIA | No | Interact with UIA elements |
-| 23 | `DumpWindowAccessibilityTreeTool` | UIA | No | Full tree dump |
-| 24 | `VlmVisualGroundTool` | VLM | No | Locate element by visual description |
-| 25 | `VlmDescribeScreenTool` | VLM | No | Describe screen contents |
-| 26 | `BrowserDomInspectTool` | Browser | No | Chrome DOM accessibility tree |
-| 27 | `BrowserActuateTool` | Browser | No | Click/type/navigate in Chrome |
-| 28 | `BrowserTabsTool` | Browser | No | Manage Chrome tabs |
-| 29 | `ReadFileTool` | Files | No | Read file contents |
-| 30 | `WriteFileTool` | Files | **Yes** | Write/create files |
-| 31 | `ListDirectoryTool` | Files | No | List directory contents |
-| 32 | `SearchFilesTool` | Files | No | Search for files by pattern |
-| 33 | `CodeEditTool` | Code | **Yes** | Exact string replacement in code |
-| 34 | `ApplyPatchTool` | Code | **Yes** | Append/prepend code patches |
-| 35 | `GitStatusTool` | Code | No | Git status + recent log |
-| 36 | `CodingAgentTool` | Code | No | Agentic coding loop |
-| 37 | `VoiceTextEditTool` | Voice | No | Select/delete/navigate text via voice |
-| 38 | `WebSearchTool` | Web | No | Multi-engine web search |
-| 39 | `FetchUrlTool` | Web | No | Fetch and extract web page content |
-| 40 | `DeepResearchTool` | Web | No | Autonomous multi-page research synthesis |
-| 41 | `RememberTool` | Memory | No | Store semantic memory |
-| 42 | `RecallTool` | Memory | No | Retrieve memories by query |
-| 43 | `ListMemoriesTool` | Memory | No | List all stored memories |
-| 44 | `ExecuteSkillTool` | Skills | No | Run a registered skill script |
-| 45 | `SelfEngineerSkillTool` | Skills | No | LLM generates + tests + persists a skill |
+| 4 | `WaitForWindowTool` | Windows | No | Poll until a window/app appears (read-only) |
+| 5 | `TypeTextTool` | System | **Yes** | Inject Unicode text via SendInput keystrokes |
+| 6 | `ActiveContextTool` | System | No | Get foreground window + Git context |
+| 7 | `ExecuteTerminalTool` | System | **Yes** | Run PowerShell/shell commands |
+| 8 | `SnapWindowTool` | Windows | No | Position windows (left/right/maximize/minimize) |
+| 9 | `ControlHardwareSettingTool` | Windows | No | Volume, media playback, brightness |
+| 10 | `LaunchAppTool` | Windows | No | Universal app launcher (ShellExecuteW + Start Menu) |
+| 11 | `SendHotkeyTool` | Windows | No | Inject keyboard shortcuts |
+| 12 | `ScrollMouseTool` | Windows | No | Mouse wheel scroll events |
+| 13 | `MultiAppOrchestratorTool` | Windows | No | Multi-app coordination sequences |
+| 14 | `TerminalSessionCreateTool` | Terminal | No | Create ConPTY interactive session |
+| 15 | `TerminalSessionSendTool` | Terminal | No | Send input to session |
+| 16 | `TerminalSessionReadTool` | Terminal | No | Read session output |
+| 17 | `TerminalSessionCloseTool` | Terminal | No | Close session |
+| 18 | `ComputerUseTool` | Screen | No | Closed-loop CUA engine (observe/act/verify/recover) |
+| 19 | `ComputerTool` | Screen | No | CUA-style screenshot + click/type/scroll |
+| 20 | `TakeScreenshotTool` | Screen | No | Capture current screen |
+| 21 | `ShowSomNumbersTool` | Screen | No | Show numbered SOM overlay |
+| 22 | `ClickSomNumberTool` | Screen | No | Click SOM badge by number |
+| 23 | `FindUiElementTool` | UIA | No | Search UIA accessibility tree |
+| 24 | `UiAutomationActuatorTool` | UIA | No | Interact with UIA elements |
+| 25 | `DumpWindowAccessibilityTreeTool` | UIA | No | Full tree dump |
+| 26 | `VlmVisualGroundTool` | VLM | No | Locate element by visual description |
+| 27 | `VlmDescribeScreenTool` | VLM | No | Describe screen contents |
+| 28 | `BrowserDomInspectTool` | Browser | No | Chrome DOM accessibility tree |
+| 29 | `BrowserActuateTool` | Browser | No | Click/type/navigate in Chrome |
+| 30 | `BrowserTabsTool` | Browser | No | Manage Chrome tabs |
+| 31 | `ReadFileTool` | Files | No | Read file contents |
+| 32 | `WriteFileTool` | Files | **Yes** | Write/create files |
+| 33 | `ListDirectoryTool` | Files | No | List directory contents |
+| 34 | `SearchFilesTool` | Files | No | Search for files by pattern |
+| 35 | `CodeEditTool` | Code | **Yes** | Exact string replacement in code |
+| 36 | `ApplyPatchTool` | Code | **Yes** | Append/prepend code patches |
+| 37 | `GitStatusTool` | Code | No | Git status + recent log |
+| 38 | `CodingAgentTool` | Code | No | Agentic coding loop |
+| 39 | `VoiceTextEditTool` | Voice | No | Select/delete/navigate text via voice |
+| 40 | `WebSearchTool` | Web | No | Multi-engine web search |
+| 41 | `FetchUrlTool` | Web | No | Fetch and extract web page content |
+| 42 | `DeepResearchTool` | Web | No | Autonomous multi-page research synthesis |
+| 43 | `RememberTool` | Memory | No | Store semantic memory |
+| 44 | `RecallTool` | Memory | No | Retrieve memories by query |
+| 45 | `ListMemoriesTool` | Memory | No | List all stored memories |
+| 46 | `ExecuteSkillTool` | Skills | No | Run a registered skill script |
+| 47 | `SelfEngineerSkillTool` | Skills | No | LLM generates + tests + persists a skill |
 
-> **Note**: The tool count has grown to 45, with `requires_approval = true` on 4 destructive tools (terminal exec, file write, code edit, code patch).
+> **Note**: 47 tools are registered. Approval is decided per tool *and* by the effect-based autonomy policy: `type_text`, terminal exec, file writes and code edits/patches always prompt, while Tier-3 classified actions (explicit-path launches, destructive clicks/tab closes, `close_app`) prompt at dispatch time regardless of which tool name carries them.
 
 ---
 
@@ -1627,7 +1629,7 @@ Dex/
 │   │   ├── 📄 main.rs             # Entry point
 │   │   ├── 📁 engine/             # ExecutionRuntime, Planner, AgentLoop, LLM, Router
 │   │   ├── 📁 voice/              # Pipeline, VAD, AEC, WakeWord, ASR (Multi/Vosk/CloudWhisper)
-│   │   ├── 📁 tools/              # 45 Tool implementations, Registry
+│   │   ├── 📁 tools/              # 47 Tool implementations, Registry
 │   │   ├── 📁 skills/             # ★ NEW — SkillManager, presets, self-engineering
 │   │   ├── 📁 native/             # Win32, Web research, Overlay events, Local bridge
 │   │   ├── 📁 commands/           # 89 IPC command handlers (15 modules)
@@ -1828,7 +1830,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [BACKEND.md](docs/BACKEND.md) | Rust backend, Tokio threading, SQLite schema, module layout |
 | [FRONTEND.md](docs/FRONTEND.md) | React 19 architecture, Zustand stores, Dagre layout, UI hierarchy |
 | [IPC.md](docs/IPC.md) | Full IPC catalog — 89 commands & 10 event streams |
-| [TOOLS.md](docs/TOOLS.md) | 45-tool catalog, Tool trait, approval gating |
+| [TOOLS.md](docs/TOOLS.md) | 47-tool catalog, Tool trait, approval gating |
 | [VOICE.md](docs/VOICE.md) | Audio pipeline, WASAPI, multi-tier ASR, smart formatting |
 | [EXPANSION_PLAN.md](docs/EXPANSION_PLAN.md) | v1.0 roadmap — 6 pillars, phased delivery |
 | [SECURITY.md](docs/SECURITY.md) | PrivacyGate, SecretRedactor, DataEgressPolicy |

@@ -1,7 +1,7 @@
 # DEX — Native Tool System & Developer Guide
 
 > **Specification**: Revision 5.0 (Authoritative Hands-Free Zero-Touch Computing Release)  
-> **Total Built-in Native Tools**: 36 Native Tools  
+> **Total Built-in Native Tools**: 47 registered (all listed in §2; README has the full ID mapping)
 > **Tool Interface**: Asynchronous `Tool` Trait (`id`, `name`, `description`, `category`, `input_schema`, `requires_approval`, `execute`)  
 
 ---
@@ -29,13 +29,14 @@ flowchart TD
 
 ---
 
-## 2. Complete 36 Native Tools Catalog
+## 2. Native Tools Catalog (core automation set)
 
 | Tool ID | Category | Requires Approval | Description |
 |---|---|---|---|
 | `system_stats` | System | No | Queries Win32 kernel metrics for CPU, RAM, and battery state. |
 | `list_windows` | Windows | No | Enumerates all visible desktop top-level application windows. |
 | `focus_window` | Windows | No | Brings an application window to the foreground by title or process ID, and binds synthetic keyboard input to it. |
+| `wait_for_window` | Windows | No | Polls (read-only) until a window matching a title/process/alias appears, bounded by `timeout_ms`; use it between `launch_app` and focus/type instead of racing the launch. |
 | `type_text` | System | Yes | Types simulated Unicode text into the active foreground window; optional `expected_app` guard refuses when that app/window is not foreground. |
 | `active_context` | System | No | Returns active foreground window, Git branch, and repo state. |
 | `execute_terminal` | System | Yes | Runs single-shot shell commands and captures exit codes and stdout. |
@@ -69,6 +70,11 @@ flowchart TD
 | `remember` | Memory | No | Stores a semantic key-value fact into SQLite memory store. |
 | `recall` | Memory | No | Retrieves stored facts from semantic memory by key. |
 | `list_memories` | Memory | No | Lists all semantic memories recorded across sessions. |
+
+The remaining registered tools (covered in README §11) are `launch_app`,
+`send_hotkey`, `scroll_mouse`, `multi_app_orchestrator`, `computer_use`,
+`computer`, `coding_agent`, `deep_research`, `execute_skill` and
+`self_engineer_skill`.
 
 ---
 

@@ -380,6 +380,26 @@ fn computer_use_alias_cannot_weaken_tiers() {
     assert_eq!(tier, AutonomyTier::Tier1ReversibleInteraction);
 }
 
+#[test]
+fn wait_for_window_tool_is_registered_and_read_only() {
+    use dex_lib::computer_use::{AutonomyDecision, AutonomyPolicy, AutonomyTier};
+    use dex_lib::tools::create_default_tool_registry;
+
+    let registry = create_default_tool_registry();
+    let tool = registry
+        .get("wait_for_window")
+        .expect("wait_for_window must be registered");
+    assert!(
+        !tool.requires_approval(&serde_json::json!({ "query": "notepad" })),
+        "a read-only wait must not require approval"
+    );
+
+    let (tier, decision) =
+        AutonomyPolicy::default().evaluate_tool("wait_for_window", &serde_json::json!({ "query": "notepad" }));
+    assert_eq!(tier, AutonomyTier::Tier0Observation);
+    assert!(matches!(decision, AutonomyDecision::AllowAutonomous));
+}
+
 #[tokio::test]
 async fn cancelled_token_aborts_inflight_wait_without_actuating() {
     use dex_lib::cancel::{scope, CancellationToken};

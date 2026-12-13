@@ -20,6 +20,7 @@ pub mod text_edit;
 pub mod uia;
 pub mod vlm;
 pub mod web;
+pub mod window_wait;
 pub mod windows;
 
 use std::sync::Arc;
@@ -32,6 +33,7 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(system::SystemStatsTool));
     reg.register(Arc::new(system::ListWindowsTool));
     reg.register(Arc::new(system::FocusWindowTool));
+    reg.register(Arc::new(window_wait::WaitForWindowTool));
     reg.register(Arc::new(system::TypeTextTool));
     reg.register(Arc::new(system::ActiveContextTool));
     reg.register(Arc::new(terminal::ExecuteTerminalTool));
