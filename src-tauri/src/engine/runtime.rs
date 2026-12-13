@@ -826,6 +826,28 @@ impl ExecutionRuntime {
         active.get(execution_id).cloned()
     }
 
+    /// The currently actuating execution, if any (same predicate the
+    /// single-actuator start guard uses: non-dry-run and non-terminal).
+    /// Voice cancel/explain must use this — `get_history` only contains
+    /// *finalized* runs, so cancelling `get_history(1)` silently no-ops
+    /// against an already-finished execution while a real run continues.
+    pub async fn get_active_execution(&self) -> Option<Execution> {
+        let active = self.active_executions.read().await;
+        active
+            .values()
+            .filter(|e| {
+                !e.dry_run
+                    && !matches!(
+                        e.status,
+                        ExecutionStatus::Completed
+                            | ExecutionStatus::Failed
+                            | ExecutionStatus::Cancelled
+                    )
+            })
+            .max_by_key(|e| e.created_at_ms)
+            .cloned()
+    }
+
     /// Get execution history.
     pub async fn get_history(&self, limit: usize) -> Vec<ExecutionSummary> {
         // Merge DB + memory by id (memory wins: it is fresher). Previously a
@@ -954,5 +976,41 @@ mod tests {
             .await
             .expect_err("a paused run can resume and actuate, so it must hold the slot");
         assert!(err.contains("already active"));
+    }
+
+    #[tokio::test]
+    async fn get_active_execution_tracks_the_actuator_slot() {
+        let rt = ExecutionRuntime::new_offline_in_memory();
+        assert!(rt.get_active_execution().await.is_none());
+
+        park_synthetic_run(&rt, ExecutionStatus::Executing).await;
+        let active = rt
+            .get_active_execution()
+            .await
+            .expect("executing run must be reported active");
+        assert_eq!(active.id, "synthetic-busy");
+
+        // Terminal state releases the slot (voice cancel must not target it).
+        {
+            let mut map = rt.active_executions.write().await;
+            map.get_mut("synthetic-busy").unwrap().status = ExecutionStatus::Completed;
+        }
+        assert!(rt.get_active_execution().await.is_none());
+
+        // Paused still counts (it can resume and actuate).
+        {
+            let mut map = rt.active_executions.write().await;
+            map.get_mut("synthetic-busy").unwrap().status = ExecutionStatus::Paused;
+        }
+        assert!(rt.get_active_execution().await.is_some());
+
+        // Dry runs never actuate, so they never hold the slot.
+        {
+            let mut map = rt.active_executions.write().await;
+            let e = map.get_mut("synthetic-busy").unwrap();
+            e.status = ExecutionStatus::Executing;
+            e.dry_run = true;
+        }
+        assert!(rt.get_active_execution().await.is_none());
     }
 }

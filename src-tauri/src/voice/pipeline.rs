@@ -814,14 +814,14 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 }
             }
             DeterministicAction::CloseApp { app_name } => {
-                let focus_res = self
-                    .tools
-                    .execute("focus_window", json!({ "title_query": app_name }))
-                    .await;
-                if focus_res.is_ok() {
-                    self.perform_undo();
+                // Post WM_CLOSE to the matching window directly. (This
+                // previously called perform_undo(), which sends Ctrl+Z —
+                // "close notepad" undid the user's last edit instead of
+                // closing anything.) WM_CLOSE lets the app prompt to save.
+                match crate::native::win32::close_window(&app_name) {
+                    Ok(()) => Ok(format!("Closed {app_name}")),
+                    Err(e) => Ok(format!("Could not close {app_name}: {e}")),
                 }
-                Ok(format!("Closed {app_name}"))
             }
             DeterministicAction::ShowSomNumbers => {
                 let res = self
@@ -938,12 +938,22 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 match directive {
                     ContinuityDirective::StopOrPause => {
                         if let Some(ref runtime) = self.runtime {
-                            let active = runtime.get_history(1).await;
-                            if let Some(latest) = active.first() {
-                                let _ = runtime.cancel_execution(&latest.id).await;
+                            match runtime.get_active_execution().await {
+                                Some(active) => {
+                                    return match runtime.cancel_execution(&active.id).await {
+                                        Ok(()) => Ok(format!(
+                                            "Stopped active operation '{}'.",
+                                            active.goal
+                                        )),
+                                        Err(e) => Ok(format!(
+                                            "Could not stop the active operation: {e}"
+                                        )),
+                                    };
+                                }
+                                None => return Ok("No active operation is running.".to_string()),
                             }
                         }
-                        Ok("Stopped active operation.".to_string())
+                        Ok("Execution runtime unavailable.".to_string())
                     }
                     ContinuityDirective::SwitchWindow => {
                         let _ = crate::native::win32::send_hotkey("Alt+Tab");
@@ -951,11 +961,12 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                     }
                     ContinuityDirective::ExplainCurrentAction => {
                         if let Some(ref runtime) = self.runtime {
-                            let active = runtime.get_history(1).await;
-                            if let Some(latest) = active.first() {
+                            if let Some(active) = runtime.get_active_execution().await {
                                 return Ok(format!(
                                     "Current task '{}' is {:?} ({} steps).",
-                                    latest.goal, latest.status, latest.step_count
+                                    active.goal,
+                                    active.status,
+                                    active.steps.len()
                                 ));
                             }
                         }
@@ -977,12 +988,20 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             }
             DeterministicAction::Cancel => {
                 if let Some(ref runtime) = self.runtime {
-                    let active = runtime.get_history(1).await;
-                    if let Some(latest) = active.first() {
-                        let _ = runtime.cancel_execution(&latest.id).await;
+                    match runtime.get_active_execution().await {
+                        Some(active) => {
+                            return match runtime.cancel_execution(&active.id).await {
+                                Ok(()) => Ok(format!(
+                                    "Cancelled active operation '{}'.",
+                                    active.goal
+                                )),
+                                Err(e) => Ok(format!("Could not cancel the active operation: {e}")),
+                            };
+                        }
+                        None => return Ok("No active operation is running.".to_string()),
                     }
                 }
-                Ok("Cancelled active operation".to_string())
+                Ok("Execution runtime unavailable.".to_string())
             }
         }
     }
