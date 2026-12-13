@@ -1173,11 +1173,11 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 
 ---
 
-## 17. IPC Layer — 88 Commands & 10 Event Streams
+## 17. IPC Layer — 89 Commands & 10 Event Streams
 
-### Command Catalog (88 Commands across 15 Modules)
+### Command Catalog (89 Commands across 15 Modules)
 
-#### Execution (8)
+#### Execution (9)
 | Command | Signature |
 |:---|:---|
 | `start_execution` | `(goal: String) → execution_id: String` |
@@ -1630,7 +1630,7 @@ Dex/
 │   │   ├── 📁 tools/              # 45 Tool implementations, Registry
 │   │   ├── 📁 skills/             # ★ NEW — SkillManager, presets, self-engineering
 │   │   ├── 📁 native/             # Win32, Web research, Overlay events, Local bridge
-│   │   ├── 📁 commands/           # 88 IPC command handlers (15 modules)
+│   │   ├── 📁 commands/           # 89 IPC command handlers (15 modules)
 │   │   ├── 📁 activity/           # Bus, Normalizer, Deduplicator, Timeline
 │   │   ├── 📁 agents/             # Cursor + Claude monitoring
 │   │   ├── 📁 attention/          # Policy, Diagnostics
@@ -1827,7 +1827,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture, topology, execution state machine (rev 5.0) |
 | [BACKEND.md](docs/BACKEND.md) | Rust backend, Tokio threading, SQLite schema, module layout |
 | [FRONTEND.md](docs/FRONTEND.md) | React 19 architecture, Zustand stores, Dagre layout, UI hierarchy |
-| [IPC.md](docs/IPC.md) | Full IPC catalog — 88 commands & 10 event streams |
+| [IPC.md](docs/IPC.md) | Full IPC catalog — 89 commands & 10 event streams |
 | [TOOLS.md](docs/TOOLS.md) | 45-tool catalog, Tool trait, approval gating |
 | [VOICE.md](docs/VOICE.md) | Audio pipeline, WASAPI, multi-tier ASR, smart formatting |
 | [EXPANSION_PLAN.md](docs/EXPANSION_PLAN.md) | v1.0 roadmap — 6 pillars, phased delivery |
@@ -1883,5 +1883,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 222 Tests · 19 Subsystems · 46 Tools · 88 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 222 Tests · 19 Subsystems · 46 Tools · 89 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>
