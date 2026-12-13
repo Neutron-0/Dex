@@ -263,7 +263,14 @@ impl ExecutionRuntime {
                 };
 
                 if let Some(d) = &self.db {
-                    let _ = d.save_execution(&summary, exec.final_answer.as_deref());
+                    // Persist the full step list so History can replay this
+                    // run after a restart (payloads stay memory-only).
+                    let steps_json = serde_json::to_string(&exec.steps).ok();
+                    let _ = d.save_execution(
+                        &summary,
+                        exec.final_answer.as_deref(),
+                        steps_json.as_deref(),
+                    );
                 }
 
                 let mut hist = self.history.write().await;
@@ -644,11 +651,16 @@ impl ExecutionRuntime {
                 dry_run: exec.dry_run,
             };
             let final_answer = exec.final_answer.clone();
-            (summary, final_answer)
+            let steps_json = serde_json::to_string(&exec.steps).ok();
+            (summary, final_answer, steps_json)
         };
 
         if let Some(d) = &self.db {
-            let _ = d.save_execution(&finalized.0, finalized.1.as_deref());
+            let _ = d.save_execution(
+                &finalized.0,
+                finalized.1.as_deref(),
+                finalized.2.as_deref(),
+            );
         }
 
         {
@@ -820,10 +832,36 @@ impl ExecutionRuntime {
         Ok(())
     }
 
-    /// Get execution details by ID.
+    /// Get execution details by ID. Falls back to the persisted history
+    /// record after a restart (the active map is empty then); recovered
+    /// records are forced terminal so they can never block the
+    /// single-actuator slot or be mistaken for a live run.
     pub async fn get_execution(&self, execution_id: &str) -> Option<Execution> {
-        let active = self.active_executions.read().await;
-        active.get(execution_id).cloned()
+        {
+            let active = self.active_executions.read().await;
+            if let Some(exec) = active.get(execution_id) {
+                return Some(exec.clone());
+            }
+        }
+
+        let mut record = self.db.as_ref()?.get_execution_record(execution_id)?;
+        if !matches!(
+            record.status,
+            ExecutionStatus::Completed | ExecutionStatus::Failed | ExecutionStatus::Cancelled
+        ) {
+            record.status = ExecutionStatus::Failed;
+            record.error = Some(
+                "Recovered from history after restart; not resumable".to_string(),
+            );
+        }
+
+        let mut active = self.active_executions.write().await;
+        Some(
+            active
+                .entry(execution_id.to_string())
+                .or_insert(record)
+                .clone(),
+        )
     }
 
     /// The currently actuating execution, if any (same predicate the
@@ -1012,5 +1050,48 @@ mod tests {
             e.dry_run = true;
         }
         assert!(rt.get_active_execution().await.is_none());
+    }
+
+    #[tokio::test]
+    async fn get_execution_recovers_history_record_and_forces_terminal() {
+        let rt = ExecutionRuntime::new_in_memory();
+        let db = rt.db.as_ref().expect("in-memory runtime has a db");
+
+        // A row stored with a non-terminal status (simulate a crash-time
+        // write or legacy data): recovery must force it terminal so it can
+        // never hold the actuator slot.
+        let summary = ExecutionSummary {
+            id: "hist_1".to_string(),
+            goal: "was running before restart".to_string(),
+            status: ExecutionStatus::Executing,
+            created_at_ms: 1700000000000,
+            duration_ms: None,
+            step_count: 0,
+            has_error: true,
+            dry_run: true,
+        };
+        db.save_execution(&summary, Some("partial"), Some("[]")).unwrap();
+
+        let got = rt
+            .get_execution("hist_1")
+            .await
+            .expect("history record must be recovered");
+        assert_eq!(got.status, ExecutionStatus::Failed);
+        assert!(
+            got.error
+                .as_deref()
+                .unwrap_or("")
+                .contains("Recovered from history"),
+            "unexpected error: {:?}",
+            got.error
+        );
+        assert!(got.dry_run);
+        assert_eq!(got.final_answer.as_deref(), Some("partial"));
+        assert!(
+            rt.get_active_execution().await.is_none(),
+            "recovered record must not hold the actuator slot"
+        );
+
+        assert!(rt.get_execution("unknown_id").await.is_none());
     }
 }

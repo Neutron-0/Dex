@@ -47,16 +47,20 @@ fn test_execution_history_persistence() {
         dry_run: true,
     };
 
-    db.save_execution(&summary1, Some("CPU: 15%")).expect("Save exec 1 failed");
-    db.save_execution(&summary2, None).expect("Save exec 2 failed");
+    db.save_execution(&summary1, Some("CPU: 15%"), None)
+        .expect("Save exec 1 failed");
+    db.save_execution(&summary2, None, None).expect("Save exec 2 failed");
 
     let history = db.get_execution_history(10).expect("Get history failed");
     assert_eq!(history.len(), 2);
     // Ordered DESC by created_at_ms
     assert_eq!(history[0].id, "exec_test_2");
     assert_eq!(history[0].status, ExecutionStatus::Failed);
+    // dry_run persisted (was hardcoded false for DB rows before).
+    assert!(history[0].dry_run, "dry_run flag must round-trip");
     assert_eq!(history[1].id, "exec_test_1");
     assert_eq!(history[1].status, ExecutionStatus::Completed);
+    assert!(!history[1].dry_run);
 }
 
 #[test]

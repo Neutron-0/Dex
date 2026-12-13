@@ -1327,7 +1327,7 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 | Table | Schema | Purpose |
 |:---|:---|:---|
 | `kv_store` | `key TEXT PRIMARY KEY, value TEXT, updated_at INTEGER` | Settings, onboarding state, provider config |
-| `execution_history` | `id TEXT PK, prompt TEXT, status TEXT, steps_json TEXT, created_at INTEGER, completed_at INTEGER` | Execution history |
+| `execution_history` | `id TEXT PK, goal TEXT, status TEXT, created_at_ms INTEGER, duration_ms INTEGER, step_count INTEGER, has_error INTEGER, final_answer TEXT, steps_json TEXT, dry_run INTEGER` | Execution history (full step replay after restart; payloads stay memory-only) |
 | `memories` | `id TEXT PK, key TEXT, value TEXT, metadata TEXT, created_at INTEGER` | Semantic memory store |
 
 ### Skills Manifest (JSON File)

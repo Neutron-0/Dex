@@ -5,7 +5,7 @@
 //! - Execution run history and final summaries
 //! - Semantic memory facts
 
-use crate::engine::{ExecutionStatus, ExecutionSummary};
+use crate::engine::{Execution, ExecutionStatus, ExecutionStep, ExecutionSummary};
 use rusqlite::{params, Connection, OptionalExtension};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -15,6 +15,29 @@ static SHARED_DATABASE: OnceLock<Mutex<Option<Arc<Database>>>> = OnceLock::new()
 pub struct Database {
     conn: Mutex<Connection>,
     pub db_path: PathBuf,
+}
+
+/// Parse a persisted status string. Unknown values (legacy/corrupt) map to
+/// Completed — history rows are only written at finalize, so anything
+/// unrecognized is treated as a finished run rather than a live one.
+fn status_from_str(s: &str) -> ExecutionStatus {
+    match s {
+        "idle" => ExecutionStatus::Idle,
+        "received" => ExecutionStatus::Received,
+        "understanding" => ExecutionStatus::Understanding,
+        "planning" => ExecutionStatus::Planning,
+        "executing" => ExecutionStatus::Executing,
+        "waiting_approval" => ExecutionStatus::WaitingApproval,
+        "observing" => ExecutionStatus::Observing,
+        "deciding" => ExecutionStatus::Deciding,
+        "verifying" => ExecutionStatus::Verifying,
+        "recovering" => ExecutionStatus::Recovering,
+        "replanning" => ExecutionStatus::Replanning,
+        "paused" => ExecutionStatus::Paused,
+        "failed" => ExecutionStatus::Failed,
+        "cancelled" => ExecutionStatus::Cancelled,
+        _ => ExecutionStatus::Completed,
+    }
 }
 
 impl Database {
@@ -106,6 +129,40 @@ impl Database {
             [],
         ).map_err(|e| format!("Failed to create execution_history table: {e}"))?;
 
+        // Migrations for older installs: steps_json persists the full step
+        // list so History can replay a run after a restart (previously only
+        // the summary was stored and get_execution returned None post-
+        // restart); dry_run was likewise never persisted in history rows.
+        {
+            let existing: Vec<String> = {
+                let mut stmt = conn
+                    .prepare("PRAGMA table_info(execution_history)")
+                    .map_err(|e| format!("Failed to inspect execution_history schema: {e}"))?;
+                let mut rows = stmt
+                    .query([])
+                    .map_err(|e| format!("Failed to inspect execution_history schema: {e}"))?;
+                let mut names = Vec::new();
+                while let Some(row) = rows.next().map_err(|e| e.to_string())? {
+                    names.push(row.get::<_, String>(1).map_err(|e| e.to_string())?);
+                }
+                names
+            };
+            if !existing.iter().any(|c| c == "steps_json") {
+                conn.execute(
+                    "ALTER TABLE execution_history ADD COLUMN steps_json TEXT",
+                    [],
+                )
+                .map_err(|e| format!("Failed to add steps_json column: {e}"))?;
+            }
+            if !existing.iter().any(|c| c == "dry_run") {
+                conn.execute(
+                    "ALTER TABLE execution_history ADD COLUMN dry_run INTEGER NOT NULL DEFAULT 0",
+                    [],
+                )
+                .map_err(|e| format!("Failed to add dry_run column: {e}"))?;
+            }
+        }
+
         // 3. Semantic Memory table
         conn.execute(
             "CREATE TABLE IF NOT EXISTS memories (
@@ -169,7 +226,12 @@ impl Database {
     // EXECUTION HISTORY METHODS
     // ==========================================
 
-    pub fn save_execution(&self, summary: &ExecutionSummary, final_answer: Option<&str>) -> Result<(), String> {
+    pub fn save_execution(
+        &self,
+        summary: &ExecutionSummary,
+        final_answer: Option<&str>,
+        steps_json: Option<&str>,
+    ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let status_str = match summary.status {
             ExecutionStatus::Idle => "idle",
@@ -190,14 +252,16 @@ impl Database {
         };
 
         conn.execute(
-            "INSERT INTO execution_history (id, goal, status, created_at_ms, duration_ms, step_count, has_error, final_answer)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+            "INSERT INTO execution_history (id, goal, status, created_at_ms, duration_ms, step_count, has_error, final_answer, steps_json, dry_run)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
                 status = excluded.status,
                 duration_ms = excluded.duration_ms,
                 step_count = excluded.step_count,
                 has_error = excluded.has_error,
-                final_answer = excluded.final_answer;",
+                final_answer = excluded.final_answer,
+                steps_json = excluded.steps_json,
+                dry_run = excluded.dry_run;",
             params![
                 summary.id,
                 summary.goal,
@@ -207,6 +271,8 @@ impl Database {
                 summary.step_count as i64,
                 if summary.has_error { 1 } else { 0 },
                 final_answer,
+                steps_json,
+                if summary.dry_run { 1 } else { 0 },
             ],
         ).map_err(|e| format!("Failed to save execution summary: {e}"))?;
 
@@ -227,7 +293,7 @@ impl Database {
     pub fn get_execution_history(&self, limit: usize) -> Result<Vec<ExecutionSummary>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
-            "SELECT id, goal, status, created_at_ms, duration_ms, step_count, has_error
+            "SELECT id, goal, status, created_at_ms, duration_ms, step_count, has_error, dry_run
              FROM execution_history
              ORDER BY created_at_ms DESC
              LIMIT ?1;",
@@ -235,28 +301,13 @@ impl Database {
 
         let rows = stmt.query_map(params![limit as i64], |row| {
             let status_str: String = row.get(2)?;
-            let status = match status_str.as_str() {
-                "idle" => ExecutionStatus::Idle,
-                "received" => ExecutionStatus::Received,
-                "understanding" => ExecutionStatus::Understanding,
-                "planning" => ExecutionStatus::Planning,
-                "executing" => ExecutionStatus::Executing,
-                "waiting_approval" => ExecutionStatus::WaitingApproval,
-                "observing" => ExecutionStatus::Observing,
-                "deciding" => ExecutionStatus::Deciding,
-                "verifying" => ExecutionStatus::Verifying,
-                "recovering" => ExecutionStatus::Recovering,
-                "replanning" => ExecutionStatus::Replanning,
-                "paused" => ExecutionStatus::Paused,
-                "failed" => ExecutionStatus::Failed,
-                "cancelled" => ExecutionStatus::Cancelled,
-                _ => ExecutionStatus::Completed,
-            };
+            let status = status_from_str(&status_str);
 
             let created_at_i64: i64 = row.get(3)?;
             let duration_i64: Option<i64> = row.get(4)?;
             let step_count_i64: i64 = row.get(5)?;
             let has_error_i32: i32 = row.get(6)?;
+            let dry_run_i32: i32 = row.get(7)?;
 
             Ok(ExecutionSummary {
                 id: row.get(0)?,
@@ -266,7 +317,7 @@ impl Database {
                 duration_ms: duration_i64.map(|d| d as u64),
                 step_count: step_count_i64 as usize,
                 has_error: has_error_i32 != 0,
-                dry_run: false, // not persisted in history rows (pre-dry-run schema)
+                dry_run: dry_run_i32 != 0,
             })
         }).map_err(|e| format!("Failed to query execution history: {e}"))?;
 
@@ -275,6 +326,50 @@ impl Database {
             list.push(summary);
         }
         Ok(list)
+    }
+
+    /// Reconstruct a full execution record from history (post-restart
+    /// replay). Steps come from the persisted steps_json (empty for rows
+    /// saved before that column existed); payloads are never persisted, so
+    /// the payload store starts empty. Returns None for unknown ids and
+    /// for unreadable/corrupt rows rather than failing the IPC call.
+    pub fn get_execution_record(&self, execution_id: &str) -> Option<Execution> {
+        let conn = self.conn.lock().ok()?;
+        let row = conn
+            .query_row(
+                "SELECT id, goal, status, created_at_ms, duration_ms, final_answer, steps_json, dry_run
+                 FROM execution_history WHERE id = ?1;",
+                params![execution_id],
+                |row| {
+                    Ok((
+                        row.get::<_, String>(0)?,
+                        row.get::<_, String>(1)?,
+                        row.get::<_, String>(2)?,
+                        row.get::<_, i64>(3)?,
+                        row.get::<_, Option<i64>>(4)?,
+                        row.get::<_, Option<String>>(5)?,
+                        row.get::<_, Option<String>>(6)?,
+                        row.get::<_, i64>(7)?,
+                    ))
+                },
+            )
+            .optional()
+            .ok()??;
+
+        let (id, goal, status_str, created_ms, duration_ms, final_answer, steps_json, dry_run) = row;
+        let steps: Vec<ExecutionStep> = steps_json
+            .as_deref()
+            .and_then(|j| serde_json::from_str(j).ok())
+            .unwrap_or_default();
+
+        let mut exec = Execution::new(id, goal);
+        exec.status = status_from_str(&status_str);
+        exec.created_at_ms = created_ms as u64;
+        exec.updated_at_ms = created_ms as u64 + duration_ms.unwrap_or(0) as u64;
+        exec.steps = steps;
+        exec.final_answer = final_answer;
+        exec.dry_run = dry_run != 0;
+        Some(exec)
     }
 
     // ==========================================
@@ -383,4 +478,121 @@ pub struct ExportSnapshot {
     pub kv: Vec<(String, String)>,
     pub executions: Vec<ExecutionSummary>,
     pub memories: Vec<(String, String)>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_db_path(tag: &str) -> PathBuf {
+        std::env::temp_dir().join(format!(
+            "dex_db_test_{}_{}_{}.db",
+            tag,
+            std::process::id(),
+            chrono::Utc::now().timestamp_millis()
+        ))
+    }
+
+    fn sample_summary(dry_run: bool) -> ExecutionSummary {
+        ExecutionSummary {
+            id: "exec_roundtrip".to_string(),
+            goal: "open notepad and type".to_string(),
+            status: ExecutionStatus::Completed,
+            created_at_ms: 1700000000000,
+            duration_ms: Some(250),
+            step_count: 1,
+            has_error: false,
+            dry_run,
+        }
+    }
+
+    #[test]
+    fn steps_and_dry_run_round_trip_after_reopen() {
+        let path = temp_db_path("roundtrip");
+        let step = ExecutionStep::new(
+            "step_1".to_string(),
+            1,
+            1,
+            "Launch notepad".to_string(),
+            "thought".to_string(),
+            Some("launch_app".to_string()),
+            Some(serde_json::json!({ "app_name": "notepad" })),
+            false,
+        );
+        let steps_json = serde_json::to_string(&[step]).unwrap();
+
+        {
+            let db = Database::new(&path).unwrap();
+            db.save_execution(&sample_summary(true), Some("done"), Some(&steps_json))
+                .unwrap();
+        } // close before reopen
+
+        let db = Database::new(&path).unwrap();
+        let record = db
+            .get_execution_record("exec_roundtrip")
+            .expect("record must survive reopen");
+        assert_eq!(record.goal, "open notepad and type");
+        assert_eq!(record.status, ExecutionStatus::Completed);
+        assert!(record.dry_run, "dry_run must persist");
+        assert_eq!(record.final_answer.as_deref(), Some("done"));
+        assert_eq!(record.steps.len(), 1);
+        assert_eq!(record.steps[0].intent, "Launch notepad");
+        assert_eq!(
+            record.steps[0].tool_name.as_deref(),
+            Some("launch_app")
+        );
+        assert!(record.payload_store.is_empty(), "payloads never persist");
+
+        let history = db.get_execution_history(10).unwrap();
+        assert!(history.iter().any(|s| s.dry_run));
+
+        assert!(db.get_execution_record("nope").is_none());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn legacy_schema_migrates_on_open() {
+        let path = temp_db_path("legacy");
+        {
+            // Pre-migration schema: no steps_json / dry_run columns.
+            let conn = Connection::open(&path).unwrap();
+            conn.execute(
+                "CREATE TABLE execution_history (
+                    id TEXT PRIMARY KEY,
+                    goal TEXT NOT NULL,
+                    status TEXT NOT NULL,
+                    created_at_ms INTEGER NOT NULL,
+                    duration_ms INTEGER,
+                    step_count INTEGER NOT NULL,
+                    has_error INTEGER NOT NULL,
+                    final_answer TEXT
+                );",
+                [],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO execution_history (id, goal, status, created_at_ms, duration_ms, step_count, has_error, final_answer)
+                 VALUES ('legacy_1', 'old goal', 'completed', 1700000000000, 10, 0, 0, 'old answer');",
+                [],
+            )
+            .unwrap();
+        }
+
+        let db = Database::new(&path).unwrap();
+        let history = db.get_execution_history(10).unwrap();
+        assert_eq!(history.len(), 1);
+        assert!(!history[0].dry_run, "migrated rows default dry_run=false");
+
+        let record = db
+            .get_execution_record("legacy_1")
+            .expect("legacy row must reconstruct");
+        assert!(record.steps.is_empty(), "no steps_json in legacy rows");
+        assert_eq!(record.final_answer.as_deref(), Some("old answer"));
+
+        // Saving into the migrated schema works.
+        db.save_execution(&sample_summary(false), None, None).unwrap();
+        assert!(db.get_execution_record("exec_roundtrip").is_some());
+
+        let _ = std::fs::remove_file(&path);
+    }
 }
