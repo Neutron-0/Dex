@@ -121,6 +121,10 @@ impl Planner {
                             s.requires_approval || tool_required || autonomy_required,
                         ))
                     })
+                    // Bound plan size: the executor runs at most 10 steps,
+                    // and an unbounded LLM plan would bloat the plan-gate
+                    // preview / persisted steps for no benefit.
+                    .take(50)
                     .collect::<Vec<_>>();
 
                 // Sequential plans execute in order: record the control-flow
