@@ -41,7 +41,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
       throw new Error('An execution is already in progress');
     }
     try {
-      set({ status: 'received', isExecuting: true });
+      set({ status: 'received', isExecuting: true, error: null });
       const executionId = await tauriService.startExecution(goal, dryRun);
       set((_state) => ({
         currentExecution: {
@@ -115,7 +115,9 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
 
       return executionId;
     } catch (e: unknown) {
-      set({ status: 'failed', isExecuting: false });
+      // Record the refusal (e.g. backend single-actuator guard: another run
+      // is active) so error surfaces can show it, not only the caller.
+      set({ status: 'failed', isExecuting: false, error: String(e) });
       throw e;
     }
   },

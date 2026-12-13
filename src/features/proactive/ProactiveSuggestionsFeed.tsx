@@ -8,7 +8,7 @@ import type { SuggestionSource, SuggestionUrgency } from '../../types/proactive'
 
 export const ProactiveSuggestionsFeed: React.FC = () => {
   const { suggestions, fetchSuggestions, dismissSuggestion, acceptSuggestion } = useProactiveStore();
-  const { startExecution } = useExecutionStore();
+  const { startExecution, isExecuting } = useExecutionStore();
 
   useEffect(() => {
     void fetchSuggestions();
@@ -21,9 +21,18 @@ export const ProactiveSuggestionsFeed: React.FC = () => {
   if (suggestions.length === 0) return null;
 
   const handleAccept = async (id: string) => {
+    // Accepting dismisses the suggestion server-side; if a run is already
+    // active the start would be refused and the suggestion lost. Leave it
+    // in the feed instead.
+    if (isExecuting) return;
     const goal = await acceptSuggestion(id);
     if (goal) {
-      void startExecution(goal);
+      try {
+        await startExecution(goal);
+      } catch {
+        // Start refused (e.g. a run began meanwhile); executionStore
+        // records the error. Never leave an unhandled rejection.
+      }
     }
   };
 
