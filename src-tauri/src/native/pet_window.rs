@@ -140,25 +140,35 @@ pub fn spawn_topology_watchdog(app: AppHandle) {
         let mut last = String::new();
         loop {
             std::thread::sleep(std::time::Duration::from_secs(5));
-            let Some(win) = app.get_webview_window("widget") else {
-                continue;
-            };
-            let monitors = collect_monitor_work_areas(&win);
-            let signature = monitor_signature(&monitors);
-            if signature.is_empty() {
-                continue;
-            }
-            if last.is_empty() {
-                last = signature;
-                continue;
-            }
-            if signature != last {
-                log::info!(
-                    target: "pet",
-                    "display topology changed ({} work areas)", monitors.len()
-                );
-                last = signature;
-                reclamp_pet_window(&app);
+            // Supervised iteration: a panic in monitor enumeration or
+            // reclamping must not silently kill the watchdog thread.
+            let app_ref = &app;
+            let last_ref = &mut last;
+            let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || {
+                let Some(win) = app_ref.get_webview_window("widget") else {
+                    return;
+                };
+                let monitors = collect_monitor_work_areas(&win);
+                let signature = monitor_signature(&monitors);
+                if signature.is_empty() {
+                    return;
+                }
+                if last_ref.is_empty() {
+                    *last_ref = signature;
+                    return;
+                }
+                if signature != *last_ref {
+                    log::info!(
+                        target: "pet",
+                        "display topology changed ({} work areas)", monitors.len()
+                    );
+                    *last_ref = signature;
+                    reclamp_pet_window(app_ref);
+                }
+            }))
+            .is_err();
+            if panicked {
+                log::error!(target: "pet", "topology watchdog iteration panicked; continuing");
             }
         }
     });

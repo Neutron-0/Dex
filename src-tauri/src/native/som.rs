@@ -14,6 +14,11 @@ use std::time::{Duration, Instant};
 /// overlay almost certainly describes a UI that has since changed.
 pub const SOM_MAX_BADGE_AGE: Duration = Duration::from_secs(120);
 
+/// Maximum badges per generation. Dense UIA trees (IDEs, browsers) can
+/// enumerate thousands of elements; numbering all of them floods the
+/// overlay DOM and the tool payload for no usable benefit.
+pub const SOM_MAX_BADGES: usize = 256;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SomBadge {
     pub number: u32,
@@ -78,6 +83,9 @@ impl SomOverlayMap {
         let mut count = 1u32;
 
         for el in elements {
+            if result.len() >= SOM_MAX_BADGES {
+                break;
+            }
             // Filter out root containers with huge dimensions
             if el.bounds.width > 2400 && el.bounds.height > 1400 {
                 continue;
