@@ -90,10 +90,13 @@ impl CommandParser {
         ];
 
         for marker in correction_markers {
-            if let Some(pos) = lower.find(marker) {
+            // Search in the ORIGINAL text (boundary-safe): indices into the
+            // lowercased copy misalign when lowercasing expands a char
+            // (e.g. 'İ' → 'i̇'), which panicked the slice below.
+            if let Some((pos, end)) = crate::utils::find_case_insensitive(trimmed, marker) {
                 // Only treat as correction if there was text preceding the marker
                 if pos > 0 {
-                    let after = trimmed[pos + marker.len()..].trim();
+                    let after = trimmed[end..].trim();
                     if !after.is_empty() {
                         return CommandParseResult {
                             command: SpokenCommand::None,
@@ -156,5 +159,14 @@ mod tests {
         let res2 = CommandParser::parse("actually I wanted to ask something");
         assert_eq!(res2.command, SpokenCommand::None);
         assert_eq!(res2.remaining_text, "actually I wanted to ask something");
+    }
+
+    #[test]
+    fn inline_correction_survives_unicode_lowercase_expansion() {
+        // 'İ' lowercases to two chars (i + combining dot): byte indices
+        // from the lowercased copy previously mis-sliced/panicked here.
+        let res = CommandParser::parse("İstanbul meeting, actually, Ankara");
+        assert_eq!(res.command, SpokenCommand::None);
+        assert_eq!(res.remaining_text, "Ankara");
     }
 }
