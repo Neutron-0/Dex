@@ -44,6 +44,48 @@ impl Default for CdpClient {
     }
 }
 
+/// Validate a CDP WebSocket URL before connecting.
+///
+/// The URL comes from the debugging server's tab list, i.e. from whatever
+/// process is bound to 127.0.0.1:9222. A prefix check is not enough:
+/// `ws://127.0.0.1:9222@evil.example/` passes a string-prefix test but its
+/// real host is evil.example (the "127.0.0.1:9222" part is userinfo).
+/// Parse properly and require a loopback host.
+fn validate_cdp_ws_url(ws_url: &str) -> Result<(), String> {
+    let url = reqwest::Url::parse(ws_url).map_err(|e| e.to_string())?;
+    if url.scheme() != "ws" && url.scheme() != "wss" {
+        return Err(format!("unsupported scheme '{}'", url.scheme()));
+    }
+    let host = url.host_str().unwrap_or_default();
+    let bare = host
+        .strip_prefix('[')
+        .and_then(|h| h.strip_suffix(']'))
+        .unwrap_or(host);
+    let is_loopback = bare.eq_ignore_ascii_case("localhost")
+        || bare
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|ip| ip.is_loopback());
+    if !is_loopback {
+        return Err(format!("host '{host}' is not loopback"));
+    }
+    Ok(())
+}
+
+/// Percent-encode a path segment (tab ids come from the debugging server;
+/// an unescaped value must not be able to alter the request path).
+fn encode_path_segment(segment: &str) -> String {
+    let mut out = String::with_capacity(segment.len());
+    for b in segment.bytes() {
+        match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(b as char)
+            }
+            _ => out.push_str(&format!("%{b:02X}")),
+        }
+    }
+    out
+}
+
 impl CdpClient {
     pub fn new(port: u16) -> Self {
         Self {
@@ -213,7 +255,11 @@ impl CdpClient {
 
     /// Close a browser tab
     pub async fn close_tab(&self, tab_id: &str) -> Result<(), String> {
-        let endpoint = format!("{}/json/close/{}", self.base_url(), tab_id);
+        let endpoint = format!(
+            "{}/json/close/{}",
+            self.base_url(),
+            encode_path_segment(tab_id)
+        );
         self.client
             .get(&endpoint)
             .send()
@@ -228,9 +274,8 @@ impl CdpClient {
         method: &str,
         params: Value,
     ) -> Result<Value, String> {
-        if !ws_url.starts_with("ws://127.0.0.1:") && !ws_url.starts_with("ws://localhost:") {
-            return Err(format!("Security error: CDP WebSocket connection restricted to local loopback interface, rejected '{ws_url}'"));
-        }
+        validate_cdp_ws_url(ws_url)
+            .map_err(|e| format!("Security error: CDP WebSocket connection restricted to local loopback interface, rejected '{ws_url}': {e}"))?;
 
         let (mut ws_stream, _) = tokio_tungstenite::connect_async(ws_url)
             .await
@@ -400,5 +445,41 @@ impl CdpClient {
         );
 
         self.evaluate(ws_url, &script).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cdp_ws_url_must_be_loopback() {
+        for ok in [
+            "ws://127.0.0.1:9222/devtools/page/ABC",
+            "ws://localhost:9222/devtools/page/ABC",
+            "ws://[::1]:9222/devtools/page/ABC",
+            "wss://127.0.0.1:9223/x",
+        ] {
+            assert!(validate_cdp_ws_url(ok).is_ok(), "must allow {ok}");
+        }
+        for bad in [
+            // Userinfo trick that defeats a string-prefix check.
+            "ws://127.0.0.1:9222@evil.example/devtools",
+            "ws://evil.example:9222/devtools",
+            "ws://192.168.1.20:9222/devtools",
+            "http://127.0.0.1:9222/devtools",
+            "not a url",
+            "",
+        ] {
+            assert!(validate_cdp_ws_url(bad).is_err(), "must reject {bad}");
+        }
+    }
+
+    #[test]
+    fn path_segment_encoding_neutralizes_traversal() {
+        assert_eq!(encode_path_segment("ABC123"), "ABC123");
+        assert_eq!(encode_path_segment("../version"), "..%2Fversion");
+        assert_eq!(encode_path_segment("a?b#c"), "a%3Fb%23c");
+        assert_eq!(encode_path_segment("a b"), "a%20b");
     }
 }
