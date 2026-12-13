@@ -347,15 +347,27 @@ impl Tool for SendHotkeyTool {
             .get("combination")
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'combination'".into()))?;
+        if combo.trim().is_empty() || combo.len() > 64 {
+            return Err(ToolError::InvalidArguments(
+                "Missing or invalid 'combination' (max 64 chars)".into(),
+            ));
+        }
 
         // Hotkeys are global; a drifted focus turns e.g. Ctrl+S into a save
-        // in the wrong document. Optional guard fails closed instead.
-        if let Some(expected) = args
+        // in the wrong document. Optional guard fails closed instead; an
+        // explicitly provided empty expected_app is rejected, not ignored.
+        if let Some(expected_value) = args
             .get("expected_app")
             .or_else(|| args.get("expected_window"))
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
         {
+            let expected = expected_value.as_str().ok_or_else(|| {
+                ToolError::InvalidArguments("'expected_app' must be a string".into())
+            })?;
+            if expected.trim().is_empty() {
+                return Err(ToolError::InvalidArguments(
+                    "'expected_app' must not be empty when provided".into(),
+                ));
+            }
             win32::assert_foreground_matches(expected).map_err(ToolError::ExecutionFailed)?;
         }
 

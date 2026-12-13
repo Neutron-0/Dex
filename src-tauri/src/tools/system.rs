@@ -103,16 +103,37 @@ impl Tool for TypeTextTool {
     fn requires_approval(&self, _args: &serde_json::Value) -> bool { true }
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let text = args.get("text").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'text'".into()))?;
+        if text.is_empty() {
+            return Err(ToolError::InvalidArguments("'text' must not be empty".into()));
+        }
+        // Bound typing volume: keystroke streaming is slow even at small
+        // delays, and an unbounded payload turns cancel latency into
+        // minutes of unwanted input. (Bridge /api/type caps lower, 4000.)
+        const MAX_TYPE_CHARS: usize = 100_000;
+        let char_count = text.chars().count();
+        if char_count > MAX_TYPE_CHARS {
+            return Err(ToolError::InvalidArguments(format!(
+                "'text' too long ({char_count} chars, max {MAX_TYPE_CHARS})"
+            )));
+        }
         // Typing has no target on Win32: without a guard, focus theft sends
         // the text to whatever window happens to be active. Check right
-        // before dispatch so the refusal names the mismatch.
-        if let Some(expected) = args
+        // before dispatch so the refusal names the mismatch. An explicitly
+        // provided but empty expected_app is a caller bug — reject it
+        // instead of silently dropping the guard.
+        if let Some(expected_value) = args
             .get("expected_app")
             .or_else(|| args.get("expected_window"))
             .or_else(|| args.get("app_name"))
-            .and_then(|v| v.as_str())
-            .filter(|s| !s.trim().is_empty())
         {
+            let expected = expected_value.as_str().ok_or_else(|| {
+                ToolError::InvalidArguments("'expected_app' must be a string".into())
+            })?;
+            if expected.trim().is_empty() {
+                return Err(ToolError::InvalidArguments(
+                    "'expected_app' must not be empty when provided".into(),
+                ));
+            }
             win32::assert_foreground_matches(expected).map_err(ToolError::ExecutionFailed)?;
         }
         win32::type_text(text).map_err(ToolError::ExecutionFailed)?;
