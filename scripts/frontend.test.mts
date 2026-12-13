@@ -353,3 +353,49 @@ test('Cyber Cat GIF frame delays stay at original speed (not sped up)', () => {
   }
   assert.ok(firstDelayCs('public/dex-boot-cat.gif') >= 9);
 });
+
+test('history utils filter and format execution summaries', async () => {
+  const { filterHistoryByQuery, formatDurationMs, formatHistoryDate, statusTone } =
+    await import('../src/features/history/historyUtils.ts');
+  const items = [
+    { id: 'exec_1', goal: 'Launch notepad and type notes', status: 'completed', created_at_ms: 1700000000000, duration_ms: 1500, step_count: 3, has_error: false },
+    { id: 'exec_2', goal: 'Delete old downloads', status: 'failed', created_at_ms: 1700000001000, duration_ms: null, step_count: 1, has_error: true, dry_run: true },
+  ] as never[];
+  assert.equal(filterHistoryByQuery(items, '').length, 2);
+  assert.equal(filterHistoryByQuery(items, 'notepad').length, 1);
+  assert.equal(filterHistoryByQuery(items, 'FAILED').length, 1);
+  assert.equal(filterHistoryByQuery(items, 'exec_2').length, 1);
+  assert.equal(filterHistoryByQuery(items, 'nope').length, 0);
+  assert.equal(formatDurationMs(250), '250 ms');
+  assert.equal(formatDurationMs(1500), '1.5 s');
+  assert.equal(formatDurationMs(90000), '1m 30s');
+  assert.equal(formatDurationMs(null), '—');
+  assert.equal(formatDurationMs(undefined), '—');
+  assert.equal(formatHistoryDate(0), 'Unknown date');
+  assert.ok(formatHistoryDate(1700000000000).length > 4);
+  assert.match(statusTone('completed'), /emerald/);
+  assert.match(statusTone('failed'), /rose/);
+  assert.match(statusTone('waiting_approval'), /amber/);
+});
+
+test('execution store loadExecution + clearLoadedExecution (history replay path)', async () => {
+  const { useExecutionStore } = await import('../src/stores/executionStore.ts');
+  const store = useExecutionStore.getState();
+
+  await store.loadExecution('exec_1');
+  const loaded = useExecutionStore.getState().currentExecution;
+  assert.ok(loaded, 'loadExecution should populate currentExecution from history');
+  assert.equal(typeof loaded.id, 'string');
+  assert.ok(Array.isArray(loaded.steps));
+
+  // While executing, clearing is refused (live run must not be wiped).
+  await store.startExecution('Check system stats');
+  assert.equal(useExecutionStore.getState().isExecuting, true);
+  assert.equal(useExecutionStore.getState().clearLoadedExecution(), false);
+  assert.ok(useExecutionStore.getState().currentExecution);
+
+  await store.cancelExecution();
+  assert.equal(useExecutionStore.getState().clearLoadedExecution(), true);
+  assert.equal(useExecutionStore.getState().currentExecution, null);
+  assert.equal(useExecutionStore.getState().status, 'idle');
+});

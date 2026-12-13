@@ -10,6 +10,7 @@ import { useOnboardingStore } from '../stores/onboardingStore';
 import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles, Pause, Play, Square } from 'lucide-react';
 
 const ActivityTimeline = lazy(() => import('../features/timeline/ActivityTimeline').then(m => ({ default: m.ActivityTimeline })));
+const HistoryView = lazy(() => import('../features/history/HistoryView').then(m => ({ default: m.HistoryView })));
 const AgentMonitorView = lazy(() => import('../features/agents/AgentMonitorView').then(m => ({ default: m.AgentMonitorView })));
 const ContextInspectorView = lazy(() => import('../features/context/ContextInspectorView').then(m => ({ default: m.ContextInspectorView })));
 const ModelManagementView = lazy(() => import('../features/models/ModelManagementView').then(m => ({ default: m.ModelManagementView })));
@@ -82,6 +83,8 @@ export const AppLayout: React.FC = () => {
                 ? 'Attention Diagnostics'
                 : activeTab === 'timeline'
                 ? 'Activity Timeline'
+                : activeTab === 'history'
+                ? 'Execution History'
                 : activeTab === 'agents'
                 ? 'Coding Agent Observation'
                 : activeTab === 'context'
@@ -185,6 +188,8 @@ export const AppLayout: React.FC = () => {
                 <SkillsView />
               ) : activeTab === 'timeline' ? (
                 <ActivityTimeline />
+              ) : activeTab === 'history' ? (
+                <HistoryView />
               ) : activeTab === 'agents' ? (
                 <AgentMonitorView />
               ) : activeTab === 'context' ? (

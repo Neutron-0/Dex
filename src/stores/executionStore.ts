@@ -21,6 +21,7 @@ interface ExecutionStoreState {
   pauseExecution: () => Promise<void>;
   resumeExecution: () => Promise<void>;
   approveStep: (stepId: string, approved: boolean) => Promise<void>;
+  clearLoadedExecution: () => boolean;
   processEvent: (event: ExecutionEvent) => void;
   loadExecution: (executionId: string) => Promise<void>;
 }
@@ -170,6 +171,15 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
     } finally {
       approvalInFlight.delete(flightKey);
     }
+  },
+
+  // After a backend history wipe, drop the in-memory projections too —
+  // previously the UI told users to restart the app to see a clean state
+  // while the deleted runs stayed on screen. Refuses while executing.
+  clearLoadedExecution: () => {
+    if (get().isExecuting) return false;
+    set({ currentExecution: null, status: 'idle', activeStepId: null, error: null });
+    return true;
   },
 
   loadExecution: async (executionId: string) => {

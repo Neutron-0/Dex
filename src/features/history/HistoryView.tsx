@@ -1,0 +1,137 @@
+// Execution History: browse past runs (persisted summaries), then replay
+// one into the Graph/Inspector via loadExecution. Previously the history
+// IPC existed with zero UI callers — yesterday's approvals/clicks were
+// unbrowseable after a restart.
+
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { AlertCircle, Clock, Eye, Loader2, RefreshCw, Search } from 'lucide-react';
+import { tauriService } from '../../services/tauri';
+import { useExecutionStore } from '../../stores/executionStore';
+import type { ExecutionSummary } from '../../types/execution';
+import {
+  filterHistoryByQuery,
+  formatDurationMs,
+  formatHistoryDate,
+  statusTone,
+} from './historyUtils';
+
+export const HistoryView: React.FC = () => {
+  const loadExecution = useExecutionStore((s) => s.loadExecution);
+  const [items, setItems] = useState<ExecutionSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState('');
+  const [openingId, setOpeningId] = useState<string | null>(null);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const history = await tauriService.getExecutionHistory(100);
+      setItems(history);
+    } catch (e: unknown) {
+      setError(String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refresh();
+  }, [refresh]);
+
+  const visible = useMemo(() => filterHistoryByQuery(items, query), [items, query]);
+
+  const handleOpen = async (id: string) => {
+    setOpeningId(id);
+    setError(null);
+    try {
+      await loadExecution(id);
+      window.dispatchEvent(new CustomEvent('dex:navigate-tab', { detail: 'graph' }));
+    } catch (e: unknown) {
+      setError(String(e));
+    } finally {
+      setOpeningId(null);
+    }
+  };
+
+  return (
+    <div className="h-full overflow-y-auto p-4 space-y-3">
+      <div className="flex items-center gap-2">
+        <h2 className="text-sm font-semibold text-gray-100 flex items-center gap-2">
+          <Clock className="w-4 h-4 text-violet-400" /> Execution History
+        </h2>
+        <span className="text-[11px] text-gray-500">{items.length} runs</span>
+        <div className="flex-1" />
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search goal, status, id…"
+            className="pl-8 pr-3 py-1.5 rounded-lg bg-[#181926] border border-[#2b2d42] text-xs text-gray-200 outline-none focus:border-violet-500/60 w-56"
+          />
+        </div>
+        <button
+          onClick={() => void refresh()}
+          disabled={loading}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1c1d2e] hover:bg-[#24263a] border border-[#2d2f47] text-[11px] text-gray-300 disabled:opacity-50"
+        >
+          {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+          Refresh
+        </button>
+      </div>
+
+      {error && (
+        <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-rose-600/15 border border-rose-500/40 text-rose-300 text-xs">
+          <AlertCircle className="w-4 h-4 shrink-0" /> {error}
+        </div>
+      )}
+
+      {loading && items.length === 0 ? (
+        <p className="text-xs text-gray-500 flex items-center gap-2">
+          <Loader2 className="w-4 h-4 animate-spin" /> Loading execution history…
+        </p>
+      ) : visible.length === 0 ? (
+        <p className="text-xs text-gray-500">
+          {items.length === 0
+            ? 'No executions recorded yet. Runs you start from Chat will appear here.'
+            : 'No executions match your search.'}
+        </p>
+      ) : (
+        <div className="space-y-1.5">
+          {visible.map((item) => (
+            <button
+              key={item.id}
+              onClick={() => void handleOpen(item.id)}
+              disabled={openingId === item.id}
+              className="w-full flex items-center gap-3 px-3 py-2.5 rounded-xl bg-[#151625] hover:bg-[#1b1c2e] border border-[#23243a] text-left transition-colors disabled:opacity-60"
+              title="Open this execution in the Graph"
+            >
+              <span className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold capitalize shrink-0 ${statusTone(item.status)}`}>
+                {item.status.replace(/_/g, ' ')}
+              </span>
+              {item.dry_run && (
+                <span className="px-2 py-0.5 rounded-full border bg-amber-600/20 text-amber-300 border-amber-500/40 text-[10px] font-semibold shrink-0">
+                  Dry run
+                </span>
+              )}
+              <span className="flex-1 min-w-0">
+                <span className="block text-xs text-gray-200 truncate">{item.goal}</span>
+                <span className="block text-[10px] text-gray-500">
+                  {formatHistoryDate(item.created_at_ms)} · {item.step_count} steps · {formatDurationMs(item.duration_ms)}
+                  {item.has_error ? ' · has errors' : ''}
+                </span>
+              </span>
+              {openingId === item.id ? (
+                <Loader2 className="w-4 h-4 animate-spin text-violet-300 shrink-0" />
+              ) : (
+                <Eye className="w-4 h-4 text-gray-500 shrink-0" />
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};

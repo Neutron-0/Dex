@@ -23,6 +23,29 @@ import {
   type UpdateProgress,
 } from '../../services/updaterService';
 import type { PreflightReport, PreflightStatus } from '../../types/onboarding';
+import { useExecutionStore } from '../../stores/executionStore';
+import { useChatStore } from '../../stores/chatStore';
+
+// After a backend data wipe, clear the in-memory projections immediately
+// (deleted runs must not stay on screen until restart). A running
+// execution is left alone — its live state is not history yet.
+function clearProjectionsAfterDelete(): boolean {
+  const cleared = useExecutionStore.getState().clearLoadedExecution();
+  if (cleared) {
+    useChatStore.setState({
+      approvalDialog: null,
+      messages: [
+        {
+          id: 'welcome',
+          role: 'assistant',
+          content: 'Hello! I am Dex, your ambient AI companion. How can I help you on Windows today?',
+          timestamp: Date.now(),
+        },
+      ],
+    });
+  }
+  return cleared;
+}
 
 const statusIcon: Record<PreflightStatus, React.ReactNode> = {
   ok: <CheckCircle2 className="w-4 h-4 text-emerald-400" />,
@@ -229,7 +252,12 @@ export const SystemHealthSection: React.FC = () => {
               if (!window.confirm('Delete execution history, memory, dictionary and timeline? Settings stay.')) return;
               try {
                 await tauriService.deleteUserData(false);
-                setDataMessage('History deleted. Restart Dex to see a clean state.');
+                const cleared = clearProjectionsAfterDelete();
+                setDataMessage(
+                  cleared
+                    ? 'History deleted. The current view has been cleared.'
+                    : 'History deleted. A running execution was left untouched.'
+                );
               } catch (err) {
                 setDataMessage(String(err));
               }
@@ -249,6 +277,7 @@ export const SystemHealthSection: React.FC = () => {
               if (!second) return;
               try {
                 await tauriService.deleteUserData(true);
+                clearProjectionsAfterDelete();
                 setDataMessage('All local data deleted. Restart Dex and complete onboarding again.');
               } catch (err) {
                 setDataMessage(String(err));
