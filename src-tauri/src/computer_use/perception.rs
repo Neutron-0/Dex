@@ -263,8 +263,19 @@ impl UnifiedPerceptionEngine {
             }
         }
 
-        // 4. Optional lightweight frame hash only when requested (for staleness/visual change check)
-        let frame_hash = if include_frame_hash {
+        // 4. Optional lightweight frame hash only when requested (for staleness/visual change check).
+        // Gated by the same ScreenCapture policy as every other capture:
+        // a hash still requires capturing the user's screen, so disabled
+        // shutter means no frame hash (verification then falls back to the
+        // active-title change check).
+        let frame_hash = if include_frame_hash
+            && crate::privacy::PrivacyGate::shared()
+                .check_access(&crate::privacy::ContextRequest::new(
+                    crate::privacy::SignalType::ScreenCapture,
+                    crate::privacy::PurposeTag::DirectTool,
+                ))
+                .is_ok()
+        {
             screen_capture::capture_active_window_jpeg_base64()
                 .ok()
                 .map(|(b64, _, x, y, w, h)| {
