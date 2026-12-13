@@ -869,14 +869,10 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Hardware updated: {}", res.summary))
             }
-            DeterministicAction::VoiceTextEdit { action, target, replacement } => {
-                let mut args = json!({ "action": action });
-                if let Some(t) = target {
-                    args["target"] = json!(t);
-                }
-                if let Some(r) = replacement {
-                    args["replacement"] = json!(r);
-                }
+            DeterministicAction::VoiceTextEdit { action, .. } => {
+                // The tool's contract key is "operation" (it previously
+                // received "action" here and rejected every call).
+                let args = json!({ "operation": action });
                 let res = self
                     .tools
                     .execute("voice_text_edit", args)

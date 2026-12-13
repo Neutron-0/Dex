@@ -5,10 +5,31 @@ use async_trait::async_trait;
 use serde_json::json;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_A, VK_BACK,
-    VK_CONTROL, VK_DELETE, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT,
+    VK_CONTROL, VK_DELETE, VK_END, VK_HOME, VK_LEFT, VK_RIGHT, VK_SHIFT, VK_TAB,
 };
 
 pub struct VoiceTextEditTool;
+
+/// Resolve the operation name from `operation` (canonical) or the `action`
+/// alias other tools/planners use. Split out so the alias contract is
+/// unit-testable without sending real keystrokes.
+fn resolve_operation(args: &serde_json::Value) -> Result<&str, ToolError> {
+    let value = args
+        .get("operation")
+        .or_else(|| args.get("action"))
+        .ok_or_else(|| {
+            ToolError::InvalidArguments("Missing 'operation' (or 'action')".into())
+        })?;
+    let op = value
+        .as_str()
+        .ok_or_else(|| ToolError::InvalidArguments("'operation' must be a string".into()))?;
+    if op.trim().is_empty() {
+        return Err(ToolError::InvalidArguments(
+            "'operation' must not be empty".into(),
+        ));
+    }
+    Ok(op)
+}
 
 #[async_trait]
 impl Tool for VoiceTextEditTool {
@@ -43,7 +64,9 @@ impl Tool for VoiceTextEditTool {
                         "delete_word_left",
                         "delete_line",
                         "go_to_start_of_line",
-                        "go_to_end_of_line"
+                        "go_to_end_of_line",
+                        "indent",
+                        "unindent"
                     ],
                     "description": "The text editing operation to perform"
                 }
@@ -52,10 +75,7 @@ impl Tool for VoiceTextEditTool {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
-        let op = args
-            .get("operation")
-            .and_then(|v| v.as_str())
-            .ok_or_else(|| ToolError::InvalidArguments("Missing 'operation'".into()))?;
+        let op = resolve_operation(&args)?;
 
         unsafe {
             match op {
@@ -91,6 +111,14 @@ impl Tool for VoiceTextEditTool {
                 }
                 "go_to_end_of_line" => {
                     send_single_key(VK_END);
+                }
+                "indent" => {
+                    // Tab at the caret (editors indent the line/selection).
+                    send_single_key(VK_TAB);
+                }
+                "unindent" => {
+                    // Shift+Tab dedents in editors.
+                    send_key_combo(&[VK_SHIFT, VK_TAB]);
                 }
                 other => {
                     return Err(ToolError::InvalidArguments(format!("Unsupported text operation: {}", other)));
@@ -133,6 +161,7 @@ unsafe fn send_single_key(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTU
     let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
 }
 
+
 unsafe fn send_key_combo(keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY]) {
     let mut inputs = Vec::with_capacity(keys.len() * 2);
 
@@ -169,4 +198,31 @@ unsafe fn send_key_combo(keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VI
     }
 
     let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn operation_resolution_accepts_canonical_and_alias_keys() {
+        assert_eq!(
+            resolve_operation(&json!({ "operation": "select_all" })).unwrap(),
+            "select_all"
+        );
+        // The voice pipeline historically sent "action" — must keep working.
+        assert_eq!(
+            resolve_operation(&json!({ "action": "indent" })).unwrap(),
+            "indent"
+        );
+        // Canonical key wins when both are present.
+        assert_eq!(
+            resolve_operation(&json!({ "operation": "delete_line", "action": "indent" }))
+                .unwrap(),
+            "delete_line"
+        );
+        assert!(resolve_operation(&json!({})).is_err());
+        assert!(resolve_operation(&json!({ "operation": "  " })).is_err());
+        assert!(resolve_operation(&json!({ "operation": 7 })).is_err());
+    }
 }
