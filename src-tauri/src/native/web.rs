@@ -407,7 +407,7 @@ const SEARCH_BODY_CAP: usize = 512 * 1024;
 /// Read a response body with a hard byte cap (surplus is drained-discarded
 /// only up to the cap point — we stop reading entirely at the cap; the
 /// caller only needs the head of search/fetch documents).
-async fn read_bytes_capped(
+pub(crate) async fn read_bytes_capped(
     mut resp: reqwest::Response,
     cap: usize,
 ) -> Result<Vec<u8>, String> {

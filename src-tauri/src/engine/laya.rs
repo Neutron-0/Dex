@@ -125,6 +125,32 @@ impl LayaEngine {
         }
     }
 
+    /// Privacy egress check for outbound Laya requests: state values may
+    /// carry the user's goal/transcript text. Loopback endpoints (the
+    /// default) pass the gate; remote endpoints are blocked in local-only
+    /// mode or when cloud egress is disabled.
+    fn egress_allowed(
+        &self,
+        state: &HashMap<String, String>,
+        questions: &HashMap<String, LayaQuestion>,
+    ) -> bool {
+        let mut sample = String::new();
+        for value in state.values() {
+            sample.push_str(value);
+            sample.push('\n');
+        }
+        for question in questions.values() {
+            match question {
+                LayaQuestion::Choice { instructions, .. } => sample.push_str(instructions),
+                LayaQuestion::Score { instructions, .. } => sample.push_str(instructions),
+                LayaQuestion::Noul { instructions } => sample.push_str(instructions),
+            }
+        }
+        crate::privacy::PrivacyGate::shared()
+            .validate_egress(&sample, &self.endpoint)
+            .is_ok()
+    }
+
     /// Evaluates a batch of typed questions over a state dictionary.
     /// Falls back gracefully to calibrated in-process heuristics if the local endpoint is unreachable.
     pub async fn decide(
@@ -164,6 +190,15 @@ impl LayaEngine {
             questions: questions.clone(),
         };
 
+        // Privacy egress gate: state values carry user text (the goal /
+        // transcript). In local-only mode a remote Laya endpoint must not
+        // receive it — fall back to in-process heuristics instead. (The
+        // default endpoint is loopback, which the gate allows.)
+        if !self.egress_allowed(&state, &questions) {
+            mark_fallback_outcome();
+            return (self.fallback_calibrate(&state, &questions), "laya_fallback_heuristics");
+        }
+
         // Try local Laya server endpoint
         match self
             .client
@@ -173,9 +208,12 @@ impl LayaEngine {
             .await
         {
             Ok(response) if response.status().is_success() => {
-                if let Ok(data) = response.json::<LayaDecisionResponse>().await {
-                    LAYA_LAST_OUTCOME.store(1, std::sync::atomic::Ordering::Relaxed);
-                    return (data.predictions, "laya_server");
+                let bytes = crate::native::web::read_bytes_capped(response, 512 * 1024).await;
+                if let Ok(bytes) = bytes {
+                    if let Ok(data) = serde_json::from_slice::<LayaDecisionResponse>(&bytes) {
+                        LAYA_LAST_OUTCOME.store(1, std::sync::atomic::Ordering::Relaxed);
+                        return (data.predictions, "laya_server");
+                    }
                 }
             }
             _ => {}
@@ -204,6 +242,14 @@ impl LayaEngine {
         );
 
         let request_body = LayaDecisionRequest { state, questions };
+
+        if !self.egress_allowed(&request_body.state, &request_body.questions) {
+            return Err(format!(
+                "Laya endpoint '{}' blocked by privacy policy (egress disabled or local-only mode)",
+                self.endpoint
+            ));
+        }
+
         let resp = self
             .client
             .post(&self.endpoint)
@@ -216,9 +262,8 @@ impl LayaEngine {
             return Err(format!("Laya endpoint '{}' returned HTTP {}", self.endpoint, resp.status()));
         }
 
-        let data = resp
-            .json::<LayaDecisionResponse>()
-            .await
+        let bytes = crate::native::web::read_bytes_capped(resp, 512 * 1024).await?;
+        let data: LayaDecisionResponse = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Invalid Laya response JSON from '{}': {e}", self.endpoint))?;
 
         if data.predictions.contains_key("is_alive") {
