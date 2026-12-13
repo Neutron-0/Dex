@@ -269,7 +269,7 @@ impl Tool for LaunchAppTool {
         // Delegate to the same classifier the agent/planner paths use so
         // this tool is never a weaker door than the autonomy policy.
         let (_tier, decision) =
-            crate::computer_use::AutonomyPolicy::default().evaluate_tool(self.id(), args);
+            crate::computer_use::AutonomyPolicy::current().evaluate_tool(self.id(), args);
         matches!(
             decision,
             crate::computer_use::AutonomyDecision::RequireApproval { .. }
@@ -334,7 +334,7 @@ impl Tool for SendHotkeyTool {
 
     fn requires_approval(&self, args: &serde_json::Value) -> bool {
         let (_tier, decision) =
-            crate::computer_use::AutonomyPolicy::default().evaluate_tool(self.id(), args);
+            crate::computer_use::AutonomyPolicy::current().evaluate_tool(self.id(), args);
         matches!(
             decision,
             crate::computer_use::AutonomyDecision::RequireApproval { .. }

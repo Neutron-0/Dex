@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -56,10 +57,67 @@ impl Default for AutonomyPolicy {
     }
 }
 
+/// Process-wide ceiling applied to newly constructed policies.
+///
+/// Defaults to Tier 2 (unchanged behavior). Users can tighten it in Settings;
+/// it can never be raised above Tier 2 because Tier 3/4 always require
+/// approval/blocking regardless of configuration.
+static ACTIVE_MAX_TIER: AtomicU8 = AtomicU8::new(AutonomyTier::Tier2WorkspaceOperation as u8);
+
+impl AutonomyTier {
+    /// Parse a persisted settings value. Unknown values fall back to the
+    /// default Tier 2 rather than silently tightening or loosening policy.
+    pub fn parse_setting(raw: &str) -> Self {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "tier0" | "tier_0" | "observation" | "observations" => Self::Tier0Observation,
+            "tier1" | "tier_1" | "reversible" => Self::Tier1ReversibleInteraction,
+            _ => Self::Tier2WorkspaceOperation,
+        }
+    }
+
+    pub fn as_setting(self) -> &'static str {
+        match self {
+            Self::Tier0Observation => "tier0",
+            Self::Tier1ReversibleInteraction => "tier1",
+            Self::Tier2WorkspaceOperation => "tier2",
+            Self::Tier3ExternallyConsequential | Self::Tier4RestrictedBlocked => "tier2",
+        }
+    }
+}
+
+/// Apply a user-selected autonomy ceiling to future policy instances.
+/// Values above Tier 2 are clamped: approval/blocking tiers cannot be made
+/// autonomous by configuration.
+pub fn set_active_max_tier(tier: AutonomyTier) {
+    let clamped = match tier {
+        AutonomyTier::Tier0Observation | AutonomyTier::Tier1ReversibleInteraction => tier,
+        _ => AutonomyTier::Tier2WorkspaceOperation,
+    };
+    ACTIVE_MAX_TIER.store(clamped as u8, Ordering::SeqCst);
+}
+
+pub fn active_max_tier() -> AutonomyTier {
+    match ACTIVE_MAX_TIER.load(Ordering::SeqCst) {
+        0 => AutonomyTier::Tier0Observation,
+        1 => AutonomyTier::Tier1ReversibleInteraction,
+        _ => AutonomyTier::Tier2WorkspaceOperation,
+    }
+}
+
 impl AutonomyPolicy {
     pub fn with_workspaces(workspaces: Vec<String>) -> Self {
         Self {
             authorized_workspaces: workspaces,
+            ..Default::default()
+        }
+    }
+
+    /// Policy honoring the process-wide user ceiling (Settings → Autonomy).
+    /// Use this at dispatch points instead of `default()` so a tightened
+    /// ceiling actually takes effect.
+    pub fn current() -> Self {
+        Self {
+            max_autonomous_tier: active_max_tier(),
             ..Default::default()
         }
     }
@@ -109,8 +167,7 @@ impl AutonomyPolicy {
         (tier, decision)
     }
 
-    pub fn classify_tool(&self, tool_id: &str, args: &Value) -> AutonomyTier {
-        // Check for Tier 4 destructive patterns in shell/script/file arguments first
+    pub fn classify_tool(&self, tool_id: &str, args: &Value) -> AutonomyTier {        // Check for Tier 4 destructive patterns in shell/script/file arguments first
         if Self::contains_tier4_destructive_pattern(args) {
             return AutonomyTier::Tier4RestrictedBlocked;
         }
@@ -359,3 +416,65 @@ impl AutonomyPolicy {
         BLOCKED_PATTERNS.iter().any(|p| serialized.contains(p))
     }
 }
+
+#[cfg(test)]
+mod settings_ceiling_tests {
+    use super::*;
+
+    #[test]
+    fn settings_values_parse_and_clamp_to_tier2() {
+        assert_eq!(AutonomyTier::parse_setting("tier0"), AutonomyTier::Tier0Observation);
+        assert_eq!(
+            AutonomyTier::parse_setting("TIER1"),
+            AutonomyTier::Tier1ReversibleInteraction
+        );
+        assert_eq!(
+            AutonomyTier::parse_setting("tier2"),
+            AutonomyTier::Tier2WorkspaceOperation
+        );
+        // Unknown/legacy values fall back to the default Tier 2.
+        assert_eq!(
+            AutonomyTier::parse_setting("tier9"),
+            AutonomyTier::Tier2WorkspaceOperation
+        );
+        assert_eq!(
+            AutonomyTier::parse_setting(""),
+            AutonomyTier::Tier2WorkspaceOperation
+        );
+        // Tier 3/4 can never be made autonomous by configuration.
+        assert_eq!(AutonomyTier::Tier3ExternallyConsequential.as_setting(), "tier2");
+        assert_eq!(AutonomyTier::Tier4RestrictedBlocked.as_setting(), "tier2");
+    }
+
+    #[test]
+    fn current_policy_honors_tightened_ceiling_then_restores() {
+        // Single test owns the global to avoid cross-test races.
+        set_active_max_tier(AutonomyTier::Tier1ReversibleInteraction);
+        assert_eq!(active_max_tier(), AutonomyTier::Tier1ReversibleInteraction);
+
+        let policy = AutonomyPolicy::current();
+        let args = serde_json::json!({ "path": "notes.txt", "content": "x" });
+        let (tier, decision) = policy.evaluate_tool("write_file", &args);
+        assert_eq!(tier, AutonomyTier::Tier2WorkspaceOperation);
+        assert!(
+            matches!(decision, AutonomyDecision::RequireApproval { .. }),
+            "a Tier 2 write must require approval under a Tier 1 ceiling, got {decision:?}"
+        );
+
+        // Observations stay autonomous under the tightest ceiling.
+        let (_, decision) = policy.evaluate_tool("list_windows", &serde_json::json!({}));
+        assert!(matches!(decision, AutonomyDecision::AllowAutonomous));
+
+        // Attempting to raise past Tier 2 clamps back to Tier 2 (no bypass).
+        set_active_max_tier(AutonomyTier::Tier4RestrictedBlocked);
+        assert_eq!(active_max_tier(), AutonomyTier::Tier2WorkspaceOperation);
+        let (_, decision) = AutonomyPolicy::current()
+            .evaluate_tool("write_file", &serde_json::json!({ "path": "notes.txt", "content": "x" }));
+        assert!(matches!(decision, AutonomyDecision::AllowWithCheckpoint));
+
+        // Restore the process default for other tests / later dispatches.
+        set_active_max_tier(AutonomyTier::Tier2WorkspaceOperation);
+        assert_eq!(active_max_tier(), AutonomyTier::Tier2WorkspaceOperation);
+    }
+}
+

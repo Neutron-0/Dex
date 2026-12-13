@@ -146,7 +146,7 @@ impl AgentTurnLoop {
         // Previous step id for ControlFlow dependency chaining (the field
         // was serialized but always empty on the agent path).
         let mut last_step_id: Option<String> = None;
-        let autonomy = crate::computer_use::AutonomyPolicy::default();
+        let autonomy = crate::computer_use::AutonomyPolicy::current();
 
         while turn_count < self.max_turns {
             turn_count += 1;

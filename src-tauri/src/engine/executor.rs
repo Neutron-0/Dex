@@ -74,7 +74,7 @@ impl Executor {
             if let Some(tool_id) = snap.tool_name.clone() {
                 let args = snap.tool_arguments.clone().unwrap_or(serde_json::Value::Null);
                 let (_tier, decision) =
-                    crate::computer_use::AutonomyPolicy::default().evaluate_tool(&tool_id, &args);
+                    crate::computer_use::AutonomyPolicy::current().evaluate_tool(&tool_id, &args);
                 match decision {
                     crate::computer_use::AutonomyDecision::Block { reason } => {
                         return Err(format!(

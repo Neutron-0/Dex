@@ -75,6 +75,14 @@ pub struct AppSettings {
     pub laya_endpoint: String,
     #[serde(default = "default_laya_threshold")]
     pub laya_confidence_threshold: f32,
+    /// Maximum autonomy tier allowed to run without approval ("tier0" |
+    /// "tier1" | "tier2"). Tier 3/4 always require approval/blocking.
+    #[serde(default = "default_max_autonomous_tier")]
+    pub max_autonomous_tier: String,
+}
+
+fn default_max_autonomous_tier() -> String {
+    "tier2".to_string()
 }
 
 fn default_laya_enabled() -> bool {
@@ -211,6 +219,7 @@ impl Default for AppSettings {
             laya_enabled: true,
             laya_endpoint: default_laya_endpoint(),
             laya_confidence_threshold: default_laya_threshold(),
+            max_autonomous_tier: default_max_autonomous_tier(),
         }
     }
 }
@@ -277,6 +286,12 @@ pub fn load_settings() -> AppSettings {
     for cfg in settings.providers.values_mut() {
         cfg.has_api_key = !cfg.api_key.trim().is_empty();
     }
+
+    // Keep the process-wide autonomy ceiling in sync with persisted settings
+    // (startup and every reload). Unknown/legacy values fall back to tier2.
+    crate::computer_use::set_active_max_tier(crate::computer_use::AutonomyTier::parse_setting(
+        &settings.max_autonomous_tier,
+    ));
 
     settings
 }
@@ -470,6 +485,12 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     for cfg in merged.providers.values_mut() {
         cfg.has_api_key = !cfg.api_key.trim().is_empty();
     }
+
+    // Apply immediately (no restart) so tightening autonomy affects the very
+    // next tool dispatch in this session.
+    crate::computer_use::set_active_max_tier(crate::computer_use::AutonomyTier::parse_setting(
+        &merged.max_autonomous_tier,
+    ));
 
     let mut encrypted = merged;
     map_api_keys(&mut encrypted, encrypt_api_key);

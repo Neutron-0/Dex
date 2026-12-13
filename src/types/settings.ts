@@ -80,6 +80,8 @@ export interface AppSettings {
   laya_enabled?: boolean;
   laya_endpoint?: string;
   laya_confidence_threshold?: number;
+  /** Autonomy ceiling: 'tier0' | 'tier1' | 'tier2' (Tier 3/4 always gated). */
+  max_autonomous_tier?: string;
 }
 
 export interface LayaDecisionResult {

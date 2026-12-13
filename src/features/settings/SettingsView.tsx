@@ -11,6 +11,7 @@ import { PrivacySettingsSection } from './PrivacySettingsSection';
 import { VoiceSettingsSection } from './VoiceSettingsSection';
 import { ProviderSettingsSection } from './ProviderSettingsSection';
 import { LayaSettingsSection } from './LayaSettingsSection';
+import { AutonomySettingsSection } from './AutonomySettingsSection';
 import { CyberCatGallery } from '../pet/CyberCatGallery';
 import { SystemHealthSection } from './SystemHealthSection';
 
@@ -28,6 +29,7 @@ export const SettingsView: React.FC = () => {
     script_model: 'llama-3.3-70b-versatile',
     vision_model: 'llama-3.2-11b-vision-preview',
     research_model: 'llama-3.3-70b-versatile',
+    max_autonomous_tier: 'tier2',
   });
   const [saved, setSaved] = useState(false);
 
@@ -95,6 +97,11 @@ export const SettingsView: React.FC = () => {
         <ProviderSettingsSection settings={settings} setSettings={setSettings} />
 
         <LayaSettingsSection
+          settings={settings}
+          onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+        />
+
+        <AutonomySettingsSection
           settings={settings}
           onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
         />

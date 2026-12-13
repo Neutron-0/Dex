@@ -74,7 +74,7 @@ impl Planner {
                 // file-write step as pre-approved. Effective approval is the
                 // OR of the LLM flag, the tool's own policy, and the
                 // autonomy classification; Tier-4 Block steps are dropped.
-                let policy = crate::computer_use::AutonomyPolicy::default();
+                let policy = crate::computer_use::AutonomyPolicy::current();
                 let steps = llm_steps
                     .into_iter()
                     .enumerate()
@@ -350,7 +350,7 @@ impl Planner {
         // the LLM was unavailable. Blocked (Tier4) steps are cancelled with
         // the reason recorded instead of being dropped silently.
         {
-            let policy = crate::computer_use::AutonomyPolicy::default();
+            let policy = crate::computer_use::AutonomyPolicy::current();
             for step in steps.iter_mut() {
                 if let Some(tool_id) = step.tool_name.clone() {
                     let args = step.tool_arguments.clone().unwrap_or(serde_json::Value::Null);

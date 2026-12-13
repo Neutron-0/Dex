@@ -119,6 +119,22 @@ signature:
 
 ---
 
+## 2d. Persisted Autonomy Ceiling
+
+Settings → **Autonomy Ceiling** stores `max_autonomous_tier` (`tier0` |
+`tier1` | `tier2`) in app settings. On load and on save,
+`set_active_max_tier()` updates a process-wide ceiling; dispatch points build
+`AutonomyPolicy::current()` instead of the hardcoded default, so a tightened
+ceiling applies to the very next tool call — no restart.
+
+- Configurable values stop at Tier 2: `set_active_max_tier` clamps Tier 3/4
+  back to Tier 2, so approval/blocking behaviour cannot be configured away.
+- Unknown or legacy values fall back to Tier 2 (the previous default).
+- The UI states the effect per level: observations only → reversible UI →
+  workspace operations.
+
+---
+
 ## 3. How to Create a New Native Tool (Step-by-Step)
 
 ```mermaid

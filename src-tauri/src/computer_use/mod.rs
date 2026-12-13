@@ -8,7 +8,9 @@ pub mod autonomy;
 pub mod engine;
 pub mod perception;
 
-pub use autonomy::{AutonomyDecision, AutonomyPolicy, AutonomyTier};
+pub use autonomy::{
+    active_max_tier, set_active_max_tier, AutonomyDecision, AutonomyPolicy, AutonomyTier,
+};
 pub use engine::{
     ActionOutcome, ActionPrimitive, ActionRequest, ComputerUseEngine, ExecutionTraceEntry,
     VerificationSpec,

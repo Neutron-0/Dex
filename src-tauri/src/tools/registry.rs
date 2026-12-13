@@ -148,7 +148,7 @@ impl ToolRegistry {
         // without a capability token yet, so blocking it here would break
         // every approved Tier3 step. Blocked invocations have no legitimate
         // approved path by policy design.
-        let (_tier, decision) = crate::computer_use::AutonomyPolicy::default().evaluate_tool(id, &args);
+        let (_tier, decision) = crate::computer_use::AutonomyPolicy::current().evaluate_tool(id, &args);
         if let crate::computer_use::AutonomyDecision::Block { reason } = decision {
             return Err(ToolError::PermissionDenied(reason));
         }

@@ -13,7 +13,6 @@ use serde_json::json;
 
 pub struct ComputerUseTool {
     engine: ComputerUseEngine,
-    autonomy: AutonomyPolicy,
 }
 
 impl Default for ComputerUseTool {
@@ -26,7 +25,6 @@ impl ComputerUseTool {
     pub fn new() -> Self {
         Self {
             engine: ComputerUseEngine::new(),
-            autonomy: AutonomyPolicy::default(),
         }
     }
 }
@@ -69,7 +67,7 @@ impl Tool for ComputerUseTool {
     }
 
     fn requires_approval(&self, args: &serde_json::Value) -> bool {
-        let (_tier, decision) = self.autonomy.evaluate_tool(self.id(), args);
+        let (_tier, decision) = AutonomyPolicy::current().evaluate_tool(self.id(), args);
         matches!(
             decision,
             AutonomyDecision::RequireApproval { .. } | AutonomyDecision::Block { .. }
@@ -80,7 +78,7 @@ impl Tool for ComputerUseTool {
         // Enforce at the tool boundary, not only in callers: a direct
         // ToolRegistry/voice/future caller must not bypass RequireApproval
         // (previously only Block was enforced here and Tier3 actions ran).
-        let (_tier, decision) = self.autonomy.evaluate_tool(self.id(), &args);
+        let (_tier, decision) = AutonomyPolicy::current().evaluate_tool(self.id(), &args);
         match decision {
             AutonomyDecision::Block { reason } => {
                 return Err(ToolError::PermissionDenied(reason));

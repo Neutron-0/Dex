@@ -353,7 +353,7 @@ impl Tool for BrowserTabsTool {
 
     fn requires_approval(&self, args: &serde_json::Value) -> bool {
         let (_tier, decision) =
-            crate::computer_use::AutonomyPolicy::default().evaluate_tool(self.id(), args);
+            crate::computer_use::AutonomyPolicy::current().evaluate_tool(self.id(), args);
         matches!(
             decision,
             crate::computer_use::AutonomyDecision::RequireApproval { .. }

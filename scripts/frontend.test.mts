@@ -378,6 +378,28 @@ test('history utils filter and format execution summaries', async () => {
   assert.match(statusTone('waiting_approval'), /amber/);
 });
 
+test('autonomy ceiling options are configurable-only and default to tier2', async () => {
+  const { AUTONOMY_TIER_OPTIONS, describeAutonomyTier } = await import(
+    '../src/features/settings/autonomyTiers.ts'
+  );
+  assert.deepEqual(
+    AUTONOMY_TIER_OPTIONS.map((o) => o.value),
+    ['tier0', 'tier1', 'tier2'],
+  );
+  for (const option of AUTONOMY_TIER_OPTIONS) {
+    assert.ok(option.label.length > 0);
+    assert.ok(option.detail.length > 20, `detail too short for ${option.value}`);
+  }
+  assert.ok(
+    AUTONOMY_TIER_OPTIONS.every((o) => o.value !== ('tier3' as never) && o.value !== ('tier4' as never)),
+    'approval/blocked tiers must not be selectable',
+  );
+  assert.equal(describeAutonomyTier(undefined).value, 'tier2');
+  assert.equal(describeAutonomyTier('bogus').value, 'tier2');
+  assert.equal(describeAutonomyTier('tier0').value, 'tier0');
+  assert.match(describeAutonomyTier('tier2').detail, /always ask/i);
+});
+
 test('payload utils extract images and bound previews', async () => {
   const { extractImageDataUrl, formatPayloadPreview, describePayload } = await import(
     '../src/features/graph/payloadUtils.ts'
