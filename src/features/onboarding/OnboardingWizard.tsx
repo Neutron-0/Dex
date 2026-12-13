@@ -50,6 +50,7 @@ export const OnboardingWizard: React.FC = () => {
   const [modelName, setModelName] = useState('llama-3.3-70b-versatile');
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
 
   useEffect(() => {
@@ -113,7 +114,10 @@ export const OnboardingWizard: React.FC = () => {
     }
   };
 
-  const saveWizardSettings = async () => {
+  // Returns false (and surfaces the error) when saving fails — callers
+  // must not advance/complete the wizard on an unsaved configuration.
+  const saveWizardSettings = async (): Promise<boolean> => {
+    setSaveError(null);
     try {
       const currentSettings = await tauriService.getAppSettings();
       const base_url =
@@ -136,8 +140,11 @@ export const OnboardingWizard: React.FC = () => {
       if (selectedProvider !== 'ollama' && selectedProvider !== 'local-react' && selectedProvider !== 'local-vosk') {
         await updatePolicy({ local_only_mode: false, allow_cloud_egress: true });
       }
+      return true;
     } catch (err) {
       console.warn('Failed to save wizard settings:', err);
+      setSaveError(`Could not save settings: ${String(err)}`);
+      return false;
     }
   };
 
@@ -582,6 +589,11 @@ export const OnboardingWizard: React.FC = () => {
         </div>
 
         {/* Wizard Footer Navigation */}
+        {saveError && (
+          <div className="mx-8 mt-3 px-4 py-2.5 rounded-xl bg-rose-600/15 border border-rose-500/40 text-rose-200 text-xs">
+            {saveError}
+          </div>
+        )}
         <div className="px-8 py-4 border-t border-[#1e2030] flex items-center justify-between bg-[#151624]">
           {currentStep > 1 ? (
             <button
@@ -606,7 +618,8 @@ export const OnboardingWizard: React.FC = () => {
               <button
                 onClick={async () => {
                   if (currentStep === 3) {
-                    await saveWizardSettings();
+                    const saved = await saveWizardSettings();
+                    if (!saved) return; // stay on step; error banner shows why
                     await fetchReport();
                   }
                   setStep(currentStep + 1);
@@ -620,7 +633,8 @@ export const OnboardingWizard: React.FC = () => {
           ) : (
             <button
               onClick={async () => {
-                await saveWizardSettings();
+                const saved = await saveWizardSettings();
+                if (!saved) return; // do not complete onboarding unsaved
                 await completeOnboarding();
               }}
               className="flex items-center gap-1.5 px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-600/25 transition-all cursor-pointer"
