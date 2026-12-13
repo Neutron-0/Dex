@@ -1,7 +1,6 @@
 //! Unit & Integration Tests for Acoustic Echo Cancellation (AEC) and Wake Word Engine
 
 use dex_lib::voice::aec::{AcousticEchoCanceller, AecConfig};
-use dex_lib::voice::conversational::{ConversationalSessionManager, ConversationalState};
 use dex_lib::voice::wakeword::{WakeWordConfig, WakeWordEngine};
 
 #[test]
@@ -54,31 +53,4 @@ fn test_wakeword_engine_detection() {
 
     let res_speech = engine.process_audio_chunk(&speech_burst);
     assert!(res_speech.confidence > 0.5, "Confidence should recognize voice acoustics: {}", res_speech.confidence);
-}
-
-#[test]
-fn test_conversational_barge_in_interruption() {
-    let session = ConversationalSessionManager::new(5);
-    assert_eq!(session.get_state(), ConversationalState::Idle);
-
-    // 1. Assistant starts speaking
-    session.set_state(ConversationalState::SpeakingResponse);
-    assert_eq!(session.get_state(), ConversationalState::SpeakingResponse);
-
-    // 2. User starts speaking during response -> should trigger barge-in
-    let interrupted = session.handle_user_speech_start();
-    assert!(interrupted, "Should detect barge-in and interrupt speech");
-    assert_eq!(session.get_state(), ConversationalState::ActiveListening);
-}
-
-#[test]
-fn test_conversational_follow_up_timeout() {
-    let session = ConversationalSessionManager::new(0); // 0s timeout for instant expiry
-    session.complete_response();
-    assert_eq!(session.get_state(), ConversationalState::ListeningForFollowUp);
-
-    std::thread::sleep(std::time::Duration::from_millis(50));
-    let expired = session.check_timeout();
-    assert!(expired);
-    assert_eq!(session.get_state(), ConversationalState::Idle);
 }

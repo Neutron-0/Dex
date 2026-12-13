@@ -9,7 +9,6 @@ use dex_lib::native::web;
 use dex_lib::tools::code::CodeEditTool;
 use dex_lib::tools::files::WriteFileTool;
 use dex_lib::tools::Tool;
-use dex_lib::voice::conversational::{ConversationalSessionManager, ConversationalState};
 use dex_lib::voice::router::{ContinuityDirective, DeterministicAction, RoutingDecision, VoiceRouter};
 use serde_json::json;
 use std::io::{Read, Write};
@@ -223,22 +222,9 @@ async fn scenario_4_autonomous_engineering_task_and_handoff_verification() {
 
 #[tokio::test]
 async fn scenario_5_voice_interruption_and_continuity() {
-    // 1. Conversational barge-in preserves active task context
-    let mgr = ConversationalSessionManager::new(10);
-    mgr.bind_task_context(
-        Some("exec_123".to_string()),
-        Some("Open VS Code and run tests".to_string()),
-    );
-    mgr.set_state(ConversationalState::SpeakingResponse);
-
-    let (was_speaking, task_id, prev_goal) =
-        mgr.interrupt_and_preserve_context(Some("Actually, change that to run clippy"));
-    assert!(was_speaking);
-    assert_eq!(task_id.as_deref(), Some("exec_123"));
-    assert_eq!(prev_goal.as_deref(), Some("Open VS Code and run tests"));
-    assert_eq!(mgr.get_state(), ConversationalState::ActiveListening);
-
-    // 2. VoiceRouter continuity directives
+    // VoiceRouter continuity directives (barge-in handling lives in the
+    // pipeline/TTS stop path; the formerly tested session-manager module
+    // was dead code and has been removed).
     let cases = [
         ("Wait, don't do that", ContinuityDirective::StopOrPause),
         ("Use the other window", ContinuityDirective::SwitchWindow),
