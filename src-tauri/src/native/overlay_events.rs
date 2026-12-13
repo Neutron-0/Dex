@@ -11,12 +11,19 @@ pub fn init_app_handle(handle: tauri::AppHandle) {
     let _ = APP_HANDLE.set(handle);
 }
 
+fn capped_label(label: Option<&str>, fallback: &str) -> String {
+    // Labels can originate from bridge callers / element names — bound them
+    // so a pathological string cannot flood the overlay DOM.
+    let text = label.unwrap_or(fallback);
+    text.chars().take(100).collect()
+}
+
 pub fn emit_overlay_point(x: i32, y: i32, label: Option<&str>) {
     if let Some(app) = APP_HANDLE.get() {
         let _ = app.emit("overlay:point", serde_json::json!({
             "x": x,
             "y": y,
-            "label": label.unwrap_or("Target")
+            "label": capped_label(label, "Target")
         }));
     }
 }
@@ -28,7 +35,7 @@ pub fn emit_overlay_highlight(x: i32, y: i32, width: i32, height: i32, label: Op
             "y": y,
             "width": width,
             "height": height,
-            "label": label.unwrap_or("Element")
+            "label": capped_label(label, "Element")
         }));
     }
 }
