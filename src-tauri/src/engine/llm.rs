@@ -50,6 +50,29 @@ pub struct LlmClient {
     pub base_url: String,
 }
 
+/// Cap on LLM provider response bodies. Requests bound output via
+/// max_tokens (≤4096), so legitimate JSON is far below this; the cap only
+/// stops a misbehaving/compromised endpoint streaming unbounded bytes
+/// into memory (the shared client reads until its 45s timeout).
+const MAX_LLM_RESPONSE_BYTES: usize = 2 * 1024 * 1024;
+
+/// Read a provider JSON response with a hard byte cap.
+async fn read_json_capped(resp: reqwest::Response) -> Result<Value, String> {
+    let bytes = crate::native::web::read_bytes_capped(resp, MAX_LLM_RESPONSE_BYTES).await?;
+    serde_json::from_slice(&bytes).map_err(|e| format!("Failed to parse response JSON: {e}"))
+}
+
+/// Read an error response body with a hard cap, truncated for display.
+async fn read_error_capped(resp: reqwest::Response) -> String {
+    match crate::native::web::read_bytes_capped(resp, 8192).await {
+        Ok(bytes) => {
+            let text = String::from_utf8_lossy(&bytes).into_owned();
+            crate::utils::truncate_str(&text, 2000).to_string()
+        }
+        Err(_) => String::new(),
+    }
+}
+
 /// Extract concatenated text from an Anthropic Messages response.
 ///
 /// Thinking models return a leading `{"type":"thinking"}` block, so reading
@@ -461,11 +484,11 @@ impl LlmClient {
 
             if !resp.status().is_success() {
                 let status = resp.status();
-                let err_body = resp.text().await.unwrap_or_default();
+                let err_body = read_error_capped(resp).await;
                 return Err(format!("Anthropic returned HTTP {status}: {err_body}"));
             }
 
-            let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse response: {e}"))?;
+            let resp_json: Value = read_json_capped(resp).await?;
             if let Some(text) = anthropic_response_text(&resp_json) {
                 return Ok(text);
             }
@@ -510,11 +533,11 @@ impl LlmClient {
         let resp = req.send().await.map_err(|e| format!("LLM request to {} failed: {e}", url))?;
         if !resp.status().is_success() {
             let status = resp.status();
-            let err_body = resp.text().await.unwrap_or_default();
+            let err_body = read_error_capped(resp).await;
             return Err(format!("LLM provider ({}) model '{}' returned HTTP {status}: {err_body}", self.provider, model_name));
         }
 
-        let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse LLM JSON from {}: {e}", self.provider))?;
+        let resp_json: Value = read_json_capped(resp).await?;
         if let Some(text) = resp_json["choices"][0]["message"]["content"].as_str() {
             return Ok(text.to_string());
         }
@@ -634,11 +657,11 @@ impl LlmClient {
 
             if !resp.status().is_success() {
                 let status = resp.status();
-                let err_body = resp.text().await.unwrap_or_default();
+                let err_body = read_error_capped(resp).await;
                 return Err(format!("Anthropic vision returned HTTP {status}: {err_body}"));
             }
 
-            let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse response: {e}"))?;
+            let resp_json: Value = read_json_capped(resp).await?;
             if let Some(text) = anthropic_response_text(&resp_json) {
                 return Ok(text);
             }
@@ -696,11 +719,11 @@ impl LlmClient {
         let resp = req.send().await.map_err(|e| format!("Vision request to {} failed: {e}", url))?;
         if !resp.status().is_success() {
             let status = resp.status();
-            let err_body = resp.text().await.unwrap_or_default();
+            let err_body = read_error_capped(resp).await;
             return Err(format!("Vision provider ({}) returned HTTP {status}: {err_body}", self.provider));
         }
 
-        let resp_json: Value = resp.json().await.map_err(|e| format!("Failed to parse vision JSON: {e}"))?;
+        let resp_json: Value = read_json_capped(resp).await?;
         if let Some(text) = resp_json["choices"][0]["message"]["content"].as_str() {
             return Ok(text.to_string());
         }
