@@ -144,6 +144,13 @@ impl AsrEngine for CloudWhisperEngine {
             return Err("Missing API key for Cloud Whisper speech recognition".to_string());
         }
 
+        // Defense in depth: the multi-engine selector already gates cloud
+        // dispatch on policy, but enforce at the network boundary too so a
+        // future direct caller cannot bypass local-only mode with audio.
+        crate::privacy::PrivacyGate::shared()
+            .validate_egress("", &self.endpoint)
+            .map_err(|e| format!("Privacy policy blocked cloud ASR egress: {e}"))?;
+
         if audio.is_empty() {
             return Ok(Transcript {
                 text: String::new(),
