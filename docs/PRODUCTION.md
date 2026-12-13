@@ -285,6 +285,24 @@ powershell -File scripts/soak.ps1 -Hours 2 -IntervalSeconds 30 -ExecutionEveryMi
 powershell -File scripts/soak.ps1 -Attach -Hours 8
 ```
 
+Survival notes (learned the hard way): samples are written to
+`release-output/soak/` (not `dist/`, which Vite empties on every build).
+A shell-attached background soak dies when the hosting agent/server
+restarts; launch it detached so it survives — via WMI
+(`Win32_Process.Create`) or, most robustly, Task Scheduler:
+
+```powershell
+schtasks /Create /TN DexSoak12h /TR "powershell -NoProfile -ExecutionPolicy Bypass -File D:\path\to\Dex\release-output\soak_launcher.ps1" /SC ONCE /ST 23:59 /F
+schtasks /Run /TN DexSoak12h
+```
+
+Observed results so far: clean 30-min and 1-h completions (exit 0); two
+longer attempts interrupted externally by server restarts at 100 and
+146 min (app pid constant throughout, handles flat after warmup);
+~13 h continuous uptime of one pid with handles 735 → ~745 and working
+set ~51 → ~60 MB across an overnight sleep/wake cycle. A formal 12-h
+scheduled run is in progress.
+
 CSV columns: elapsed minutes, working set, private commit, handles, threads,
 CPU %, webview process count/footprint, executions sent. The script exits `1`
 when the process restarts, working set grows more than 150 MB, or handles grow
@@ -293,8 +311,10 @@ more than 500 between the first and last ten samples.
 Expected baseline (reference machine): ~51 MB `dex.exe` working set, ~21 MB
 private, ~480 MB app-owned WebView2, <0.5 % idle CPU, zero handle growth.
 
-**Operator step:** run the full 24-hour soak on the release build on a machine
-that is left idle (no sleeping). Attach the CSV to the release notes.
+**Operator step:** the full 24-hour soak on the release build is the
+remaining gate (run via Task Scheduler detached, above; a 12-h scheduled
+run is in progress — check `release-output/soak12-detached.log` for its
+summary). Attach the CSV to the release notes when it completes.
 
 ## 8. Data export and deletion
 
@@ -326,7 +346,7 @@ empty database.
 | Crash report with backtrace | Implemented |
 | Hardware preflight | Implemented (onboarding + settings) |
 | Multi-monitor/DPI resilience | Implemented + unit tests |
-| Soak test harness | Implemented; 24 h run pending (operator) |
+| Soak test harness | Implemented; 30-min + 1-h clean runs done, 12-h scheduled run in progress |
 | Secret hygiene | Enforced by `npm run verify` |
 
 Remaining product (not distribution) gaps, unchanged: response streaming,

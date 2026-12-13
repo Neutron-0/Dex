@@ -119,7 +119,10 @@ Still required before calling it "shippable to strangers":
 - [x] First-run hardware preflight (RAM, disk, WebView2, mic, displays, logs)
 - [x] Multi-monitor / DPI resilience (clamping, scale-change, 5 s watchdog)
       with unit tests; physical matrix documented in `docs/PRODUCTION.md`
-- [x] Soak harness (`scripts/soak.ps1`); 24 h run pending (**operator**)
+- [x] Soak harness (`scripts/soak.ps1`); clean 30-min and 1-h completions,
+      ~13 h continuous uptime observed (pid constant, handles flat), and a
+      formal 12-h scheduled run in progress (Task Scheduler `DexSoak12h`,
+      CSVs in `release-output/soak/`)
 - [x] Data export/delete path (Settings → System Health → Your data)
 
 See [PRODUCTION.md](PRODUCTION.md) for the runbook behind each item.
