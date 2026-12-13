@@ -29,6 +29,32 @@ pub struct CodingAgentTool {
     sessions: Arc<Mutex<HashMap<String, WorkerSession>>>,
 }
 
+/// Maximum retained worker sessions (prepared/running/finished records).
+const MAX_WORKER_SESSIONS: usize = 32;
+
+/// Make an LLM-supplied task name safe to embed in a directory name:
+/// keep `[A-Za-z0-9_-]` (everything else, including `/`, `\` and `.` —
+/// so `..` traversal — becomes `_`), bounded length, never empty.
+fn sanitize_task_name(raw: &str) -> String {
+    let cleaned: String = raw
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || c == '-' || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .take(40)
+        .collect();
+    let cleaned = cleaned.trim_matches('_');
+    if cleaned.is_empty() {
+        "task".to_string()
+    } else {
+        cleaned.to_string()
+    }
+}
+
 impl Default for CodingAgentTool {
     fn default() -> Self {
         Self::new()
@@ -145,24 +171,33 @@ impl Tool for CodingAgentTool {
                     .map(PathBuf::from)
                     .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
 
-                let session_id = format!("worktree_{}_{}", task_name, chrono::Utc::now().timestamp_millis());
+                let session_id = format!(
+                    "worktree_{}_{}",
+                    sanitize_task_name(task_name),
+                    chrono::Utc::now().timestamp_millis()
+                );
                 let worktree_dir = Self::resolve_worktrees_root().join(&session_id);
                 let branch_name = format!("dex/{session_id}");
 
-                // Run git worktree add -b <branch> <dir> HEAD
-                let output = Command::new("git")
-                    .current_dir(&repo_dir)
-                    .args([
-                        "worktree",
-                        "add",
-                        "-b",
-                        &branch_name,
-                        &worktree_dir.to_string_lossy(),
-                        "HEAD",
-                    ])
-                    .output()
-                    .await
-                    .map_err(|e| ToolError::ExecutionFailed(format!("Failed to invoke git: {e}")))?;
+                // Run git worktree add -b <branch> <dir> HEAD (bounded wait:
+                // a hung git must not stall the execution forever).
+                let output = tokio::time::timeout(
+                    std::time::Duration::from_secs(30),
+                    Command::new("git")
+                        .current_dir(&repo_dir)
+                        .args([
+                            "worktree",
+                            "add",
+                            "-b",
+                            &branch_name,
+                            &worktree_dir.to_string_lossy(),
+                            "HEAD",
+                        ])
+                        .output(),
+                )
+                .await
+                .map_err(|_| ToolError::ExecutionFailed("git worktree add timed out after 30s".to_string()))?
+                .map_err(|e| ToolError::ExecutionFailed(format!("Failed to invoke git: {e}")))?;
 
                 if !output.status.success() {
                     let err = String::from_utf8_lossy(&output.stderr);
@@ -180,7 +215,30 @@ impl Tool for CodingAgentTool {
                     exit_code: None,
                 };
 
-                self.sessions.lock().unwrap_or_else(|e| e.into_inner()).insert(session_id.clone(), session.clone());
+                {
+                    let mut guard =
+                        self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                    // Bound retained sessions: evict oldest finished ones;
+                    // refuse new worktrees while 32 are live/prepared.
+                    if guard.len() >= MAX_WORKER_SESSIONS {
+                        let victim = guard
+                            .values()
+                            .filter(|s| s.status != "running")
+                            .min_by_key(|s| s.start_time_ms)
+                            .map(|s| s.id.clone());
+                        match victim {
+                            Some(id) => {
+                                guard.remove(&id);
+                            }
+                            None => {
+                                return Err(ToolError::ExecutionFailed(format!(
+                                    "Worker session limit reached ({MAX_WORKER_SESSIONS} running); wait for one to finish or clean a worktree"
+                                )));
+                            }
+                        }
+                    }
+                    guard.insert(session_id.clone(), session.clone());
+                }
 
                 Ok(ToolOutput::with_data(
                     format!("Prepared isolated Git worktree at {}", worktree_dir.display()),
@@ -227,6 +285,7 @@ impl Tool for CodingAgentTool {
                 // Never drain worker output: piped-but-unread stdout/stderr
                 // fills the OS pipe buffer (~4 KB on Windows) and blocks the
                 // worker forever. Send to null instead.
+                cmd.stdin(Stdio::null());
                 cmd.stdout(Stdio::null());
                 cmd.stderr(Stdio::null());
 
@@ -383,5 +442,25 @@ mod tests {
             assert!(!tool.requires_approval(&args), "{action} must not require approval");
         }
         assert!(!tool.requires_approval(&json!({})));
+    }
+
+    #[test]
+    fn task_name_sanitization_blocks_path_traversal() {
+        assert_eq!(sanitize_task_name("../../evil"), "evil");
+        assert_eq!(sanitize_task_name("..\\..\\Windows\\Temp\\x"), "Windows_Temp_x");
+        assert_eq!(sanitize_task_name("fix the bug!"), "fix_the_bug");
+        assert_eq!(sanitize_task_name(""), "task");
+        assert_eq!(sanitize_task_name("..."), "task");
+        assert_eq!(sanitize_task_name("normal-task_1"), "normal-task_1");
+        let long = sanitize_task_name(&"a".repeat(100));
+        assert!(long.len() <= 40, "bounded length: {}", long.len());
+        // The sanitized value can never introduce a separator or dot-dot.
+        for raw in ["../x", "a/b", "a\\b", "..", "a..b"] {
+            let out = sanitize_task_name(raw);
+            assert!(
+                !out.contains('/') && !out.contains('\\') && !out.contains(".."),
+                "{raw} -> {out}"
+            );
+        }
     }
 }
