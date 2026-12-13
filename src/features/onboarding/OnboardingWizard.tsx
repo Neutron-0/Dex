@@ -635,7 +635,11 @@ export const OnboardingWizard: React.FC = () => {
               onClick={async () => {
                 const saved = await saveWizardSettings();
                 if (!saved) return; // do not complete onboarding unsaved
-                await completeOnboarding();
+                try {
+                  await completeOnboarding();
+                } catch (err: unknown) {
+                  setSaveError(`Could not finish setup: ${String(err)}`);
+                }
               }}
               className="flex items-center gap-1.5 px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-600/25 transition-all cursor-pointer"
             >

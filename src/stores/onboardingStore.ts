@@ -67,6 +67,9 @@ export const useOnboardingStore = create<OnboardingStoreState>((set, get) => ({
       set((s) => ({ status: { ...s.status, is_completed: true } }));
     } catch (err: unknown) {
       set({ error: String(err) });
+      // Rethrow so callers (wizard) can surface the failure instead of
+      // silently appearing to complete setup.
+      throw err;
     }
   },
 
@@ -79,6 +82,7 @@ export const useOnboardingStore = create<OnboardingStoreState>((set, get) => ({
       });
     } catch (err: unknown) {
       set({ error: String(err) });
+      throw err;
     }
   },
 }));

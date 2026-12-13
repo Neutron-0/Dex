@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Lock, Mic, Eye, Terminal, RotateCcw, ShieldCheck } from 'lucide-react';
 import { PrivacyPolicy } from '../../types/privacy';
 
@@ -12,7 +12,19 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
   policy,
   onUpdatePolicy,
   onResetOnboarding,
-}) => (
+}) => {
+  const [resetError, setResetError] = useState<string | null>(null);
+
+  const handleResetOnboarding = async () => {
+    setResetError(null);
+    try {
+      await onResetOnboarding();
+    } catch (e: unknown) {
+      setResetError(String(e));
+    }
+  };
+
+  return (
   <div className="p-5 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4">
     <div className="flex items-center justify-between">
       <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
@@ -20,13 +32,16 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
         <span>Privacy Gate & Signal Permissions</span>
       </div>
       <button
-        onClick={() => void onResetOnboarding()}
+        onClick={() => void handleResetOnboarding()}
         className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#1c1d2e] hover:bg-[#272940] text-gray-300 text-[11px] font-medium border border-[#2c2f48] transition-colors"
       >
         <RotateCcw className="w-3 h-3 text-violet-400" />
         <span>Rerun Setup Wizard</span>
       </button>
     </div>
+    {resetError && (
+      <p className="text-[11px] text-rose-300">Could not reset setup wizard: {resetError}</p>
+    )}
 
     <div className="space-y-2.5">
       <label className="flex items-start gap-3 p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] cursor-pointer">
@@ -138,4 +153,5 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
       </label>
     </div>
   </div>
-);
+  );
+};
