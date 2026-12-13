@@ -151,11 +151,18 @@ pub async fn export_user_data(destination: Option<String>) -> Result<String, Str
     )
     .map_err(|e| format!("Cannot write history.json: {e}"))?;
 
-    // Copy the loose JSON stores the app keeps outside SQLite.
+    // Copy the loose JSON stores the app keeps outside SQLite. Dictionary
+    // and timeline live under config_dir/Dex (their stores resolve
+    // config_dir); privacy/personalization under data_dir/Dex. Check both.
     let data_dir = dex_data_dir();
+    let config_dir = dirs::config_dir().map(|d| d.join("Dex"));
     for name in ["dictionary.json", "privacy.json", "timeline.json", "personalization.json"] {
-        let source = data_dir.join(name);
-        if source.exists() {
+        let source = data_dir
+            .join(name)
+            .exists()
+            .then(|| data_dir.join(name))
+            .or_else(|| config_dir.as_ref().map(|d| d.join(name)).filter(|p| p.exists()));
+        if let Some(source) = source {
             let _ = std::fs::copy(&source, dir.join(name));
         }
     }
@@ -181,6 +188,7 @@ pub async fn delete_user_data(
     include_settings: bool,
     runtime: State<'_, crate::engine::ExecutionRuntime>,
     timeline: State<'_, Arc<crate::activity::TimelineStore>>,
+    voice: State<'_, crate::commands::voice::VoicePipelineHandle>,
 ) -> Result<(), String> {
     let db = crate::storage::Database::shared()
         .ok_or_else(|| "Local database is not available".to_string())?;
@@ -192,9 +200,24 @@ pub async fn delete_user_data(
     runtime.clear_finished_caches().await;
     timeline.clear();
 
+    // Clear the live pipeline's in-memory dictionary as well, or the next
+    // add_term would re-persist every wiped term.
+    {
+        let pipeline = voice.0.lock().await;
+        let _ = pipeline.dictionary.clear();
+    }
+
     let data_dir = dex_data_dir();
     for name in ["dictionary.json", "timeline.json", "personalization.json"] {
         let _ = std::fs::remove_file(data_dir.join(name));
+    }
+    // Dictionary + timeline actually persist under config_dir/Dex (their
+    // stores resolve config_dir, not data_dir) — delete those copies too,
+    // or both resurrect on restart.
+    if let Some(config_dir) = dirs::config_dir() {
+        for name in ["dictionary.json", "timeline.json"] {
+            let _ = std::fs::remove_file(config_dir.join("Dex").join(name));
+        }
     }
     // Semantic-memory JSON mirror lives under config_dir/dex-pet (see
     // native::memory::get_memory_file_path) — without removing it, the

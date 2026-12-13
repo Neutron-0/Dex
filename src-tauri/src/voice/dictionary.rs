@@ -73,6 +73,9 @@ impl PersonalDictionary {
         if trimmed.is_empty() {
             return Err("Cannot add empty dictionary term".to_string());
         }
+        if trimmed.chars().count() > 128 {
+            return Err("Dictionary term too long (max 128 chars)".to_string());
+        }
 
         let mut guard = self.data.lock().map_err(|e| e.to_string())?;
         if !guard.custom_terms.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
@@ -90,8 +93,18 @@ impl PersonalDictionary {
     }
 
     pub fn add_replacement(&self, from: &str, to: &str) -> Result<(), String> {
+        let from_key = from.trim().to_lowercase();
+        // An empty "from" pattern matches at position 0 forever in
+        // replace_phrase_case_insensitive (find returns (0,0) and the
+        // remainder never advances) — reject it and bound both sides.
+        if from_key.is_empty() {
+            return Err("Replacement source must not be empty".to_string());
+        }
+        if from_key.chars().count() > 128 || to.chars().count() > 256 {
+            return Err("Replacement too long (source ≤128 chars, replacement ≤256 chars)".to_string());
+        }
         let mut guard = self.data.lock().map_err(|e| e.to_string())?;
-        guard.replacements.insert(from.trim().to_lowercase(), to.trim().to_string());
+        guard.replacements.insert(from_key, to.trim().to_string());
         self.save_locked(&guard)?;
         Ok(())
     }
@@ -104,6 +117,14 @@ impl PersonalDictionary {
         self.data.lock().map(|g| g.replacements.clone()).unwrap_or_default()
     }
 
+    /// Reset to an empty dictionary and persist the empty state (used by
+    /// the user-data wipe so the live pipeline cannot resurrect terms).
+    pub fn clear(&self) -> Result<(), String> {
+        let mut guard = self.data.lock().map_err(|e| e.to_string())?;
+        *guard = PersonalDictionaryData::default();
+        self.save_locked(&guard)
+    }
+
     /// Apply dictionary corrections to input text
     pub fn apply_to_text(&self, text: &str) -> String {
         let guard = match self.data.lock() {
@@ -113,13 +134,21 @@ impl PersonalDictionary {
 
         let mut result = text.to_string();
 
-        // 1. Apply multi-word or single-word phrase replacements
+        // 1. Apply multi-word or single-word phrase replacements. Skip
+        // empty patterns defensively (hand-edited dictionary files could
+        // contain one; an empty needle never advances the scan).
         for (from, to) in &guard.replacements {
+            if from.is_empty() {
+                continue;
+            }
             result = replace_phrase_case_insensitive(&result, from, to);
         }
 
         // 2. Apply custom proper noun casing
         for term in &guard.custom_terms {
+            if term.is_empty() {
+                continue;
+            }
             result = replace_phrase_case_insensitive(&result, term, term);
         }
 
@@ -137,6 +166,11 @@ impl PersonalDictionary {
 }
 
 fn replace_phrase_case_insensitive(text: &str, target: &str, replacement: &str) -> String {
+    // Empty needle matches at (0,0) forever — never advance. Guard here
+    // as well as at insertion time.
+    if target.is_empty() {
+        return text.to_string();
+    }
     let mut result = String::new();
     let mut remaining = text;
 
@@ -159,4 +193,51 @@ fn replace_phrase_case_insensitive(text: &str, target: &str, replacement: &str) 
     }
     result.push_str(remaining);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dictionary() -> PersonalDictionary {
+        let path = std::env::temp_dir().join(format!(
+            "dex_dict_test_{}_{}.json",
+            std::process::id(),
+            chrono::Utc::now().timestamp_millis()
+        ));
+        PersonalDictionary::with_path(path)
+    }
+
+    #[test]
+    fn empty_replacement_is_rejected_and_apply_never_hangs() {
+        let dict = temp_dictionary();
+        assert!(dict.add_replacement("", "x").is_err());
+        assert!(dict.add_replacement("   ", "x").is_err());
+        assert!(dict.add_term("").is_err());
+        assert!(dict.add_term(&"t".repeat(129)).is_err());
+        // A hand-edited file containing an empty key must not hang apply.
+        let path = std::env::temp_dir().join(format!(
+            "dex_dict_bad_{}_{}.json",
+            std::process::id(),
+            chrono::Utc::now().timestamp_millis()
+        ));
+        std::fs::write(
+            &path,
+            r#"{"custom_terms":[""],"replacements":{"":"boom"}}"#,
+        )
+        .unwrap();
+        let poisoned = PersonalDictionary::with_path(path);
+        assert_eq!(poisoned.apply_to_text("hello world"), "hello world");
+    }
+
+    #[test]
+    fn replacements_still_apply_and_clear_resets() {
+        let dict = temp_dictionary();
+        dict.add_replacement("vs code", "VS Code").unwrap();
+        assert_eq!(dict.apply_to_text("open vs code pls"), "open VS Code pls");
+        dict.clear().unwrap();
+        assert!(dict.list_terms().is_empty());
+        assert!(dict.get_replacements().is_empty());
+        assert_eq!(dict.apply_to_text("vs code"), "vs code");
+    }
 }
