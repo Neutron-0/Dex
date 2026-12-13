@@ -92,6 +92,14 @@ impl MultiAppOrchestratorTool {
                 crate::privacy::PurposeTag::DirectTool,
             ))
             .map_err(|e| format!("Clipboard read blocked by privacy policy: {e}"))?;
+        // Capturing the foreground selection itself is the SelectedText
+        // signal — gated separately from the clipboard backup read above.
+        crate::privacy::PrivacyGate::shared()
+            .check_access(&crate::privacy::ContextRequest::new(
+                crate::privacy::SignalType::SelectedText,
+                crate::privacy::PurposeTag::DirectTool,
+            ))
+            .map_err(|e| format!("Selected-text access blocked by privacy policy: {e}"))?;
 
         let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard access failed: {e}"))?;
         let backup = clipboard.get_text().ok();
@@ -209,6 +217,10 @@ impl Tool for MultiAppOrchestratorTool {
                 "restore_clipboard": {
                     "type": "boolean",
                     "description": "If true, restores previous user clipboard content after pasting"
+                },
+                "expected_app": {
+                    "type": "string",
+                    "description": "paste_text only: refuse to paste unless the foreground window title/process matches this app (same guard as type_text expected_app)"
                 }
             }
         })
@@ -281,6 +293,25 @@ impl Tool for MultiAppOrchestratorTool {
                     .ok_or_else(|| ToolError::InvalidArguments("paste_text requires 'text'".into()))?;
                 let restore = arguments.get("restore_clipboard").and_then(|v| v.as_bool()).unwrap_or(true);
 
+                // Optional expected_app guard (same contract as type_text):
+                // after a switch_app step, refuse to paste if focus drifted
+                // to a different window than the caller intended.
+                if let Some(expected) = arguments
+                    .get("expected_app")
+                    .or_else(|| arguments.get("target_app"))
+                {
+                    let expected = expected.as_str().ok_or_else(|| {
+                        ToolError::InvalidArguments("'expected_app' must be a string".into())
+                    })?;
+                    if expected.trim().is_empty() {
+                        return Err(ToolError::InvalidArguments(
+                            "'expected_app' must not be empty when provided".into(),
+                        ));
+                    }
+                    win32::assert_foreground_matches(expected)
+                        .map_err(ToolError::PermissionDenied)?;
+                }
+
                 Self::paste_text(text, restore).await.map_err(ToolError::ExecutionFailed)?;
                 Ok(ToolOutput::text(format!("Pasted {} characters into foreground window", text.len())))
             }
@@ -304,7 +335,6 @@ impl Tool for MultiAppOrchestratorTool {
 
                 // 3. Switch to ChatGPT (either browser tab or app)
                 let cdp = CdpClient::default();
-                let submitted = false;
                 if cdp.is_available().await {
                     if let Ok(Some(tab)) = cdp.find_tab("chatgpt").await {
                         // Only count as switched on checked success; a failed
@@ -341,15 +371,13 @@ impl Tool for MultiAppOrchestratorTool {
                     }
                 }
 
-                if !submitted {
-                    if let Some(hwnd) = win32::find_window_by_title("ChatGPT") {
-                        Self::bring_window_to_front(hwnd).map_err(ToolError::ExecutionFailed)?;
-                        tokio::time::sleep(Duration::from_millis(200)).await;
-                        let prompt = format!("Here is the error from Antigravity:\n\n{}\n\nPlease explain how to fix it.", context_text);
-                        Self::paste_text(&prompt, true).await.map_err(ToolError::ExecutionFailed)?;
-                        win32::send_hotkey("Enter").map_err(ToolError::ExecutionFailed)?;
-                        return Ok(ToolOutput::text("Switched to ChatGPT desktop window and submitted error prompt."));
-                    }
+                if let Some(hwnd) = win32::find_window_by_title("ChatGPT") {
+                    Self::bring_window_to_front(hwnd).map_err(ToolError::ExecutionFailed)?;
+                    tokio::time::sleep(Duration::from_millis(200)).await;
+                    let prompt = format!("Here is the error from Antigravity:\n\n{}\n\nPlease explain how to fix it.", context_text);
+                    Self::paste_text(&prompt, true).await.map_err(ToolError::ExecutionFailed)?;
+                    win32::send_hotkey("Enter").map_err(ToolError::ExecutionFailed)?;
+                    return Ok(ToolOutput::text("Switched to ChatGPT desktop window and submitted error prompt."));
                 }
 
                 Ok(ToolOutput::text(format!(
