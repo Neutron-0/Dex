@@ -10,6 +10,19 @@ use std::sync::{Arc, Mutex, RwLock};
 /// (percent, bytes_downloaded, total_bytes) per in-flight model download.
 type DownloadProgressMap = Arc<Mutex<HashMap<String, (f32, u64, u64)>>>;
 
+/// Hard download-size cap derived from the catalog's expected size:
+/// twice the catalog size plus 64 MiB of slack (servers occasionally
+/// serve a different build than catalogued), with a 512 MiB floor for
+/// catalog entries without a usable size.
+fn download_size_cap(catalog_bytes: u64) -> u64 {
+    const FLOOR: u64 = 512 * 1024 * 1024;
+    const SLACK: u64 = 64 * 1024 * 1024;
+    catalog_bytes
+        .saturating_mul(2)
+        .saturating_add(SLACK)
+        .max(FLOOR)
+}
+
 pub struct ModelManager {
     models_dir: PathBuf,
     active_model_id: RwLock<String>,
@@ -219,7 +232,13 @@ impl ModelManager {
             let remote_total = resp.content_length().unwrap_or(total_bytes);
             let mut stream = resp.bytes_stream();
             use futures_util::StreamExt;
-            use std::io::Write;
+            use std::io::{Read, Write};
+
+            // Hard size cap from the catalog's expected size: a compromised
+            // or wrong endpoint must not fill the disk. Legitimate servers
+            // may serve a somewhat different size than the catalog claims,
+            // hence the generous multiplier + slack.
+            let size_cap = download_size_cap(total_bytes);
 
             let mut file = std::fs::File::create(&temp_dest).map_err(|e| format!("Failed to create temp download file: {e}"))?;
             let mut downloaded: u64 = 0;
@@ -231,8 +250,15 @@ impl ModelManager {
                 }
 
                 let chunk = chunk_res.map_err(|e| format!("Network chunk read error: {e}"))?;
-                file.write_all(&chunk).map_err(|e| format!("File write error: {e}"))?;
                 downloaded += chunk.len() as u64;
+                if downloaded > size_cap {
+                    drop(file);
+                    let _ = std::fs::remove_file(&temp_dest);
+                    return Err(format!(
+                        "Download exceeded size cap ({size_cap} bytes for catalog size {total_bytes} bytes); aborting"
+                    ));
+                }
+                file.write_all(&chunk).map_err(|e| format!("File write error: {e}"))?;
 
                 let percent = if remote_total > 0 {
                     (downloaded as f32 / remote_total as f32) * 100.0
@@ -251,14 +277,26 @@ impl ModelManager {
             file.flush().map_err(|e| format!("File flush error: {e}"))?;
             drop(file);
 
-            // If it's a zip file, extract it
+            // If it's a zip file, extract it (bounded: total extracted
+            // bytes capped so a zip bomb cannot fill the disk either).
             if download_url.ends_with(".zip") {
                 let zip_file = std::fs::File::open(&temp_dest).map_err(|e| format!("Failed to open downloaded zip: {e}"))?;
                 let mut archive = zip::ZipArchive::new(zip_file).map_err(|e| format!("Invalid zip archive: {e}"))?;
                 std::fs::create_dir_all(&final_dest).map_err(|e| e.to_string())?;
 
+                let extract_cap = size_cap.saturating_mul(8);
+                let mut extracted_total: u64 = 0;
+                let mut created_files: Vec<std::path::PathBuf> = Vec::new();
+                let mut extract_err: Option<String> = None;
+
                 for i in 0..archive.len() {
-                    let mut entry = archive.by_index(i).map_err(|e| e.to_string())?;
+                    let mut entry = match archive.by_index(i) {
+                        Ok(e) => e,
+                        Err(e) => {
+                            extract_err = Some(e.to_string());
+                            break;
+                        }
+                    };
                     let outpath = match entry.enclosed_name() {
                         Some(p) => final_dest.join(p),
                         None => continue,
@@ -266,13 +304,56 @@ impl ModelManager {
 
                     if entry.is_dir() {
                         let _ = std::fs::create_dir_all(&outpath);
-                    } else {
-                        if let Some(p) = outpath.parent() {
-                            let _ = std::fs::create_dir_all(p);
-                        }
-                        let mut outfile = std::fs::File::create(&outpath).map_err(|e| e.to_string())?;
-                        std::io::copy(&mut entry, &mut outfile).map_err(|e| e.to_string())?;
+                        continue;
                     }
+                    if entry.size() > extract_cap.saturating_sub(extracted_total) {
+                        extract_err = Some(format!(
+                            "Zip entry '{}' would exceed extraction cap ({extract_cap} bytes)",
+                            entry.name()
+                        ));
+                        break;
+                    }
+                    if let Some(p) = outpath.parent() {
+                        let _ = std::fs::create_dir_all(p);
+                    }
+                    let mut outfile = match std::fs::File::create(&outpath) {
+                        Ok(f) => f,
+                        Err(e) => {
+                            extract_err = Some(e.to_string());
+                            break;
+                        }
+                    };
+                    // Copy through a bounded reader as a second guard in
+                    // case the header size understates the real entry.
+                    let remaining = extract_cap - extracted_total;
+                    let mut limited = entry.by_ref().take(remaining + 1);
+                    match std::io::copy(&mut limited, &mut outfile) {
+                        Ok(written) => {
+                            if written > remaining {
+                                extract_err = Some(format!(
+                                    "Zip extraction exceeded cap ({extract_cap} bytes)"
+                                ));
+                                drop(outfile);
+                                created_files.push(outpath);
+                                break;
+                            }
+                            extracted_total += written;
+                            created_files.push(outpath);
+                        }
+                        Err(e) => {
+                            extract_err = Some(e.to_string());
+                            break;
+                        }
+                    }
+                }
+
+                if let Some(e) = extract_err {
+                    // Remove only files created by this extraction attempt.
+                    for p in &created_files {
+                        let _ = std::fs::remove_file(p);
+                    }
+                    let _ = std::fs::remove_file(&temp_dest);
+                    return Err(format!("Zip extraction failed: {e}"));
                 }
                 let _ = std::fs::remove_file(&temp_dest);
 
@@ -357,5 +438,25 @@ impl ModelManager {
         } else {
             0
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn download_cap_scales_with_catalog_size() {
+        // Unknown catalog size → floor.
+        assert_eq!(download_size_cap(0), 512 * 1024 * 1024);
+        // 40 MiB model → 2*40 + 64 = 144 MiB, floored to 512 MiB.
+        assert_eq!(download_size_cap(40 * 1024 * 1024), 512 * 1024 * 1024);
+        // 1 GiB model → 2 GiB + 64 MiB, no floor interference.
+        assert_eq!(
+            download_size_cap(1024 * 1024 * 1024),
+            2 * 1024 * 1024 * 1024 + 64 * 1024 * 1024
+        );
+        // Saturating arithmetic: absurd catalog sizes cannot wrap.
+        assert_eq!(download_size_cap(u64::MAX), u64::MAX);
     }
 }
