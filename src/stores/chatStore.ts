@@ -222,9 +222,14 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             {
               id: uuid(),
               role: 'system',
-              content: payload.approved
-                ? `Approved: ${toolLabel} (step ${payload.step_id})`
-                : `Rejected: ${toolLabel} (step ${payload.step_id}) — action was not executed`,
+              content:
+                payload.step_id === '__plan__'
+                  ? payload.approved
+                    ? 'Approved plan — execution will proceed'
+                    : 'Rejected plan — nothing was executed'
+                  : payload.approved
+                    ? `Approved: ${toolLabel} (step ${payload.step_id})`
+                    : `Rejected: ${toolLabel} (step ${payload.step_id}) — action was not executed`,
               timestamp: payload.timestamp_ms,
               executionId: payload.execution_id,
             },

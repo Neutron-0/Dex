@@ -82,6 +82,8 @@ export interface AppSettings {
   laya_confidence_threshold?: number;
   /** Autonomy ceiling: 'tier0' | 'tier1' | 'tier2' (Tier 3/4 always gated). */
   max_autonomous_tier?: string;
+  /** Plan-approval gate: approve the whole plan before the first planned step runs. */
+  require_plan_approval?: boolean;
 }
 
 /** Scoped local-bridge tokens (goal = POST /api/goal only, read = GET /api/status only). */

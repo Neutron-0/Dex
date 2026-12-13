@@ -136,6 +136,26 @@ ceiling applies to the very next tool call — no restart.
 
 ---
 
+## 2e. Plan-Approval Gate (opt-in)
+
+Settings → **Plan approval gate** (`require_plan_approval`, default off)
+makes planned-path runs (offline/no-LLM planner) park **before the first
+step** with the full step list (intent + tool per step) in the approval
+dialog, instead of executing and only prompting on Tier-3 steps.
+
+- The dialog resolves through the existing approval plumbing with the
+  sentinel step id `__plan__`; the decision is stored as
+  `Execution.plan_approved: Option<bool>` and captured from settings at
+  run start (`plan_gate_required`).
+- **Approve** → the run proceeds (per-step Tier-3 approvals still apply).
+- **Reject / 300s timeout** → the execution **fails before any step
+  runs**; rejection never degrades into "skip the first step".
+- Dry runs are exempt (the preview is the decision surface). The ReAct
+  loop has no upfront plan, so the gate applies to planned runs only;
+  live agent turns remain gated per action by the autonomy policy.
+
+---
+
 ## 3. How to Create a New Native Tool (Step-by-Step)
 
 ```mermaid

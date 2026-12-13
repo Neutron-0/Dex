@@ -31,6 +31,7 @@ export const SettingsView: React.FC = () => {
     vision_model: 'llama-3.2-11b-vision-preview',
     research_model: 'llama-3.3-70b-versatile',
     max_autonomous_tier: 'tier2',
+    require_plan_approval: false,
   });
   const [saved, setSaved] = useState(false);
 

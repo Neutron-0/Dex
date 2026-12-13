@@ -108,6 +108,10 @@ impl ExecutionRuntime {
         let execution_id = uuid::Uuid::new_v4().to_string();
         let mut execution = Execution::new(execution_id.clone(), goal.clone());
         execution.dry_run = dry_run;
+        // Capture the plan-approval setting at start (dry runs preview
+        // instead of parking, so the gate never applies to them).
+        execution.plan_gate_required = !dry_run
+            && crate::state::settings::load_settings().require_plan_approval;
         let start_time = execution.created_at_ms;
 
         // Store active execution — but first enforce a single actuator.
@@ -314,6 +318,9 @@ impl ExecutionRuntime {
         const MAX_REPLANS: usize = 2;
         const APPROVAL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(300);
         let mut waiting_since: Option<tokio::time::Instant> = None;
+        // Separate timer for the plan gate so a long plan deliberation
+        // cannot instantly expire a subsequent per-step approval.
+        let mut plan_waiting_since: Option<tokio::time::Instant> = None;
         let mut last_failed = false;
         let mut failure_reason: Option<String> = None;
 
@@ -321,6 +328,7 @@ impl ExecutionRuntime {
             Run(Box<Execution>, usize),
             Simulate(Box<Execution>, usize),
             ParkedApproval,
+            ParkedPlanApproval,
             ParkedPaused,
             Advance,
             Done,
@@ -342,6 +350,42 @@ impl ExecutionRuntime {
                     Gate::ParkedPaused
                 } else if step_idx >= exec.steps.len() {
                     Gate::Done
+                } else if exec.plan_gate_required && exec.plan_approved.is_none() && !exec.dry_run {
+                    // Whole-plan approval gate: park before the first step
+                    // until the user approves/reacts via the __plan__
+                    // sentinel. Rejection fails the run (handled in
+                    // approve_step) — it must not skip ahead to later steps.
+                    let already_waiting =
+                        exec.status == ExecutionStatus::WaitingApproval;
+                    exec.status = ExecutionStatus::WaitingApproval;
+                    if !already_waiting {
+                        let steps_summary: Vec<serde_json::Value> = exec
+                            .steps
+                            .iter()
+                            .enumerate()
+                            .map(|(i, s)| {
+                                serde_json::json!({
+                                    "step": i + 1,
+                                    "intent": crate::utils::truncate_str(&s.intent, 120),
+                                    "tool": s.tool_name.clone().unwrap_or_else(|| "action".to_string()),
+                                })
+                            })
+                            .collect();
+                        let _ = self.event_tx.send(ExecutionEvent::ApprovalRequested {
+                            execution_id: execution_id.clone(),
+                            step_id: crate::engine::state::PLAN_APPROVAL_STEP_ID.to_string(),
+                            tool_name: "Plan approval".to_string(),
+                            description: format!(
+                                "Approve the plan for '{}' ({} steps) before anything runs.",
+                                exec.goal,
+                                exec.steps.len()
+                            ),
+                            args_json: serde_json::to_string_pretty(&steps_summary)
+                                .unwrap_or_default(),
+                            timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+                        });
+                    }
+                    Gate::ParkedPlanApproval
                 } else {
                     match exec.steps[step_idx].status {
                         StepStatus::WaitingApproval if exec.dry_run => {
@@ -447,6 +491,30 @@ impl ExecutionRuntime {
                             }
                         }
                         waiting_since = None;
+                    } else {
+                        tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
+                    }
+                    continue;
+                }
+                Gate::ParkedPlanApproval => {
+                    let since =
+                        *plan_waiting_since.get_or_insert_with(tokio::time::Instant::now);
+                    if since.elapsed() > APPROVAL_TIMEOUT {
+                        // Deny by expiry: fail before any step runs.
+                        let mut active = self.active_executions.write().await;
+                        if let Some(exec) = active.get_mut(&execution_id) {
+                            if exec.plan_approved.is_none() {
+                                exec.plan_approved = Some(false);
+                                exec.status = ExecutionStatus::Failed;
+                                exec.error = Some(
+                                    "Plan approval timed out after 300s; nothing was executed"
+                                        .to_string(),
+                                );
+                                last_failed = true;
+                                failure_reason = exec.error.clone();
+                            }
+                        }
+                        plan_waiting_since = None;
                     } else {
                         tokio::time::sleep(tokio::time::Duration::from_millis(150)).await;
                     }
@@ -713,6 +781,33 @@ impl ExecutionRuntime {
                 "Execution is not waiting for approval (status: {:?})",
                 exec.status
             ));
+        }
+
+        // Whole-plan approval sentinel: no real step carries this id.
+        if step_id == crate::engine::state::PLAN_APPROVAL_STEP_ID {
+            if !exec.plan_gate_required {
+                return Err("Plan approval is not pending for this execution".to_string());
+            }
+            if exec.plan_approved.is_some() {
+                return Err("Plan approval already resolved".to_string());
+            }
+            exec.plan_approved = Some(approved);
+            if approved {
+                exec.status = ExecutionStatus::Executing;
+            } else {
+                // Rejecting the plan fails the run before any step runs —
+                // it must not degrade into skipping just the first step.
+                exec.status = ExecutionStatus::Failed;
+                exec.error =
+                    Some("Plan rejected by user; nothing was executed".to_string());
+            }
+            let _ = self.event_tx.send(ExecutionEvent::ApprovalResolved {
+                execution_id: execution_id.to_string(),
+                step_id: step_id.to_string(),
+                approved,
+                timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
+            });
+            return Ok(());
         }
 
         if let Some(step) = exec.steps.iter_mut().find(|s| s.id == step_id) {
@@ -1093,5 +1188,132 @@ mod tests {
         );
 
         assert!(rt.get_execution("unknown_id").await.is_none());
+    }
+
+    async fn park_plan_gated_run(rt: &ExecutionRuntime, gate: bool) -> String {
+        let mut exec = Execution::new("plan-gated".to_string(), "cpu stats".to_string());
+        exec.plan_gate_required = gate;
+        let plan = rt.planner.create_offline_plan("cpu stats");
+        exec.set_plan(plan);
+        let id = exec.id.clone();
+        rt.active_executions.write().await.insert(id.clone(), exec);
+        id
+    }
+
+    async fn wait_for_status(rt: &ExecutionRuntime, id: &str, want: ExecutionStatus) {
+        for _ in 0..100 {
+            if let Some(e) = rt.get_execution(id).await {
+                if e.status == want {
+                    return;
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("execution {id} never reached {want:?}");
+    }
+
+    #[tokio::test]
+    async fn plan_gate_parks_until_approved_then_runs() {
+        let rt = ExecutionRuntime::new_offline_in_memory();
+        let id = park_plan_gated_run(&rt, true).await;
+
+        let handle = tokio::spawn({
+            let rt = rt.clone();
+            let id = id.clone();
+            async move { rt.run_loop(id).await }
+        });
+
+        wait_for_status(&rt, &id, ExecutionStatus::WaitingApproval).await;
+        let parked = rt.get_execution(&id).await.unwrap();
+        assert!(parked.plan_approved.is_none(), "gate must start undecided");
+        assert_eq!(
+            parked.steps[0].status,
+            crate::engine::state::StepStatus::Pending,
+            "no step may run before plan approval"
+        );
+
+        rt.approve_step(&id, crate::engine::state::PLAN_APPROVAL_STEP_ID, true)
+            .await
+            .expect("plan approval must be accepted");
+        // Double resolution is refused.
+        assert!(rt
+            .approve_step(&id, crate::engine::state::PLAN_APPROVAL_STEP_ID, true)
+            .await
+            .is_err());
+        // Non-plan step ids are not resolvable through the sentinel path.
+        assert!(rt.approve_step(&id, "no-such-step", true).await.is_err());
+
+        tokio::time::timeout(std::time::Duration::from_secs(15), handle)
+            .await
+            .expect("run_loop must finish after approval")
+            .expect("run_loop task panicked");
+
+        let done = rt.get_execution(&id).await.unwrap();
+        assert_eq!(done.plan_approved, Some(true));
+        assert_eq!(done.status, ExecutionStatus::Completed);
+        assert_eq!(
+            done.steps[0].status,
+            crate::engine::state::StepStatus::Success,
+            "approved plan step must execute"
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_gate_rejection_fails_before_any_step_runs() {
+        let rt = ExecutionRuntime::new_offline_in_memory();
+        let id = park_plan_gated_run(&rt, true).await;
+
+        let handle = tokio::spawn({
+            let rt = rt.clone();
+            let id = id.clone();
+            async move { rt.run_loop(id).await }
+        });
+
+        wait_for_status(&rt, &id, ExecutionStatus::WaitingApproval).await;
+        rt.approve_step(&id, crate::engine::state::PLAN_APPROVAL_STEP_ID, false)
+            .await
+            .expect("plan rejection must be accepted");
+
+        tokio::time::timeout(std::time::Duration::from_secs(15), handle)
+            .await
+            .expect("run_loop must finish after rejection")
+            .expect("run_loop task panicked");
+
+        let done = rt.get_execution(&id).await.unwrap();
+        assert_eq!(done.plan_approved, Some(false));
+        assert_eq!(done.status, ExecutionStatus::Failed);
+        assert!(
+            done.error
+                .as_deref()
+                .unwrap_or("")
+                .contains("Plan rejected"),
+            "unexpected error: {:?}",
+            done.error
+        );
+        assert_eq!(
+            done.steps[0].status,
+            crate::engine::state::StepStatus::Pending,
+            "rejected plan must not execute (or skip into) any step"
+        );
+    }
+
+    #[tokio::test]
+    async fn plan_gate_off_runs_without_approval() {
+        let rt = ExecutionRuntime::new_offline_in_memory();
+        let id = park_plan_gated_run(&rt, false).await;
+
+        let handle = tokio::spawn({
+            let rt = rt.clone();
+            let id = id.clone();
+            async move { rt.run_loop(id).await }
+        });
+        tokio::time::timeout(std::time::Duration::from_secs(15), handle)
+            .await
+            .expect("ungated run must finish")
+            .expect("run_loop task panicked");
+
+        let done = rt.get_execution(&id).await.unwrap();
+        assert_eq!(done.plan_approved, None);
+        assert_eq!(done.status, ExecutionStatus::Completed);
     }
 }

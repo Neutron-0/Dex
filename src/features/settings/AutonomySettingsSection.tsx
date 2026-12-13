@@ -55,6 +55,26 @@ export const AutonomySettingsSection: React.FC<AutonomySettingsSectionProps> = (
         })}
       </div>
 
+      <button
+        type="button"
+        role="switch"
+        aria-checked={settings.require_plan_approval ?? false}
+        onClick={() => onChange({ require_plan_approval: !(settings.require_plan_approval ?? false) })}
+        className={`w-full text-left px-3 py-2 rounded-xl border transition-colors ${
+          settings.require_plan_approval
+            ? 'bg-emerald-600/15 border-emerald-500/40 text-emerald-200'
+            : 'bg-[#1c1d2e] border-[#2d2f47] text-gray-300 hover:bg-[#23263b]'
+        }`}
+      >
+        <span className="text-[11px] font-semibold block">
+          Plan approval gate {settings.require_plan_approval ? '· on' : '· off'}
+        </span>
+        <span className="text-[10px] block mt-0.5 opacity-80">
+          Planned runs (no LLM) stop before the first step and ask you to approve the whole plan.
+          Rejecting fails the run — nothing executes. Live agent turns still gate actuation per action.
+        </span>
+      </button>
+
       <p className="text-[10px] text-gray-500">
         Unsaved changes apply when you press Save. Tier 3 actions always prompt, Tier 4 is always blocked.
       </p>

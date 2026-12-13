@@ -79,6 +79,11 @@ pub struct AppSettings {
     /// "tier1" | "tier2"). Tier 3/4 always require approval/blocking.
     #[serde(default = "default_max_autonomous_tier")]
     pub max_autonomous_tier: String,
+    /// Plan-approval gate: park before the first planned step until the
+    /// user approves the whole plan. Default off (per-step approvals and
+    /// dry-run previews already exist).
+    #[serde(default)]
+    pub require_plan_approval: bool,
 }
 
 fn default_max_autonomous_tier() -> String {
@@ -220,6 +225,7 @@ impl Default for AppSettings {
             laya_endpoint: default_laya_endpoint(),
             laya_confidence_threshold: default_laya_threshold(),
             max_autonomous_tier: default_max_autonomous_tier(),
+            require_plan_approval: false,
         }
     }
 }

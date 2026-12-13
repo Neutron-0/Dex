@@ -158,6 +158,15 @@ pub struct Execution {
     /// any tool. Nothing actuates; step observations describe what would run.
     #[serde(default)]
     pub dry_run: bool,
+    /// Plan-approval gate (Settings → require_plan_approval, captured at
+    /// start): park before the first step until the user approves the
+    /// whole plan. Planned path only; ReAct turns have no upfront plan.
+    #[serde(default)]
+    pub plan_gate_required: bool,
+    /// `None` until decided, `Some(true)` approved, `Some(false)` rejected
+    /// (rejection fails the execution before any step runs).
+    #[serde(default)]
+    pub plan_approved: Option<bool>,
     /// In-memory cache of large payloads (e.g. screenshots, full web dumps).
     /// Bounded by [`MAX_PAYLOAD_ENTRIES`]/[`MAX_PAYLOAD_BYTES`] with
     /// oldest-first eviction — the ReAct path previously retained every
@@ -195,6 +204,8 @@ impl Execution {
             final_answer: None,
             error: None,
             dry_run: false,
+            plan_gate_required: false,
+            plan_approved: None,
             payload_store: HashMap::new(),
             payload_order: Vec::new(),
             payload_sizes: HashMap::new(),
@@ -260,6 +271,10 @@ impl Execution {
         self.payload_sizes.clear();
     }
 }
+
+/// Sentinel step id used for whole-plan approval events. It never matches a
+/// real step, so step-keyed UI projections treat it as plan-level state.
+pub const PLAN_APPROVAL_STEP_ID: &str = "__plan__";
 
 /// Lightweight summary of an execution for history listing.
 #[derive(Debug, Clone, Serialize, Deserialize)]
