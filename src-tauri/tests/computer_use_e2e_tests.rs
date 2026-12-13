@@ -369,6 +369,15 @@ fn computer_use_alias_cannot_weaken_tiers() {
         &json!({ "primitive": "read_ui_state" }),
     );
     assert_eq!(tier, AutonomyTier::Tier0Observation);
+
+    // Closing a tab can destroy unsaved form state; listing cannot.
+    let (tier, _) = policy.evaluate_tool(
+        "browser_tabs",
+        &json!({ "action": "close", "tab_id": "42" }),
+    );
+    assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+    let (tier, _) = policy.evaluate_tool("browser_tabs", &json!({ "action": "list" }));
+    assert_eq!(tier, AutonomyTier::Tier1ReversibleInteraction);
 }
 
 #[test]

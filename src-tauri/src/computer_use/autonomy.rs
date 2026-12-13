@@ -140,10 +140,21 @@ impl AutonomyPolicy {
             "focus_window"
             | "snap_window"
             | "scroll_mouse"
-            | "click_som_number"
-            | "browser_tabs"
             | "remember"
             | "voice_text_edit" => AutonomyTier::Tier1ReversibleInteraction,
+
+            // Tab close can destroy unsaved form state -> Tier3; other tab
+            // actions (list/switch/new) stay Tier1. SOM clicks are physical
+            // clicks: same tier as computer left_click targets.
+            "browser_tabs" => {
+                let action = args.get("action").and_then(|v| v.as_str()).unwrap_or("");
+                if action == "close" {
+                    AutonomyTier::Tier3ExternallyConsequential
+                } else {
+                    AutonomyTier::Tier1ReversibleInteraction
+                }
+            }
+            "click_som_number" => AutonomyTier::Tier1ReversibleInteraction,
 
             // Launching by friendly alias is Tier1; launching an explicit
             // path/protocol handler, or a bare shell/interpreter name

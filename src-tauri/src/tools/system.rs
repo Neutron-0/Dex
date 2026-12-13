@@ -72,6 +72,9 @@ impl Tool for FocusWindowTool {
             .or_else(|| args.get("app"))
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'title' parameter".into()))?;
+        if title.trim().is_empty() {
+            return Err(ToolError::InvalidArguments("'title' must not be empty".into()));
+        }
         win32::focus_window(title).map_err(ToolError::ExecutionFailed)?;
         Ok(ToolOutput::text(format!("Brought window '{title}' to foreground")))
     }

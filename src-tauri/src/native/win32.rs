@@ -104,6 +104,11 @@ pub fn find_window_by_title(query: &str) -> Option<isize> {
 
 pub fn find_window_by_query(query: &str) -> Option<isize> {
     let q = query.trim().to_ascii_lowercase();
+    // Empty query: `contains("")` matched the first enumerated window,
+    // making focus/resize/close-by-empty-title act on an arbitrary window.
+    if q.is_empty() {
+        return None;
+    }
     let windows = list_windows();
 
     // 1. Exact title match

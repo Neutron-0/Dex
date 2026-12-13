@@ -351,6 +351,16 @@ impl Tool for BrowserTabsTool {
         })
     }
 
+    fn requires_approval(&self, args: &serde_json::Value) -> bool {
+        let (_tier, decision) =
+            crate::computer_use::AutonomyPolicy::default().evaluate_tool(self.id(), args);
+        matches!(
+            decision,
+            crate::computer_use::AutonomyDecision::RequireApproval { .. }
+                | crate::computer_use::AutonomyDecision::Block { .. }
+        )
+    }
+
     async fn execute(&self, arguments: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let action = arguments.get("action").and_then(|v| v.as_str()).ok_or_else(|| {
             ToolError::InvalidArguments("Missing required 'action'".to_string())

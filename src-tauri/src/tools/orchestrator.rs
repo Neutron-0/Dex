@@ -78,25 +78,50 @@ impl MultiAppOrchestratorTool {
         }
     }
 
-    /// Safely copy text from foreground window without corrupting clipboard
+    /// Safely copy text from foreground window without corrupting clipboard.
+    ///
+    /// Poll-for-change instead of the old clear-then-copy: clearing first
+    /// destroyed non-text clipboard content (images/files/RTF) whenever the
+    /// backup read returned no text. Now the user's clipboard is never
+    /// written unless a copy actually lands, and it is restored only while
+    /// we still own its current text.
     pub async fn copy_selection() -> Result<String, String> {
+        crate::privacy::PrivacyGate::shared()
+            .check_access(&crate::privacy::ContextRequest::new(
+                crate::privacy::SignalType::ClipboardRead,
+                crate::privacy::PurposeTag::DirectTool,
+            ))
+            .map_err(|e| format!("Clipboard read blocked by privacy policy: {e}"))?;
+
         let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard access failed: {e}"))?;
-        // Back up the user's clipboard first; it is restored afterwards.
-        // (Previously the clipboard was wiped and never restored.)
         let backup = clipboard.get_text().ok();
-        clipboard
-            .set_text("")
-            .map_err(|e| format!("Failed to clear clipboard for capture: {e}"))?;
 
-        // Trigger Ctrl+C
         let copy_res = win32::send_hotkey("Ctrl+C");
-        tokio::time::sleep(Duration::from_millis(150)).await;
 
-        // Read captured text (empty = nothing was selected)
-        let captured = clipboard.get_text().unwrap_or_default();
+        // Poll until clipboard text changes (selection copied) or timeout.
+        // A capture identical to the backup is indistinguishable from
+        // "nothing selected" and reports empty — conservative.
+        let mut captured = String::new();
+        for _ in 0..20 {
+            tokio::time::sleep(Duration::from_millis(40)).await;
+            if let Ok(now) = clipboard.get_text() {
+                if Some(&now) != backup.as_ref() {
+                    captured = now;
+                    break;
+                }
+            }
+        }
 
-        if let Some(prev) = backup {
-            let _ = clipboard.set_text(prev);
+        // Restore only if the clipboard still holds exactly what we captured
+        // (ownership) and there was prior text to return to. Non-text prior
+        // content: if nothing was copied, clipboard was never touched; if a
+        // copy landed, the app itself replaced it — nothing safe to restore.
+        if !captured.is_empty() {
+            if let Some(prev) = backup.as_ref() {
+                if clipboard.get_text().ok().as_ref() == Some(&captured) {
+                    let _ = clipboard.set_text(prev.clone());
+                }
+            }
         }
         copy_res?;
         Ok(captured)
@@ -104,8 +129,17 @@ impl MultiAppOrchestratorTool {
 
     /// Safely paste text into foreground window
     pub async fn paste_text(text: &str, restore_previous: bool) -> Result<(), String> {
+        if text.chars().count() > 1_000_000 {
+            return Err("paste_text payload too large (max 1000000 chars)".to_string());
+        }
         let mut clipboard = arboard::Clipboard::new().map_err(|e| format!("Clipboard access failed: {e}"))?;
         let previous = if restore_previous {
+            crate::privacy::PrivacyGate::shared()
+                .check_access(&crate::privacy::ContextRequest::new(
+                    crate::privacy::SignalType::ClipboardRead,
+                    crate::privacy::PurposeTag::DirectTool,
+                ))
+                .map_err(|e| format!("Clipboard read blocked by privacy policy: {e}"))?;
             clipboard.get_text().ok()
         } else {
             None
@@ -114,12 +148,16 @@ impl MultiAppOrchestratorTool {
         clipboard.set_text(text).map_err(|e| format!("Failed to write clipboard: {e}"))?;
         // Restore the previous clipboard on EVERY path — the old code used
         // `?` on the hotkey, skipping restore and stranding our text (and
-        // destroying non-text clipboard content) on failure.
+        // destroying non-text clipboard content) on failure. Restore is
+        // ownership-checked: if the user copied something else in the
+        // meantime, their new content wins over our restore.
         let paste_res = win32::send_hotkey("Ctrl+V");
-        tokio::time::sleep(Duration::from_millis(120)).await;
+        tokio::time::sleep(Duration::from_millis(250)).await;
 
-        if let Some(prev) = previous {
-            let _ = clipboard.set_text(prev);
+        if let Some(prev) = previous.as_ref() {
+            if clipboard.get_text().ok().as_deref() == Some(text) {
+                let _ = clipboard.set_text(prev.clone());
+            }
         }
         paste_res?;
         Ok(())
