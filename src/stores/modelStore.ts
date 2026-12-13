@@ -66,7 +66,19 @@ export const useModelStore = create<ModelStoreState>((set, get) => {
         await safeInvoke('download_model', { modelId });
         await get().fetchModels();
       } catch (err: unknown) {
-        set({ error: String(err) });
+        const message = String(err);
+        // Clean up the optimistic progress entry on ANY failure — leaving
+        // it at 1 made the row render as perpetually "downloading".
+        set((state) => {
+          const updated = { ...state.downloadProgress };
+          delete updated[modelId];
+          return {
+            downloadProgress: updated,
+            // A user-initiated cancel is not an error worth surfacing.
+            error: message.toLowerCase().includes('cancel') ? state.error : message,
+          };
+        });
+        await get().fetchModels();
       }
     },
 
