@@ -61,7 +61,7 @@
 - [14. Ambient Intelligence & Living Character](#14-ambient-intelligence--living-character)
 - [15. Neural TTS & Voice Readout](#15-neural-tts--voice-readout)
 - [16. Frontend Architecture & Reactive Projections](#16-frontend-architecture--reactive-projections)
-- [17. IPC Layer — 71 Commands & 9 Event Streams](#17-ipc-layer--71-commands--9-event-streams)
+- [17. IPC Layer — 71 Commands & 10 Event Streams](#17-ipc-layer--71-commands--9-event-streams)
 - [18. Storage Architecture](#18-storage-architecture)
 - [19. Security & Privacy Architecture](#19-security--privacy-architecture)
 - [20. Concurrency Model & Threading](#20-concurrency-model--threading)
@@ -102,7 +102,7 @@ graph LR
         WR["Web Research<br/><i>Deep Research</i>"]
     end
 
-    subgraph IPC ["Tauri IPC — 71 Commands · 9 Event Streams"]
+    subgraph IPC ["Tauri IPC — 71 Commands · 10 Event Streams"]
         Events["execution:event<br/>voice:event<br/>activity:event<br/>pet:state<br/>hotkey:trigger<br/>proactive:suggestions<br/>attention:decision<br/>models:download_progress<br/>voice:som_badges"]
     end
 
@@ -219,7 +219,7 @@ graph TB
 
     subgraph TauriIPC ["Tauri IPC Bridge"]
         Cmds["71 Typed Commands"]
-        Evts["9 Event Streams"]
+        Evts["10 Event Streams"]
     end
 
     subgraph ReactFrontend ["React 19 Frontend (WebView2)"]
@@ -1173,7 +1173,7 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 
 ---
 
-## 17. IPC Layer — 71 Commands & 9 Event Streams
+## 17. IPC Layer — 71 Commands & 10 Event Streams
 
 ### Command Catalog (71 Commands across 13 Modules)
 
@@ -1628,7 +1628,7 @@ Dex/
 │   │   ├── 📁 tools/              # 45 Tool implementations, Registry
 │   │   ├── 📁 skills/             # ★ NEW — SkillManager, presets, self-engineering
 │   │   ├── 📁 native/             # Win32, Web research, Overlay events, Local bridge
-│   │   ├── 📁 commands/           # 71 IPC command handlers (13 modules)
+│   │   ├── 📁 commands/           # 88 IPC command handlers (15 modules)
 │   │   ├── 📁 activity/           # Bus, Normalizer, Deduplicator, Timeline
 │   │   ├── 📁 agents/             # Cursor + Claude monitoring
 │   │   ├── 📁 attention/          # Policy, Diagnostics
@@ -1641,7 +1641,7 @@ Dex/
 │   │   ├── 📁 onboarding/         # OnboardingManager, diagnostics
 │   │   ├── 📁 personalization/    # Per-app casing
 │   │   └── 📁 terminal/           # ConPTY multiplexer
-│   └── 📁 tests/                   # 20 test files · 128 tests
+│   └── 📁 tests/                   # 24 test files · 222 tests
 │
 ├── 📁 models/                       # Local ASR models (gitignored)
 ├── 📁 scripts/                      # 7 build & codegen scripts
@@ -1689,14 +1689,14 @@ npm run dev
 
 ```powershell
 cd src-tauri
-cargo test --jobs 2     # All 128 tests (20 test files)
+cargo test --jobs 2     # All 222 tests (24 test files)
 cargo check             # Zero compiler warnings
 cd ..
 npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (128 Tests across 20 Files)
+### Test Suite Breakdown (222 Tests across 20 Files)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
@@ -1787,7 +1787,7 @@ graph LR
 
 | Version | Date | Highlights |
 |:---|:---|:---|
-| **v0.3.0** | Current | Self-engineering skills engine (8 presets + custom), floating desktop widget (3-window architecture), multi-tier ASR (Groq Whisper → OpenAI → Vosk), 6 LLM providers (+ Grok/xAI, Gemini, DeepSeek), dual-model routing, neural TTS (Edge + Web Speech), autonomous web research, spoken hotkeys (scroll, hotkey injection), 128 tests across 20 suites, system tray with widget toggle |
+| **v0.3.0** | Current | Self-engineering skills engine (8 presets + custom), floating desktop widget (3-window architecture), multi-tier ASR (Groq Whisper → OpenAI → Vosk), 6 LLM providers (+ Grok/xAI, Gemini, DeepSeek), dual-model routing, neural TTS (Edge + Web Speech), autonomous web research, spoken hotkeys (scroll, hotkey injection), 222 tests across 24 suites, system tray with widget toggle |
 | **v0.2.0** | 2026-08-23 | Major architecture transformation: Tauri v2 + React 19 migration, ReAct execution engine, visual execution graph (React Flow + Dagre), unified Tool trait, typed IPC event bus, HTML5 Canvas Null Wisp |
 | **v0.1.3** | 2026-08-11 | Published to GitHub (Neutron-0/Dex) |
 | **v0.1.2** | 2026-08-11 | Null Wisp character with violet flame silhouette |
@@ -1810,7 +1810,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for full guidelines. Key architectural ru
 ### Quality Gates
 
 ```powershell
-cargo test          # All 128 tests must pass
+cargo test          # All 222 tests must pass
 cargo check         # Zero compiler warnings
 npm run build       # Clean TypeScript + Vite build
 scripts/check-secrets.ps1  # Zero credential leaks
@@ -1825,13 +1825,13 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture, topology, execution state machine (rev 5.0) |
 | [BACKEND.md](docs/BACKEND.md) | Rust backend, Tokio threading, SQLite schema, module layout |
 | [FRONTEND.md](docs/FRONTEND.md) | React 19 architecture, Zustand stores, Dagre layout, UI hierarchy |
-| [IPC.md](docs/IPC.md) | Full IPC catalog — 71 commands & 9 event streams |
+| [IPC.md](docs/IPC.md) | Full IPC catalog — 88 commands & 10 event streams |
 | [TOOLS.md](docs/TOOLS.md) | 45-tool catalog, Tool trait, approval gating |
 | [VOICE.md](docs/VOICE.md) | Audio pipeline, WASAPI, multi-tier ASR, smart formatting |
 | [EXPANSION_PLAN.md](docs/EXPANSION_PLAN.md) | v1.0 roadmap — 6 pillars, phased delivery |
 | [SECURITY.md](docs/SECURITY.md) | PrivacyGate, SecretRedactor, DataEgressPolicy |
 | [ACTIVITY.md](docs/ACTIVITY.md) | Activity bus, 3000ms dedup, 500-item timeline |
-| [STATUS.md](docs/STATUS.md) | 16 subsystems verified, 128 tests, 0 failures |
+| [STATUS.md](docs/STATUS.md) | 19 subsystems verified, 222 tests, 0 failures |
 | [BASELINE.md](docs/BASELINE.md) | Performance benchmarks across operational phases |
 | [AGENT_INTEGRATIONS.md](docs/AGENT_INTEGRATIONS.md) | Cursor & Claude Code non-invasive monitoring |
 | [ATTENTION.md](docs/ATTENTION.md) | Attention policy state machine (4 modes) |
@@ -1881,5 +1881,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 128 Tests · 16 Subsystems · 45 Tools · 71 IPC Commands · 9 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 222 Tests · 19 Subsystems · 46 Tools · 88 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>
