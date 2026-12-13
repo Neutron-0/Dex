@@ -47,6 +47,12 @@ fn is_sensitive_path(p: &Path) -> bool {
         || DENY_SEGMENTS.iter().any(|d| lower.contains(d))
 }
 
+/// Hard cap for read_file/write_file payloads. Without it a goal reading
+/// a multi-GB log (or writing a huge model-generated blob) loads/fills
+/// memory and disk unbounded — the tool's consumers only ever display a
+/// few hundred characters of any file.
+pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
+
 pub fn read_file(path: &str) -> Result<String, String> {
     let p = Path::new(path);
     if is_sensitive_path(p) {
@@ -55,10 +61,24 @@ pub fn read_file(path: &str) -> Result<String, String> {
     if !p.exists() {
         return Err(format!("File '{path}' does not exist"));
     }
+    let len = fs::metadata(p)
+        .map(|m| m.len())
+        .map_err(|e| format!("Failed to stat file: {e}"))?;
+    if len > MAX_FILE_BYTES {
+        return Err(format!(
+            "File '{path}' is {len} bytes, exceeding the {MAX_FILE_BYTES}-byte read cap; narrow the request (e.g. read a specific log section)"
+        ));
+    }
     fs::read_to_string(p).map_err(|e| format!("Failed to read file: {e}"))
 }
 
 pub fn write_file(path: &str, content: &str) -> Result<String, String> {
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!(
+            "Refusing to write {} bytes to '{path}': exceeds the {MAX_FILE_BYTES}-byte write cap",
+            content.len()
+        ));
+    }
     let p = Path::new(path);
     if let Some(parent) = p.parent() {
         let _ = fs::create_dir_all(parent);
@@ -132,5 +152,40 @@ fn walk_dir(dir: &Path, pattern: &str, out: &mut Vec<FileEntry>, depth: usize, m
                 walk_dir(&path, pattern, out, depth + 1, max_results);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn read_and_write_caps_reject_oversize_payloads() {
+        let dir = std::env::temp_dir().join(format!("dex_files_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big.bin");
+        let over = vec![b'x'; (MAX_FILE_BYTES + 1) as usize];
+        std::fs::write(&big, &over).unwrap();
+
+        let path_str = big.to_string_lossy().to_string();
+        let err = read_file(&path_str).unwrap_err();
+        assert!(err.contains("read cap"), "unexpected error: {err}");
+
+        let huge = "y".repeat((MAX_FILE_BYTES + 1) as usize);
+        let err = write_file(&dir.join("out.txt").to_string_lossy(), &huge).unwrap_err();
+        assert!(err.contains("write cap"), "unexpected error: {err}");
+
+        // Under-cap round trip works.
+        let small = dir.join("small.txt");
+        write_file(&small.to_string_lossy(), "hello")
+            .expect("under-cap write must succeed");
+        assert_eq!(read_file(&small.to_string_lossy()).unwrap(), "hello");
+
+        // Sensitive paths stay blocked regardless of size.
+        let sensitive = dir.join("bridge.token");
+        std::fs::write(&sensitive, "dex_0123456789abcdef0123456789abcdef").unwrap();
+        assert!(read_file(&sensitive.to_string_lossy()).is_err());
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
