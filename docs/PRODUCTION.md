@@ -312,9 +312,12 @@ Expected baseline (reference machine): ~51 MB `dex.exe` working set, ~21 MB
 private, ~480 MB app-owned WebView2, <0.5 % idle CPU, zero handle growth.
 
 **Operator step:** the full 24-hour soak on the release build is the
-remaining gate (run via Task Scheduler detached, above; a 12-h scheduled
-run is in progress — check `release-output/soak12-detached.log` for its
-summary). Attach the CSV to the release notes when it completes.
+remaining gate (run via Task Scheduler detached, above). The previous 12-h
+scheduled run aborted at 88 min after two silent dex exits defeated the
+sampler's single-shot restart; `scripts/soak.ps1` now retries restarts 5×,
+resets its CPU baseline on pid change, and prefers the process running the
+target exe when several dex processes coexist. Re-run the 12-h schedule and
+attach the CSV to the release notes when it completes.
 
 ## 8. Data export and deletion
 

@@ -121,9 +121,12 @@ Still required before calling it "shippable to strangers":
 - [x] Multi-monitor / DPI resilience (clamping, scale-change, 5 s watchdog)
       with unit tests; physical matrix documented in `docs/PRODUCTION.md`
 - [x] Soak harness (`scripts/soak.ps1`); clean 30-min and 1-h completions,
-      ~13 h continuous uptime observed (pid constant, handles flat), and a
-      formal 12-h scheduled run in progress (Task Scheduler `DexSoak12h`,
-      CSVs in `release-output/soak/`)
+      ~13 h continuous uptime observed (pid constant, handles flat). The
+      formal 12-h scheduled run aborted at 88 min (dex exited twice without
+      a crash log; the sampler's single-shot restart then gave up — sampler
+      now retries restarts 5× and resets its CPU baseline on pid change).
+      A fresh 12-h run on the release build remains the operator gate
+      (Task Scheduler `DexSoak12h`, CSVs in `release-output/soak/`)
 - [x] Data export/delete path (Settings → System Health → Your data)
 
 See [PRODUCTION.md](PRODUCTION.md) for the runbook behind each item.
