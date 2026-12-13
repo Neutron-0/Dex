@@ -47,6 +47,18 @@ use tokio::sync::Mutex;
 use voice::asr::MultiAsrEngine;
 use voice::VoicePipeline;
 
+/// Run one iteration of a background loop, converting a panic into a log
+/// line instead of killing the loop task. Long-lived bridges/tickers
+/// (event fan-out, VAD silence polling, agent monitor) must survive a
+/// single bad event/iteration — a dead bridge silently freezes the UI
+/// event stream while the app keeps running.
+async fn supervised<Fut: std::future::Future<Output = ()>>(what: &'static str, fut: Fut) {
+    use futures_util::FutureExt as _;
+    if std::panic::AssertUnwindSafe(fut).catch_unwind().await.is_err() {
+        log::error!(target: "supervisor", "{what} panicked; continuing loop");
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let log_path = logging::init();
@@ -192,13 +204,16 @@ pub fn run() {
                     // 1. Emit direct execution event to Graph and Chat
                     let _ = app_handle.emit("execution:event", &event);
 
-                    // 2. Normalize to user-facing milestone Activity
-                    if let Some(item) = ActivityNormalizer::normalize_execution_event(&event) {
-                        // 3. Deduplicate rapid identical events, then hand to bus bridge
-                        if let Some(deduped) = app_dedup.process(item) {
-                            app_bus.publish(deduped);
+                    // 2. Normalize + dedup + publish, supervised so one bad
+                    // event cannot kill the bridge loop.
+                    supervised("execution-event processing", async {
+                        if let Some(item) = ActivityNormalizer::normalize_execution_event(&event) {
+                            if let Some(deduped) = app_dedup.process(item) {
+                                app_bus.publish(deduped);
+                            }
                         }
-                    }
+                    })
+                    .await;
                 }
             });
 
@@ -219,33 +234,36 @@ pub fn run() {
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
                     };
-                    bus_timeline.record(item.clone());
-                    // Wire the previously-dead DexAttentionState: derive it
-                    // from the activity lifecycle so policy evaluation sees
-                    // Executing/WaitingForApproval/Error instead of always Idle.
-                    bus_diag.set_state(match item.status {
-                        crate::activity::ActivityStatus::Started
-                        | crate::activity::ActivityStatus::Progress => DexAttentionState::Executing,
-                        crate::activity::ActivityStatus::WaitingApproval => {
-                            DexAttentionState::WaitingForApproval
-                        }
-                        crate::activity::ActivityStatus::Failed => DexAttentionState::Error,
-                        _ => DexAttentionState::Idle,
-                    });
-                    let snap = bus_diag.get_snapshot();
-                    let (decision, explanation) = bus_policy.evaluate(
-                        &item,
-                        snap.current_mode,
-                        snap.current_state,
-                    );
-                    let was_suppressed = matches!(decision, AttentionDecision::ActivityOnly);
-                    bus_diag.record_decision(explanation, was_suppressed);
-                    bus_proactive.process_activity(&item, snap.current_mode);
+                    supervised("activity-bus processing", async {
+                        bus_timeline.record(item.clone());
+                        // Wire the previously-dead DexAttentionState: derive it
+                        // from the activity lifecycle so policy evaluation sees
+                        // Executing/WaitingForApproval/Error instead of always Idle.
+                        bus_diag.set_state(match item.status {
+                            crate::activity::ActivityStatus::Started
+                            | crate::activity::ActivityStatus::Progress => DexAttentionState::Executing,
+                            crate::activity::ActivityStatus::WaitingApproval => {
+                                DexAttentionState::WaitingForApproval
+                            }
+                            crate::activity::ActivityStatus::Failed => DexAttentionState::Error,
+                            _ => DexAttentionState::Idle,
+                        });
+                        let snap = bus_diag.get_snapshot();
+                        let (decision, explanation) = bus_policy.evaluate(
+                            &item,
+                            snap.current_mode,
+                            snap.current_state,
+                        );
+                        let was_suppressed = matches!(decision, AttentionDecision::ActivityOnly);
+                        bus_diag.record_decision(explanation, was_suppressed);
+                        bus_proactive.process_activity(&item, snap.current_mode);
 
-                    let _ = app_handle_act.emit("activity:event", &item);
-                    let _ = app_handle_act.emit("attention:decision", &decision);
-                    let _ = app_handle_act.emit("pet:state", &bus_proactive.get_pet_state());
-                    let _ = app_handle_act.emit("proactive:suggestions", &bus_proactive.get_suggestions());
+                        let _ = app_handle_act.emit("activity:event", &item);
+                        let _ = app_handle_act.emit("attention:decision", &decision);
+                        let _ = app_handle_act.emit("pet:state", &bus_proactive.get_pet_state());
+                        let _ = app_handle_act.emit("proactive:suggestions", &bus_proactive.get_suggestions());
+                    })
+                    .await;
                 }
             });
 
@@ -256,7 +274,14 @@ pub fn run() {
                 loop {
                     interval.tick().await;
                     let mut guard = monitor_handle.lock().await;
-                    guard.poll_once();
+                    // A panicking poll must not kill the monitor ticker.
+                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                        guard.poll_once()
+                    }))
+                    .is_err()
+                    {
+                        log::error!(target: "supervisor", "agent monitor poll panicked; continuing");
+                    }
                 }
             });
 
@@ -294,22 +319,37 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
                     let should_stop = {
                         let mut guard = voice_ticker_handle.lock().await;
-                        guard.poll_toggle_silence()
+                        // A panicking poll must not kill the VAD ticker.
+                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                            guard.poll_toggle_silence()
+                        })) {
+                            Ok(v) => v,
+                            Err(_) => {
+                                log::error!(target: "supervisor", "voice silence poll panicked; continuing");
+                                false
+                            }
+                        }
                     };
                     if should_stop {
                         let ticker_clone = voice_ticker_handle.clone();
                         tauri::async_runtime::spawn(async move {
-                            // Split-phase stop: claim briefly, process
-                            // lock-free, fold back briefly.
-                            let ctx_opt = {
-                                let mut guard = ticker_clone.lock().await;
-                                guard.begin_stop().ok().flatten()
-                            };
-                            if let Some(mut ctx) = ctx_opt {
-                                let _ = ctx.process().await;
-                                let mut guard = ticker_clone.lock().await;
-                                guard.finish_stop(ctx);
-                            }
+                            // Supervised: a panic while processing the stop
+                            // (ASR/inject) must not silently lose the turn
+                            // without a trace.
+                            supervised("voice stop processing", async move {
+                                // Split-phase stop: claim briefly, process
+                                // lock-free, fold back briefly.
+                                let ctx_opt = {
+                                    let mut guard = ticker_clone.lock().await;
+                                    guard.begin_stop().ok().flatten()
+                                };
+                                if let Some(mut ctx) = ctx_opt {
+                                    let _ = ctx.process().await;
+                                    let mut guard = ticker_clone.lock().await;
+                                    guard.finish_stop(ctx);
+                                }
+                            })
+                            .await;
                         });
                         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                     }
