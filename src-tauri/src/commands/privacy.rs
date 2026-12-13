@@ -189,6 +189,7 @@ pub async fn delete_user_data(
     runtime: State<'_, crate::engine::ExecutionRuntime>,
     timeline: State<'_, Arc<crate::activity::TimelineStore>>,
     voice: State<'_, crate::commands::voice::VoicePipelineHandle>,
+    personalization: State<'_, Arc<crate::personalization::PersonalizationManager>>,
 ) -> Result<(), String> {
     let db = crate::storage::Database::shared()
         .ok_or_else(|| "Local database is not available".to_string())?;
@@ -240,6 +241,11 @@ pub async fn delete_user_data(
         // matches the wiped store without a restart.
         let _ = crate::privacy::PrivacyGate::shared()
             .update_policy(crate::privacy::PrivacyPolicy::default());
+        // Same for personalization: reset the live profile to defaults
+        // (persisted as defaults) so the next mapping update cannot
+        // resurrect the wiped profile from RAM.
+        let _ = personalization
+            .update_profile(crate::personalization::PersonalizationProfile::default());
     }
 
     log::warn!(
