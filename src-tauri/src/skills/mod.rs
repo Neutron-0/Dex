@@ -684,6 +684,17 @@ impl SkillManager {
         let skill = self
             .get_skill(skill_id)
             .ok_or_else(|| format!("Skill '{skill_id}' not found"))?;
+        // Same 8 MiB cap as read_file: a runaway/corrupt skill file must
+        // not be loaded unbounded into the IPC response.
+        let len = fs::metadata(&skill.script_path)
+            .map(|m| m.len())
+            .map_err(|e| format!("Failed to stat script file: {e}"))?;
+        if len > crate::native::files::MAX_FILE_BYTES {
+            return Err(format!(
+                "Skill script is {len} bytes, exceeding the {}-byte cap",
+                crate::native::files::MAX_FILE_BYTES
+            ));
+        }
         fs::read_to_string(&skill.script_path).map_err(|e| format!("Failed to read script file: {e}"))
     }
 
@@ -696,6 +707,23 @@ impl SkillManager {
         script_code: &str,
         created_by: &str,
     ) -> Result<SkillDefinition, String> {
+        // Bound learned-skill inputs (IPC + self-engineering both land here).
+        const MAX_SCRIPT_BYTES: usize = 1_000_000;
+        if name.trim().is_empty() {
+            return Err("Skill name must not be empty".to_string());
+        }
+        if script_code.len() > MAX_SCRIPT_BYTES {
+            return Err(format!(
+                "Skill script too large ({} bytes, max {MAX_SCRIPT_BYTES})",
+                script_code.len()
+            ));
+        }
+        if triggers.len() > 32 {
+            return Err(format!(
+                "Too many triggers ({} max 32)",
+                triggers.len()
+            ));
+        }
         let id = slugify(name);
         let custom_dir = self.skills_dir.join("custom");
         let _ = fs::create_dir_all(&custom_dir);
