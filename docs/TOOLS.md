@@ -151,8 +151,9 @@ dialog, instead of executing and only prompting on Tier-3 steps.
 - **Reject / 300s timeout** → the execution **fails before any step
   runs**; rejection never degrades into "skip the first step".
 - Dry runs are exempt (the preview is the decision surface). The ReAct
-  loop has no upfront plan, so the gate applies to planned runs only;
-  live agent turns remain gated per action by the autonomy policy.
+  loop has no upfront plan, so there the gate instead forces approval on
+  the **first tool call** of the run (via the normal per-step parking);
+  subsequent calls use the regular autonomy tiers.
 
 ---
 

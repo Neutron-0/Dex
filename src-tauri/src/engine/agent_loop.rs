@@ -147,6 +147,12 @@ impl AgentTurnLoop {
         // was serialized but always empty on the agent path).
         let mut last_step_id: Option<String> = None;
         let autonomy = crate::computer_use::AutonomyPolicy::current();
+        // Plan-approval gate for the ReAct path: there is no upfront plan
+        // to approve, so the gate instead forces approval on the FIRST
+        // tool call of the run (the existing approval parking does the
+        // rest). Captured once at loop start like the autonomy snapshot.
+        let require_plan_approval =
+            crate::state::settings::load_settings().require_plan_approval;
 
         while turn_count < self.max_turns {
             turn_count += 1;
@@ -380,6 +386,10 @@ impl AgentTurnLoop {
                         || matches!(
                             autonomy_decision,
                             crate::computer_use::AutonomyDecision::RequireApproval { .. }
+                        )
+                        || plan_gate_first_action(
+                            require_plan_approval,
+                            executed_tools_count,
                         );
 
                     // Create execution step
@@ -700,6 +710,15 @@ impl AgentTurnLoop {
     }
 }
 
+/// ReAct-path plan gate: with `require_plan_approval` on, the FIRST tool
+/// call of a run must pass through the existing approval parking (there
+/// is no upfront plan to approve in the ReAct loop). Pure decision,
+/// unit-tested; `executed_tools_count` counts attempted tools (blocked
+/// attempts included), so the gate fires exactly once per run.
+fn plan_gate_first_action(require_plan_approval: bool, executed_tools_count: usize) -> bool {
+    require_plan_approval && executed_tools_count == 0
+}
+
 /// Parse LLM output into an AgentDecision, handling JSON, code fences, and text ReAct fallback
 pub fn parse_agent_decision(raw: &str) -> AgentDecision {
     let trimmed = raw.trim();
@@ -857,6 +876,14 @@ pub fn parse_agent_decision(raw: &str) -> AgentDecision {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plan_gate_fires_only_on_first_tool_call_when_enabled() {
+        assert!(plan_gate_first_action(true, 0));
+        assert!(!plan_gate_first_action(true, 1));
+        assert!(!plan_gate_first_action(true, 15));
+        assert!(!plan_gate_first_action(false, 0));
+    }
 
     #[test]
     fn test_parse_json_tool_call() {

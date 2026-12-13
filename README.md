@@ -1702,7 +1702,7 @@ npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (241 Tests across 25 Files)
+### Test Suite Breakdown (242 Tests across 25 Files)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
@@ -1887,5 +1887,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 241 Tests · 19 Subsystems · 48 Tools · 92 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 242 Tests · 19 Subsystems · 48 Tools · 92 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>

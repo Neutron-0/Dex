@@ -1,7 +1,7 @@
 # DEX — System Capabilities & Verification Status
 
 > **Release Version**: `v0.3.0 Hands-Free Zero-Touch Computing Release`  
-> **Rust Unit & Integration Tests**: 241 Passed, 0 Failed, 0 Ignored (25 Test Suites: lib unit tests + 24 integration files)  
+> **Rust Unit & Integration Tests**: 242 Passed, 0 Failed, 0 Ignored (25 Test Suites: lib unit tests + 24 integration files)  
 > **Frontend TypeScript**: Clean Build (0 Errors, Vite Production Bundle)  
 > **Security Audit**: 0 Secrets Leaked (`check-secrets.ps1` Passed)  
 
@@ -38,7 +38,7 @@ flowchart TD
 
 | Test Suite File | Tests Passed | Status | Coverage Focus |
 |---|---|---|---|
-| `src-tauri/src/**` (lib unit tests) | 100 | ✅ Pass | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, ConPTY caps. |
+| `src-tauri/src/**` (lib unit tests) | 101 | ✅ Pass | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, ConPTY caps. |
 | `tests/activity_tests.rs` | 5 | ✅ Pass | Milestone normalization, rapid event deduplication, DND override. |
 | `tests/agent_tests.rs` | 7 | ✅ Pass | Cursor / Claude Code log tailers, confidence scoring, engine isolation. |
 | `tests/browser_bridge_tests.rs` | 4 | ✅ Pass | Chrome Native Messaging manifest, DOM tree inspection, tab lifecycle. |
@@ -61,4 +61,4 @@ flowchart TD
 | `tests/voice_assistant_tests.rs` | 14 | ✅ Pass | Deterministic router benchmark (<0.05ms), SOM numbers, window snapping, hardware controls. |
 | `tests/voice_tests.rs` | 8 | ✅ Pass | WASAPI resampler, VAD levels, mock ASR benchmark, voice events. |
 | `tests/wakeword_aec_tests.rs` | 4 | ✅ Pass | Acoustic echo cancellation filter, wake word engine, conversational barge-in. |
-| **Total** | **241** | **✅ 100% Pass** | **Repository-wide green baseline (25 test suites, 0 failures)** |
+| **Total** | **242** | **✅ 100% Pass** | **Repository-wide green baseline (25 test suites, 0 failures)** |

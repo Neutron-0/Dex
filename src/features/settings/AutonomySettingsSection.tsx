@@ -71,7 +71,8 @@ export const AutonomySettingsSection: React.FC<AutonomySettingsSectionProps> = (
         </span>
         <span className="text-[10px] block mt-0.5 opacity-80">
           Planned runs (no LLM) stop before the first step and ask you to approve the whole plan.
-          Rejecting fails the run — nothing executes. Live agent turns still gate actuation per action.
+          In live agent runs, the first tool call asks first instead. Rejecting either fails the
+          run before anything executes.
         </span>
       </button>
 
