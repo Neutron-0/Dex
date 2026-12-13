@@ -559,7 +559,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                                 Err(e) => return Err(self.fail_session(&session_id, e)),
                             };
 
-                            let mut final_answer_str = format!("Completed task: {prompt}");
+                            let mut completion: Option<String> = None;
                             let wait_start = Instant::now();
 
                             while wait_start.elapsed().as_secs() < 12 {
@@ -569,7 +569,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                                         final_answer,
                                         ..
                                     })) if execution_id == exec_id => {
-                                        final_answer_str = final_answer;
+                                        completion = Some(final_answer);
                                         break;
                                     }
                                     Ok(Ok(crate::engine::ExecutionEvent::ExecutionFailed {
@@ -577,7 +577,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                                         error,
                                         ..
                                     })) if execution_id == exec_id => {
-                                        final_answer_str = format!("Command failed: {error}");
+                                        completion = Some(format!("Command failed: {error}"));
                                         break;
                                     }
                                     Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
@@ -588,6 +588,16 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                                     _ => {}
                                 }
                             }
+
+                            // Timeout without a terminal event is NOT
+                            // completion: the run is still going in the
+                            // background. Say so instead of fabricating a
+                            // "Completed task" result.
+                            let final_answer_str = completion.unwrap_or_else(|| {
+                                format!(
+                                    "Task '{prompt}' is still running in the background; follow its progress in Chat."
+                                )
+                            });
 
                             let duration_ms = route_start.elapsed().as_millis() as u64;
                             let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
