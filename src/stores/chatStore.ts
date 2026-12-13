@@ -200,12 +200,36 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             description: payload.description,
             argsJson: payload.args_json,
           },
+          messages: messages.map((m) =>
+            m.executionId === payload.execution_id ? { ...m, status: 'waiting_approval' as const } : m
+          ),
         });
         break;
       }
 
       case 'ApprovalResolved': {
-        set({ approvalDialog: null });
+        const open = get().approvalDialog;
+        const toolLabel = open?.toolName ?? 'step';
+        set({
+          approvalDialog: null,
+          messages: [
+            ...messages.map((m) =>
+              m.executionId === payload.execution_id ? { ...m, status: 'running' as const } : m
+            ),
+            // Persist the decision in the transcript: "did I approve that
+            // delete?" must be answerable after the run, not just while the
+            // modal was open.
+            {
+              id: uuid(),
+              role: 'system',
+              content: payload.approved
+                ? `Approved: ${toolLabel} (step ${payload.step_id})`
+                : `Rejected: ${toolLabel} (step ${payload.step_id}) — action was not executed`,
+              timestamp: payload.timestamp_ms,
+              executionId: payload.execution_id,
+            },
+          ],
+        });
         break;
       }
 

@@ -231,7 +231,7 @@ export const OnboardingWizard: React.FC = () => {
                 </div>
                 <p className="text-[11px] text-gray-400">
                   All speech-to-text models, deterministic commands, and activity logs remain on your device.
-                  No screenshots or source files leave your machine without explicit per-action approval.
+                  Screenshots and clipboard access start OFF and stay on your machine unless you enable them below; consequential actions (typing, hotkeys, launches, destructive clicks) ask for your approval first, and Esc rejects or stops at any time.
                 </p>
               </div>
             </div>

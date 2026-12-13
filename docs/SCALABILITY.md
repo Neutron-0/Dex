@@ -10,7 +10,7 @@ the reference machine (Windows 11, 1920x1080, 15 GB RAM) with
 |---|---|---|
 | Scalable? | **Yes for its product shape, no as a server** | Single-user desktop agent. Scales across providers, models, tools and skills; scales over time via SQLite. Not multi-user/multi-tenant by design. |
 | Low-end friendly? | **Acceptable on 8 GB, marginal on 4 GB** | WebView2 baseline dominates. Measured ~0.5 GB total after idle-memory work; would have been ~1 GB before. |
-| Production ready? | **Feature-complete, not distribution-complete** | Functionality verified end-to-end; missing signing, auto-update, crash/log telemetry, installer validation. |
+| Production ready? | **Feature-complete, not distribution-complete** | Functionality verified end-to-end; auto-update, crash/log telemetry, and installer validation are implemented — CA signing (SignPath/Azure) and the clean-VM acceptance run remain. See `docs/PRODUCTION.md`. |
 | Delivers value? | **Yes, in a specific niche** | Local-first ambient assistant with visible execution, 122 skills, offline ASR, computer use, privacy gate. |
 
 ## What "scale" means for this app
@@ -84,7 +84,7 @@ difference between a comfortable idle footprint and a tight one.
 | Limit | Impact | Mitigation / next step |
 |---|---|---|
 | WebView2 runtime required | Windows 10/11 only, ~300–400 MB baseline | Accepted; could offer a Tauri "webview fixed version" bundle |
-| Three windows live at startup (`widget`, `main`, `overlay`) | Widget and overlay renderers cost ~40–90 MB each | Dashboard is now lazy; overlay could be created on first computer-use action (est. −60–90 MB idle) |
+| Resident windows at startup (`widget` + hidden `main` dashboard shell; `overlay` created on demand) | Widget and overlay renderers cost ~40–90 MB each when live | Dashboard window contents are lazy-created on first show; overlay could be created on first computer-use action (est. −60–90 MB idle) |
 | GIF clips | ~5 MB assets, one decodes at a time | Fine; avoid preloading all 19 if memory-critical |
 | Dashboard-show CPU burst | Showing the dashboard (tray/hotkey/second launch) can drive dex.exe to ~2 cores for the first minutes (WebView2 controller + renderer warmup; one thread measured 315 CPU-seconds over 13 h ≈ 0.7% avg), then settles to ~0.1–0.3% idle | Acceptable warmup cost; steady-state idle unaffected. Tracked for a future wry/composition investigation |
 | No response streaming | Long answers appear only when complete | Non-streaming client by design; streaming is the top UX gap |

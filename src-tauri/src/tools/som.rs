@@ -50,6 +50,11 @@ impl Tool for ShowSomNumbersTool {
 
         let badges = get_global_som().generate_badges(&elements);
 
+        // Show the badges visually as well as returning them as data —
+        // without this the overlay window stayed empty ("show numbers"
+        // appeared to do nothing).
+        crate::native::overlay_events::emit_overlay_badges(&badges);
+
         let summary = format!(
             "Generated {} Set-of-Mark numbered badges on screen. Speak 'Click <number>' to actuate.",
             badges.len()

@@ -55,7 +55,7 @@
 - [8. Multi-Tier ASR — Resilient Speech Recognition](#8-multi-tier-asr--resilient-speech-recognition)
 - [9. Deterministic Voice Router & Spoken Hotkeys](#9-deterministic-voice-router--spoken-hotkeys)
 - [10. Perception & Actuation Engine](#10-perception--actuation-engine)
-- [11. Native Tool System (40 Tools)](#11-native-tool-system-40-tools)
+- [11. Native Tool System (46 Tools)](#11-native-tool-system-46-tools)
 - [12. Self-Engineering Skills Engine](#12-self-engineering-skills-engine)
 - [13. Autonomous Web Research](#13-autonomous-web-research)
 - [14. Ambient Intelligence & Living Character](#14-ambient-intelligence--living-character)
@@ -170,7 +170,7 @@ graph TB
             LLM["LLM Client<br/>6 Providers · Dual-Model"]
         end
 
-        subgraph ToolSystem ["Tool System (40 Tools)"]
+        subgraph ToolSystem ["Tool System (46 Tools)"]
             SysTools["System · Windows · Screen"]
             FileTools["Files · Code · Git"]
             WebTools["Web Search · Fetch · Deep Research"]
@@ -386,7 +386,7 @@ stateDiagram-v2
 
     Executing --> WaitingApproval: Dangerous tool (requires_approval)
     WaitingApproval --> Executing: User approved
-    WaitingApproval --> Failed: User rejected
+    WaitingApproval --> Executing: User rejected (step cancelled)
 
     Executing --> ToolRunning: Tool dispatched
     ToolRunning --> Observing: Tool returned result
@@ -760,7 +760,7 @@ flowchart TB
 
 ---
 
-## 11. Native Tool System (40 Tools)
+## 11. Native Tool System (46 Tools)
 
 Every tool implements the `Tool` trait:
 
@@ -1000,7 +1000,7 @@ stateDiagram-v2
     Speaking --> Listening: Barge-in detected
 
     WaitingApproval --> Working: User approved
-    WaitingApproval --> Idle: User rejected
+    WaitingApproval --> Working: User rejected (step cancelled)
 
     Happy --> Idle: 5 second celebration timeout
     ErrorMood --> Idle: 10 second recovery timeout
@@ -1173,19 +1173,21 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 
 ---
 
-## 17. IPC Layer — 71 Commands & 10 Event Streams
+## 17. IPC Layer — 88 Commands & 10 Event Streams
 
-### Command Catalog (71 Commands across 13 Modules)
+### Command Catalog (88 Commands across 15 Modules)
 
-#### Execution (6)
+#### Execution (8)
 | Command | Signature |
 |:---|:---|
-| `start_execution` | `(prompt: String) → ExecutionPlan` |
-| `cancel_execution` | `(id: String) → ()` |
-| `approve_step` | `(execution_id: String, step_index: usize) → ()` |
-| `get_execution` | `(id: String) → ExecutionState` |
-| `get_execution_history` | `() → Vec<ExecutionSummary>` |
-| `get_payload` | `(execution_id: String, step_index: usize) → StepPayload` |
+| `start_execution` | `(goal: String) → execution_id: String` |
+| `cancel_execution` | `(execution_id: String) → ()` |
+| `pause_execution` | `(execution_id: String) → ()` |
+| `resume_execution` | `(execution_id: String) → ()` |
+| `approve_step` | `(execution_id: String, step_id: String, approved: bool) → ()` |
+| `get_execution` | `(execution_id: String) → ExecutionState` |
+| `get_execution_history` | `(limit?: usize) → Vec<ExecutionSummary>` |
+| `get_payload` | `(execution_id: String, payload_key: String) → StepPayload` |
 
 #### Settings (3)
 | Command | Signature |

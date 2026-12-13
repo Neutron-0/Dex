@@ -380,12 +380,40 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
       case 'ApprovalRequested':
         // Ignore approval events for executions that aren't current.
         if (current && current.id !== payload.execution_id) break;
-        set({ status: 'waiting_approval' });
+        set({
+          status: 'waiting_approval',
+          ...(current && current.id === payload.execution_id
+            ? {
+                currentExecution: {
+                  ...current,
+                  steps: current.steps.map((s) =>
+                    s.id === payload.step_id ? { ...s, status: 'waiting_approval' as StepStatus } : s
+                  ),
+                },
+              }
+            : {}),
+        });
         break;
 
       case 'ApprovalResolved':
         if (current && current.id !== payload.execution_id) break;
-        set({ status: 'executing' });
+        // A rejection must not leave the step looking pending/executing:
+        // project the decision onto the step (cancelled on reject).
+        set({
+          status: 'executing',
+          ...(current && current.id === payload.execution_id
+            ? {
+                currentExecution: {
+                  ...current,
+                  steps: current.steps.map((s) =>
+                    s.id === payload.step_id
+                      ? { ...s, status: (payload.approved ? 'pending' : 'cancelled') as StepStatus }
+                      : s
+                  ),
+                },
+              }
+            : {}),
+        });
         break;
 
       case 'ExecutionCompleted':

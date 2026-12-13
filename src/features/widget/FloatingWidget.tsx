@@ -10,6 +10,7 @@ import {
   Settings,
   Sparkles,
   Minus,
+  Square,
   Bot,
   Cat,
   FileText,
@@ -98,7 +99,13 @@ export const FloatingWidget: React.FC = () => {
     }
   }, [voiceError, assistantFeedback, actionStatus, isListening, isBusy, lastTranscript, activeMode]);
 
-  const { startExecution, status: execStatus, currentExecution } = useExecutionStore();
+  const { startExecution, status: execStatus, currentExecution, cancelExecution } = useExecutionStore();
+  const isExecActive =
+    execStatus === 'executing' ||
+    execStatus === 'planning' ||
+    execStatus === 'waiting_approval' ||
+    execStatus === 'recovering' ||
+    execStatus === 'verifying';
 
   useEffect(() => {
     if (execStatus === 'waiting_approval') {
@@ -428,7 +435,9 @@ export const FloatingWidget: React.FC = () => {
       }, 3500);
       return;
     }
-    if (execStatus === 'waiting_approval') {
+    if (execStatus === 'waiting_approval' || isExecActive) {
+      // Never start a voice session on top of a running execution:
+      // open the dashboard where pause/stop live instead.
       void handleOpenDashboard('chat');
     } else {
       void handlePetClick();
@@ -570,11 +579,26 @@ export const FloatingWidget: React.FC = () => {
         data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
         className={`mt-1 flex items-center gap-1.5 px-2.5 py-1 rounded-2xl bg-[#111220]/90 border border-violet-500/30 shadow-lg backdrop-blur-md transition-all duration-200 ${
-          (isHovered || isListening || isBusy) && !isDraggingPet
+          (isHovered || isListening || isBusy || isExecActive) && !isDraggingPet
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 translate-y-2 pointer-events-none'
         }`}
       >
+        {/* Emergency stop: the always-visible surface must be able to halt
+            a running agent. Panic-tapping the pet previously started voice
+            while the agent kept clicking. */}
+        {isExecActive && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              void cancelExecution();
+            }}
+            title="Stop Dex execution"
+            className="p-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-600/40 transition-colors"
+          >
+            <Square className="w-3.5 h-3.5" />
+          </button>
+        )}
         {/* Mode Toggle (Assistant vs Dictate) */}
         <button
           onClick={(e) => {

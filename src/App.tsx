@@ -231,14 +231,26 @@ export const App: React.FC = () => {
         } else {
           void startAssistant('toggle');
         }
-      } else if (
-        e.key === 'Escape' &&
-        (currentVoiceState === 'listening' ||
+      } else if (e.key === 'Escape') {
+        // Priority: reject a pending approval, then cancel voice, then
+        // stop a running execution. Previously Esc did nothing to a
+        // running agent loop (comment claimed otherwise) — the user had
+        // to hunt for the Stop button in the Chat transcript.
+        const approval = useChatStore.getState().approvalDialog;
+        if (approval?.isOpen) {
+          e.preventDefault();
+          void useExecutionStore.getState().approveStep(approval.stepId, false);
+        } else if (
+          currentVoiceState === 'listening' ||
           currentVoiceState === 'transcribing' ||
-          currentVoiceState === 'routing')
-      ) {
-        e.preventDefault();
-        void cancelDictation();
+          currentVoiceState === 'routing'
+        ) {
+          e.preventDefault();
+          void cancelDictation();
+        } else if (useExecutionStore.getState().isExecuting) {
+          e.preventDefault();
+          void useExecutionStore.getState().cancelExecution();
+        }
       }
     };
 

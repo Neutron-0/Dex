@@ -5,7 +5,6 @@ import { useChatStore } from '../../stores/chatStore';
 import { useExecutionStore } from '../../stores/executionStore';
 import { useVoiceStore } from '../../stores/voiceStore';
 import { StepCard } from './StepCard';
-import { ApprovalModal } from './ApprovalModal';
 import { ProactiveSuggestionsFeed } from '../proactive/ProactiveSuggestionsFeed';
 import { ttsService } from '../../services/ttsService';
 import { webSpeechService } from '../../services/webSpeechService';
@@ -377,8 +376,6 @@ export const ChatView: React.FC = () => {
           </button>
         </form>
       </div>
-
-      <ApprovalModal />
     </div>
   );
 };

@@ -4,8 +4,10 @@ import { ChatView } from '../features/chat/ChatView';
 import { ExecutionGraph } from '../features/graph/ExecutionGraph';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useExecutionStore } from '../stores/executionStore';
+import { useChatStore } from '../stores/chatStore';
+import { ApprovalModal } from '../features/chat/ApprovalModal';
 import { useOnboardingStore } from '../stores/onboardingStore';
-import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles } from 'lucide-react';
+import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles, Pause, Play, Square } from 'lucide-react';
 
 const ActivityTimeline = lazy(() => import('../features/timeline/ActivityTimeline').then(m => ({ default: m.ActivityTimeline })));
 const AgentMonitorView = lazy(() => import('../features/agents/AgentMonitorView').then(m => ({ default: m.AgentMonitorView })));
@@ -26,7 +28,8 @@ const ViewLoadingFallback: React.FC = () => (
 export const AppLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
   const [splitView, setSplitView] = useState<boolean>(true);
-  const { currentExecution, status } = useExecutionStore();
+  const { currentExecution, status, isExecuting, pauseExecution, resumeExecution, cancelExecution } = useExecutionStore();
+  const approvalOpen = useChatStore((s) => s.approvalDialog?.isOpen ?? false);
   const { status: onboardingStatus } = useOnboardingStore();
   useEffect(() => {
     const handleNavigate = (e: Event) => {
@@ -106,6 +109,36 @@ export const AppLayout: React.FC = () => {
                 <span className="text-[10px] text-violet-300 font-mono uppercase shrink-0">
                   [{status}]
                 </span>
+                {/* Persistent emergency controls (all tabs): previously
+                    Pause/Stop lived only in the scrolling Chat transcript. */}
+                {isExecuting && (
+                  <span className="flex items-center gap-1 shrink-0">
+                    {status === 'paused' ? (
+                      <button
+                        onClick={() => void resumeExecution()}
+                        className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600/25 text-emerald-300 hover:bg-emerald-600/40 text-[10px] font-semibold"
+                        title="Resume execution"
+                      >
+                        <Play className="w-3 h-3" /> Resume
+                      </button>
+                    ) : (
+                      <button
+                        onClick={() => void pauseExecution()}
+                        className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#23243a] text-amber-300 hover:bg-[#2e2f4a] text-[10px] font-semibold"
+                        title="Pause execution"
+                      >
+                        <Pause className="w-3 h-3" /> Pause
+                      </button>
+                    )}
+                    <button
+                      onClick={() => void cancelExecution()}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-600/25 text-rose-300 hover:bg-rose-600/40 text-[10px] font-semibold"
+                      title="Stop execution (Esc)"
+                    >
+                      <Square className="w-3 h-3" /> Stop
+                    </button>
+                  </span>
+                )}
               </div>
             )}
           </div>
@@ -169,6 +202,16 @@ export const AppLayout: React.FC = () => {
           </ErrorBoundary>
         </main>
       </div>
+
+      {/* Approval gate at app root: previously mounted only inside ChatView,
+          so switching tabs stranded a parked execution with no visible
+          approve/reject path. Also surface a hint in the header banner. */}
+      {approvalOpen && (
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[11px] font-semibold pointer-events-none">
+          Approval required — review the dialog (Esc rejects)
+        </div>
+      )}
+      <ApprovalModal />
     </div>
   );
 };
