@@ -1,7 +1,7 @@
 # DEX — IPC Command Reference & Event Stream Catalog
 
 > **Specification**: Revision 4.0 (Authoritative Release)  
-> **Total Registered Commands**: 54 Commands  
+> **Total Registered Commands**: 92 Commands (core catalog below; bridge-token commands in Subsystem 11)  
 > **Real-Time Event Streams**: 6 Streams  
 > **Status**: `v0.3.0 Release`
 
@@ -32,7 +32,7 @@ sequenceDiagram
 
 ---
 
-## 2. Complete 54-Command Catalog
+## 2. Core Command Catalog (92 registered)
 
 ### Subsystem 1: Execution Engine (6 Commands)
 | Command Name | Arguments | Return Type | Description |

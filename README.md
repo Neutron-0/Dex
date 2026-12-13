@@ -55,7 +55,7 @@
 - [8. Multi-Tier ASR — Resilient Speech Recognition](#8-multi-tier-asr--resilient-speech-recognition)
 - [9. Deterministic Voice Router & Spoken Hotkeys](#9-deterministic-voice-router--spoken-hotkeys)
 - [10. Perception & Actuation Engine](#10-perception--actuation-engine)
-- [11. Native Tool System (46 Tools)](#11-native-tool-system-46-tools)
+- [11. Native Tool System (48 Tools)](#11-native-tool-system-46-tools)
 - [12. Self-Engineering Skills Engine](#12-self-engineering-skills-engine)
 - [13. Autonomous Web Research](#13-autonomous-web-research)
 - [14. Ambient Intelligence & Living Character](#14-ambient-intelligence--living-character)
@@ -170,7 +170,7 @@ graph TB
             LLM["LLM Client<br/>6 Providers · Dual-Model"]
         end
 
-        subgraph ToolSystem ["Tool System (46 Tools)"]
+        subgraph ToolSystem ["Tool System (48 Tools)"]
             SysTools["System · Windows · Screen"]
             FileTools["Files · Code · Git"]
             WebTools["Web Search · Fetch · Deep Research"]
@@ -760,7 +760,7 @@ flowchart TB
 
 ---
 
-## 11. Native Tool System (46 Tools)
+## 11. Native Tool System (48 Tools)
 
 Every tool implements the `Tool` trait:
 
@@ -1177,9 +1177,9 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 
 ---
 
-## 17. IPC Layer — 89 Commands & 10 Event Streams
+## 17. IPC Layer — 92 Commands & 10 Event Streams
 
-### Command Catalog (89 Commands across 15 Modules)
+### Command Catalog (92 Commands across 15 Modules)
 
 #### Execution (9)
 | Command | Signature |
@@ -1634,7 +1634,7 @@ Dex/
 │   │   ├── 📁 tools/              # 48 Tool implementations, Registry
 │   │   ├── 📁 skills/             # ★ NEW — SkillManager, presets, self-engineering
 │   │   ├── 📁 native/             # Win32, Web research, Overlay events, Local bridge
-│   │   ├── 📁 commands/           # 89 IPC command handlers (15 modules)
+│   │   ├── 📁 commands/           # 92 IPC command handlers (15 modules)
 │   │   ├── 📁 activity/           # Bus, Normalizer, Deduplicator, Timeline
 │   │   ├── 📁 agents/             # Cursor + Claude monitoring
 │   │   ├── 📁 attention/          # Policy, Diagnostics
@@ -1702,7 +1702,7 @@ npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (222 Tests across 20 Files)
+### Test Suite Breakdown (219 Tests across 25 Files)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
@@ -1831,7 +1831,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture, topology, execution state machine (rev 5.0) |
 | [BACKEND.md](docs/BACKEND.md) | Rust backend, Tokio threading, SQLite schema, module layout |
 | [FRONTEND.md](docs/FRONTEND.md) | React 19 architecture, Zustand stores, Dagre layout, UI hierarchy |
-| [IPC.md](docs/IPC.md) | Full IPC catalog — 89 commands & 10 event streams |
+| [IPC.md](docs/IPC.md) | Full IPC catalog — 92 commands & 10 event streams |
 | [TOOLS.md](docs/TOOLS.md) | 48-tool catalog, Tool trait, approval gating |
 | [VOICE.md](docs/VOICE.md) | Audio pipeline, WASAPI, multi-tier ASR, smart formatting |
 | [EXPANSION_PLAN.md](docs/EXPANSION_PLAN.md) | v1.0 roadmap — 6 pillars, phased delivery |
@@ -1887,5 +1887,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 222 Tests · 19 Subsystems · 46 Tools · 89 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 219 Tests · 19 Subsystems · 48 Tools · 92 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>

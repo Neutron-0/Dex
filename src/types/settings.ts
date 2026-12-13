@@ -84,6 +84,14 @@ export interface AppSettings {
   max_autonomous_tier?: string;
 }
 
+/** Scoped local-bridge tokens (goal = POST /api/goal only, read = GET /api/status only). */
+export type BridgeTokenScope = 'goal' | 'read';
+
+export interface BridgeTokenStatus {
+  has_goal_token: boolean;
+  has_read_token: boolean;
+}
+
 export interface LayaDecisionResult {
   intent: string;
   confidence: number;

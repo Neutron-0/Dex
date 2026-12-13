@@ -3,7 +3,7 @@
 import { safeInvoke, safeListen, isTauri } from './tauriBridge';
 import type { UnlistenFn } from '@tauri-apps/api/event';
 import { Execution, ExecutionEvent, ExecutionSummary } from '../types/execution';
-import { AppSettings, SystemStats, WindowInfo } from '../types/settings';
+import { AppSettings, BridgeTokenScope, BridgeTokenStatus, SystemStats, WindowInfo } from '../types/settings';
 
 export { isTauri };
 
@@ -41,6 +41,20 @@ export const tauriService = {
 
   async getPayload(executionId: string, payloadKey: string): Promise<any> {
     return safeInvoke<any>('get_payload', { executionId, payloadKey });
+  },
+
+  // Scoped bridge tokens (least-privilege credentials for external clients).
+  // Status never exposes token values; generation returns the value once.
+  async getBridgeTokenStatus(): Promise<BridgeTokenStatus> {
+    return safeInvoke<BridgeTokenStatus>('get_bridge_token_status');
+  },
+
+  async generateBridgeToken(scope: BridgeTokenScope): Promise<string> {
+    return safeInvoke<string>('generate_bridge_token', { scope });
+  },
+
+  async revokeBridgeToken(scope: BridgeTokenScope): Promise<void> {
+    return safeInvoke<void>('revoke_bridge_token', { scope });
   },
 
   // Settings & System Commands

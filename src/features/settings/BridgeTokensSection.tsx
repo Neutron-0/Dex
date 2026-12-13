@@ -1,0 +1,175 @@
+import React, { useEffect, useState } from 'react';
+import { KeyRound, Loader2, RefreshCw, ShieldCheck, Trash2 } from 'lucide-react';
+import { tauriService } from '../../services/tauri';
+import type { BridgeTokenScope, BridgeTokenStatus } from '../../types/settings';
+
+interface ScopeRowProps {
+  scope: BridgeTokenScope;
+  title: string;
+  detail: string;
+  active: boolean;
+  busy: boolean;
+  onGenerate: (scope: BridgeTokenScope) => void;
+  onRevoke: (scope: BridgeTokenScope) => void;
+}
+
+const ScopeRow: React.FC<ScopeRowProps> = ({ scope, title, detail, active, busy, onGenerate, onRevoke }) => (
+  <div className="flex items-start justify-between gap-3 px-3 py-2 rounded-xl bg-[#1c1d2e] border border-[#2d2f47]">
+    <div className="min-w-0">
+      <span className="text-[11px] font-semibold text-gray-200 block">
+        {title}{' '}
+        <span className={active ? 'text-emerald-300' : 'text-gray-500'}>
+          {active ? '· active' : '· none'}
+        </span>
+      </span>
+      <span className="text-[10px] text-gray-400 block mt-0.5">{detail}</span>
+    </div>
+    <div className="flex gap-1.5 shrink-0">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => onGenerate(scope)}
+        className="px-2 py-1 rounded-lg bg-[#23263b] hover:bg-[#2b2f48] border border-[#333752] text-[11px] text-gray-200 disabled:opacity-50 flex items-center gap-1"
+        title={active ? 'Rotate: invalidates the previous token immediately' : 'Generate a new token'}
+      >
+        {busy ? <Loader2 className="w-3 h-3 animate-spin" /> : <RefreshCw className="w-3 h-3" />}
+        {active ? 'Rotate' : 'Generate'}
+      </button>
+      {active && (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onRevoke(scope)}
+          className="px-2 py-1 rounded-lg bg-rose-600/15 hover:bg-rose-600/25 border border-rose-500/40 text-[11px] text-rose-300 disabled:opacity-50 flex items-center gap-1"
+          title="Revoke this token immediately"
+        >
+          <Trash2 className="w-3 h-3" /> Revoke
+        </button>
+      )}
+    </div>
+  </div>
+);
+
+/**
+ * Scoped bridge tokens (least-privilege credentials for external clients).
+ *
+ * The full-access token lives in bridge.token and is never shown here.
+ * Scoped tokens can be handed to an agent/script integration without
+ * granting raw click/type/hotkey injection around the autonomy policy:
+ * goal tokens only start executions, read tokens only poll status.
+ * A generated value is returned exactly once — afterwards only its
+ * presence is known.
+ */
+export const BridgeTokensSection: React.FC = () => {
+  const [status, setStatus] = useState<BridgeTokenStatus | null>(null);
+  const [busyScope, setBusyScope] = useState<BridgeTokenScope | null>(null);
+  const [freshToken, setFreshToken] = useState<{ scope: BridgeTokenScope; value: string } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    tauriService
+      .getBridgeTokenStatus()
+      .then((s) => {
+        if (!cancelled) setStatus(s);
+      })
+      .catch((e: unknown) => {
+        if (!cancelled) setError(String(e));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const applyStatus = (scope: BridgeTokenScope, active: boolean) => {
+    setStatus((prev) => ({
+      has_goal_token: scope === 'goal' ? active : (prev?.has_goal_token ?? false),
+      has_read_token: scope === 'read' ? active : (prev?.has_read_token ?? false),
+    }));
+  };
+
+  const handleGenerate = async (scope: BridgeTokenScope) => {
+    setBusyScope(scope);
+    setError(null);
+    try {
+      const value = await tauriService.generateBridgeToken(scope);
+      setFreshToken({ scope, value });
+      applyStatus(scope, true);
+    } catch (e: unknown) {
+      setError(String(e));
+    } finally {
+      setBusyScope(null);
+    }
+  };
+
+  const handleRevoke = async (scope: BridgeTokenScope) => {
+    setBusyScope(scope);
+    setError(null);
+    try {
+      await tauriService.revokeBridgeToken(scope);
+      applyStatus(scope, false);
+      setFreshToken((prev) => (prev?.scope === scope ? null : prev));
+    } catch (e: unknown) {
+      setError(String(e));
+    } finally {
+      setBusyScope(null);
+    }
+  };
+
+  return (
+    <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-3">
+      <div className="flex items-center gap-2">
+        <KeyRound className="w-4 h-4 text-violet-400" />
+        <div>
+          <label className="text-xs font-semibold text-gray-200 block">Bridge Scoped Tokens</label>
+          <p className="text-[11px] text-gray-400">
+            Least-privilege tokens for scripts/agents calling the local bridge (127.0.0.1:32123).
+            The full-access token stays in bridge.token and is never displayed.
+          </p>
+        </div>
+      </div>
+
+      <div className="grid gap-1.5">
+        <ScopeRow
+          scope="goal"
+          title="Goal token"
+          detail="POST /api/goal only — starts executions that still pass autonomy + approval gates."
+          active={status?.has_goal_token ?? false}
+          busy={busyScope === 'goal'}
+          onGenerate={handleGenerate}
+          onRevoke={handleRevoke}
+        />
+        <ScopeRow
+          scope="read"
+          title="Read token"
+          detail="GET /api/status only — CPU/memory/battery polling. No screenshots, no actuation."
+          active={status?.has_read_token ?? false}
+          busy={busyScope === 'read'}
+          onGenerate={handleGenerate}
+          onRevoke={handleRevoke}
+        />
+      </div>
+
+      {freshToken && (
+        <div className="p-3 rounded-xl bg-emerald-600/10 border border-emerald-500/40 space-y-1.5">
+          <p className="text-[11px] text-emerald-200 flex items-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5" />
+            New {freshToken.scope} token — shown once, copy it now:
+          </p>
+          <input
+            readOnly
+            value={freshToken.value}
+            onFocus={(e) => e.currentTarget.select()}
+            className="w-full px-2 py-1.5 rounded-lg bg-[#0d0e15] border border-[#232536] text-xs font-mono text-emerald-100 outline-none"
+          />
+          <p className="text-[10px] text-gray-400">
+            Send it as <span className="font-mono">X-Dex-Auth: &lt;token&gt;</span> or{' '}
+            <span className="font-mono">Authorization: Bearer &lt;token&gt;</span>. Rotating replaces it immediately.
+          </p>
+        </div>
+      )}
+
+      {error && <p className="text-[11px] text-rose-300">{error}</p>}
+    </div>
+  );
+};

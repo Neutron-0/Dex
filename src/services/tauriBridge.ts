@@ -457,6 +457,15 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         data: { example: 'Observation payload data for step' },
       } as unknown as T;
 
+    case 'get_bridge_token_status':
+      return { has_goal_token: false, has_read_token: false } as unknown as T;
+
+    case 'generate_bridge_token':
+      return 'dex_00000000000000000000000000000000' as unknown as T;
+
+    case 'revoke_bridge_token':
+      return undefined as unknown as T;
+
     case 'list_skills':
       return [
         {

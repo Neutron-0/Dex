@@ -12,6 +12,7 @@ import { VoiceSettingsSection } from './VoiceSettingsSection';
 import { ProviderSettingsSection } from './ProviderSettingsSection';
 import { LayaSettingsSection } from './LayaSettingsSection';
 import { AutonomySettingsSection } from './AutonomySettingsSection';
+import { BridgeTokensSection } from './BridgeTokensSection';
 import { CyberCatGallery } from '../pet/CyberCatGallery';
 import { SystemHealthSection } from './SystemHealthSection';
 
@@ -105,6 +106,8 @@ export const SettingsView: React.FC = () => {
           settings={settings}
           onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
         />
+
+        <BridgeTokensSection />
 
         <CyberCatGallery />
 
