@@ -26,10 +26,10 @@ pub async fn accept_suggestion(
 ) -> Result<Option<String>, String> {
     let suggestions = engine.get_suggestions();
     let target = suggestions.iter().find(|s| s.id == suggestion_id);
-    let goal = target.and_then(|s| s.action_goal.clone());
-
-    engine.dismiss_suggestion(&suggestion_id);
-    Ok(goal)
+    // Look the goal up WITHOUT dismissing: the caller starts the execution
+    // first, and a failed start must leave the suggestion in the feed so
+    // the user can retry. The frontend dismisses it after the run starts.
+    Ok(target.and_then(|s| s.action_goal.clone()))
 }
 
 #[tauri::command]

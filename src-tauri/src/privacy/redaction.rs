@@ -13,7 +13,15 @@ fn is_secret_token(clean: &str) -> bool {
     let is_jwt = clean.starts_with("eyJ")
         && clean.len() >= 30
         && clean.matches('.').count() >= 2;
+    // Dex local-bridge tokens: "dex_" + 32 hex chars (the exact format the
+    // bridge mints and persists on disk). Without this the redactor missed
+    // a full-access credential and could classify it as Public, letting it
+    // reach a cloud provider.
+    let is_dex_bridge_token = clean.len() == 36
+        && clean.starts_with("dex_")
+        && clean[4..].chars().all(|c| c.is_ascii_hexdigit());
     is_jwt
+        || is_dex_bridge_token
         || (clean.starts_with("sk-") && clean.len() >= 20)
         || (clean.starts_with("sk-ant-") && clean.len() >= 20)
         || (clean.starts_with("gsk_") && clean.len() >= 20)
@@ -103,5 +111,31 @@ impl SecretRedactor {
         } else {
             DataSensitivity::Public
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dex_bridge_tokens_are_treated_as_secrets() {
+        let token = "dex_0123456789abcdef0123456789abcdef";
+        assert!(
+            SecretRedactor::contains_secrets(token),
+            "a bridge token must never be classified as non-secret"
+        );
+        assert_eq!(
+            SecretRedactor::classify_sensitivity(token),
+            DataSensitivity::Secret
+        );
+        let redacted = SecretRedactor::redact(token);
+        assert!(
+            !redacted.contains("0123456789abcdef"),
+            "the token value must not survive redaction: {redacted}"
+        );
+        // A near-miss (wrong length / non-hex) is not a bridge token.
+        assert!(!SecretRedactor::contains_secrets("dex_zzzz"));
+        assert!(!SecretRedactor::contains_secrets("dex_short"));
     }
 }

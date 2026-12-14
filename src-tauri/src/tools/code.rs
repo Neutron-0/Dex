@@ -87,15 +87,20 @@ impl Tool for CodeEditTool {
         if !path.exists() {
             return Err(ToolError::ExecutionFailed(format!("File does not exist: {}", path_str)));
         }
+        // Resolve to the concrete object so the policy check and the I/O
+        // refer to the same file: a symlink or junction cannot be swapped
+        // between the check and the write.
+        let resolved = crate::native::files::resolve_path(path_str)
+            .map_err(ToolError::ExecutionFailed)?;
         // Same policy as read_file: an edit must not rewrite SSH keys,
         // browser credential stores or Dex's own database.
-        if crate::native::files::is_sensitive_path(path) {
+        if crate::native::files::path_is_blocked(&resolved) {
             return Err(ToolError::PermissionDenied(format!(
                 "Editing sensitive path '{path_str}' is blocked by policy"
             )));
         }
 
-        let content = read_capped(path)?;
+        let content = read_capped(&resolved)?;
 
         let matches: Vec<_> = content.match_indices(target).collect();
         if matches.is_empty() {
@@ -113,7 +118,7 @@ impl Tool for CodeEditTool {
         }
 
         let updated = content.replacen(target, replacement, 1);
-        fs::write(path, &updated)
+        fs::write(&resolved, &updated)
             .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write file: {e}")))?;
 
         let summary = format!(
@@ -190,11 +195,14 @@ impl Tool for ApplyPatchTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'path'".into()))?;
 
-        let path = Path::new(path_str);
+        // Resolve first (see `native::files::resolve_path`) so the policy
+        // check and the patch write address the same object.
+        let resolved = crate::native::files::resolve_path(path_str)
+            .map_err(ToolError::ExecutionFailed)?;
 
         // Same policy as read_file/code_edit: no patching of credential
         // stores, key material or Dex's own database.
-        if crate::native::files::is_sensitive_path(path) {
+        if crate::native::files::path_is_blocked(&resolved) {
             return Err(ToolError::PermissionDenied(format!(
                 "Patching sensitive path '{path_str}' is blocked by policy"
             )));
@@ -202,16 +210,16 @@ impl Tool for ApplyPatchTool {
 
         // Check if full patch format is provided
         if let Some(patch_str) = args.get("patch").and_then(|v| v.as_str()) {
-            if !path.exists() {
+            if !resolved.exists() {
                 return Err(ToolError::ExecutionFailed(format!("File does not exist to patch: {}", path_str)));
             }
 
-            let existing = read_capped(path)?;
+            let existing = read_capped(&resolved)?;
 
             let (updated, hunks_applied) = apply_fuzzy_patch(&existing, patch_str)
                 .map_err(ToolError::ExecutionFailed)?;
 
-            fs::write(path, &updated)
+            fs::write(&resolved, &updated)
                 .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write patched file: {e}")))?;
 
             let summary = format!(
@@ -240,8 +248,8 @@ impl Tool for ApplyPatchTool {
             .and_then(|v| v.as_str())
             .unwrap_or("append");
 
-        let existing = if path.exists() {
-            read_capped(path)?
+        let existing = if resolved.exists() {
+            read_capped(&resolved)?
         } else {
             String::new()
         };
@@ -252,11 +260,11 @@ impl Tool for ApplyPatchTool {
             format!("{}{}", existing, content)
         };
 
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = resolved.parent() {
             let _ = fs::create_dir_all(parent);
         }
 
-        fs::write(path, &new_content)
+        fs::write(&resolved, &new_content)
             .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write file: {e}")))?;
 
         let summary = format!(

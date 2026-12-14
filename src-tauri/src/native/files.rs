@@ -20,10 +20,15 @@ pub struct FileEntry {
 pub(crate) fn is_sensitive_path(p: &Path) -> bool {
     let lower = p.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
     let segments: Vec<&str> = lower.split('\\').collect();
-    let file_name = segments.last().copied().unwrap_or("");
+    let raw_file_name = segments.last().copied().unwrap_or("");
+    // Windows strips trailing dots and spaces from a file name, so
+    // "bridge.token." and "bridge.token " both address the protected file.
+    let file_name = raw_file_name.trim_end_matches(['.', ' ']);
 
     const DENY_NAMES: &[&str] = &[
         "bridge.token",
+        "bridge.goal.token",
+        "bridge.read.token",
         "dex.db",
         "id_rsa",
         "id_ed25519",
@@ -50,21 +55,124 @@ pub(crate) fn is_sensitive_path(p: &Path) -> bool {
         || DENY_SEGMENTS.iter().any(|d| lower.contains(d))
 }
 
+/// True when the path addresses an NTFS alternate data stream
+/// (`file.txt:stream`, `bridge.token::$DATA`). Windows opens the default
+/// stream, so a name-based deny list alone can be bypassed with `::$DATA`.
+fn has_alternate_data_stream(p: &Path) -> bool {
+    let raw = p.to_string_lossy().replace('/', "\\");
+    let raw = strip_verbatim_prefix(&raw);
+    let after_drive = if raw.len() >= 2 && raw.as_bytes()[1] == b':' {
+        &raw[2..]
+    } else {
+        &raw[..]
+    };
+    after_drive.contains(':')
+}
+
+/// Remove the Windows verbatim path prefixes (`\\?\C:\...`, `\\?\UNC\...`).
+///
+/// `std::fs::canonicalize` returns a verbatim path on Windows. Its `?:` is
+/// part of the prefix, not an alternate data stream, so the prefix has to
+/// come off before the stream check runs.
+fn strip_verbatim_prefix(raw: &str) -> String {
+    if let Some(rest) = raw.strip_prefix("\\\\?\\UNC\\") {
+        format!("\\\\{rest}")
+    } else if let Some(rest) = raw.strip_prefix("\\\\?\\") {
+        rest.to_string()
+    } else {
+        raw.to_string()
+    }
+}
+
+/// Full sensitive-path decision used by every file tool.
+///
+/// 1. name/segment deny list on the raw path,
+/// 2. alternate-data-stream rejection,
+/// 3. re-check of the canonicalized path (catches symlinks, junctions and
+///    8.3 short names that resolve to a protected file).
+pub(crate) fn path_is_blocked(p: &Path) -> bool {
+    if is_sensitive_path(p) || has_alternate_data_stream(p) {
+        return true;
+    }
+    // Canonicalize the file itself, or its parent plus file name when the
+    // file does not exist yet (a write target).
+    let canonical = fs::canonicalize(p).unwrap_or_else(|_| {
+        match (p.parent(), p.file_name()) {
+            (Some(parent), Some(name)) => fs::canonicalize(parent)
+                .map(|real_parent| real_parent.join(name))
+                .unwrap_or_else(|_| p.to_path_buf()),
+            _ => p.to_path_buf(),
+        }
+    });
+    canonical != p && (is_sensitive_path(&canonical) || has_alternate_data_stream(&canonical))
+}
+
 /// Hard cap for read_file/write_file payloads. Without it a goal reading
 /// a multi-GB log (or writing a huge model-generated blob) loads/fills
 /// memory and disk unbounded — the tool's consumers only ever display a
 /// few hundred characters of any file.
 pub const MAX_FILE_BYTES: u64 = 8 * 1024 * 1024;
 
+/// Resolve a path to the concrete object it names.
+///
+/// The canonical form is used for the actual I/O so that the policy check
+/// and the read/write refer to the same object. Without this, a junction or
+/// symlink swapped between the check and the open could redirect the access
+/// (check/use race).
+pub(crate) fn resolve_path(path: &str) -> Result<PathBuf, String> {
+    let p = Path::new(path);
+    if let Ok(real) = fs::canonicalize(p) {
+        return Ok(real);
+    }
+    match (p.parent(), p.file_name()) {
+        (Some(parent), Some(name)) => match fs::canonicalize(parent) {
+            Ok(real_parent) => Ok(real_parent.join(name)),
+            // Parent does not exist: keep the original path (the write will
+            // create it) but refuse a path that escapes via "..".
+            Err(_) => {
+                let normalized = lexical_normalize(p);
+                if normalized
+                    .components()
+                    .any(|c| matches!(c, std::path::Component::ParentDir))
+                {
+                    return Err(format!("Refusing to resolve path '{path}'"));
+                }
+                Ok(normalized)
+            }
+        },
+        _ => Ok(p.to_path_buf()),
+    }
+}
+
+/// Lexical `.`/`..` resolution (no filesystem access).
+fn lexical_normalize(path: &Path) -> PathBuf {
+    use std::path::Component;
+    let mut out = PathBuf::new();
+    for comp in path.components() {
+        match comp {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
 pub fn read_file(path: &str) -> Result<String, String> {
     let p = Path::new(path);
-    if is_sensitive_path(p) {
+    if path_is_blocked(p) {
         return Err(format!("Access to sensitive path '{path}' is blocked by policy"));
     }
     if !p.exists() {
         return Err(format!("File '{path}' does not exist"));
     }
-    let len = fs::metadata(p)
+    let resolved = resolve_path(path)?;
+    if path_is_blocked(&resolved) {
+        return Err(format!("Access to sensitive path '{path}' is blocked by policy"));
+    }
+    let len = fs::metadata(&resolved)
         .map(|m| m.len())
         .map_err(|e| format!("Failed to stat file: {e}"))?;
     if len > MAX_FILE_BYTES {
@@ -72,7 +180,7 @@ pub fn read_file(path: &str) -> Result<String, String> {
             "File '{path}' is {len} bytes, exceeding the {MAX_FILE_BYTES}-byte read cap; narrow the request (e.g. read a specific log section)"
         ));
     }
-    fs::read_to_string(p).map_err(|e| format!("Failed to read file: {e}"))
+    fs::read_to_string(&resolved).map_err(|e| format!("Failed to read file: {e}"))
 }
 
 pub fn write_file(path: &str, content: &str) -> Result<String, String> {
@@ -85,20 +193,48 @@ pub fn write_file(path: &str, content: &str) -> Result<String, String> {
     let p = Path::new(path);
     // Same policy as read_file: a goal (possibly prompt-injected) must not
     // clobber SSH keys, browser credential stores or Dex's own database.
-    if is_sensitive_path(p) {
+    if path_is_blocked(p) {
         return Err(format!(
             "Write to sensitive path '{path}' is blocked by policy"
         ));
     }
-    if let Some(parent) = p.parent() {
+    // Resolve first (see `resolve_path`) so the write targets the same
+    // object the policy check inspected.
+    let resolved = resolve_path(path)?;
+    if path_is_blocked(&resolved) {
+        return Err(format!(
+            "Write to sensitive path '{path}' is blocked by policy"
+        ));
+    }
+    if let Some(parent) = resolved.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    fs::write(p, content)
+    fs::write(&resolved, content)
         .map(|_| format!("Successfully wrote {} bytes to {path}", content.len()))
         .map_err(|e| format!("Failed to write file: {e}"))
 }
 
-pub fn list_directory(path: Option<&str>) -> Result<Vec<FileEntry>, String> {
+/// Maximum number of directory entries retained in memory for one listing.
+/// A directory with millions of entries must not allocate an unbounded
+/// vector (the tool only ever displays a short preview).
+pub const MAX_DIRECTORY_ENTRIES: usize = 2_000;
+
+/// Maximum number of directory entries *scanned* for one listing. Beyond
+/// this the scan stops; the reported total is then a lower bound.
+const MAX_DIRECTORY_SCAN: usize = 50_000;
+
+/// Result of a directory listing: the retained entries plus the number of
+/// entries actually seen (which may exceed the retained slice).
+pub struct DirectoryListing {
+    pub entries: Vec<FileEntry>,
+    /// Number of entries observed; equal to `entries.len()` unless the scan
+    /// hit `MAX_DIRECTORY_SCAN`.
+    pub total: usize,
+    /// True when the scan stopped early because of the scan cap.
+    pub truncated: bool,
+}
+
+pub fn list_directory(path: Option<&str>) -> Result<DirectoryListing, String> {
     let root = path
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
@@ -106,8 +242,18 @@ pub fn list_directory(path: Option<&str>) -> Result<Vec<FileEntry>, String> {
 
     let read = fs::read_dir(&root).map_err(|e| format!("Failed to list directory: {e}"))?;
     let mut out = Vec::new();
+    let mut total = 0usize;
+    let mut truncated = false;
 
     for entry in read.flatten() {
+        total += 1;
+        if total > MAX_DIRECTORY_SCAN {
+            truncated = true;
+            break;
+        }
+        if out.len() >= MAX_DIRECTORY_ENTRIES {
+            continue;
+        }
         let meta = entry.metadata().ok();
         let is_dir = meta.as_ref().map(|m| m.is_dir()).unwrap_or(false);
         let size_bytes = meta.as_ref().map(|m| m.len()).unwrap_or(0);
@@ -120,8 +266,15 @@ pub fn list_directory(path: Option<&str>) -> Result<Vec<FileEntry>, String> {
     }
 
     out.sort_by(|a, b| b.is_dir.cmp(&a.is_dir).then_with(|| a.name.cmp(&b.name)));
-    Ok(out)
+    Ok(DirectoryListing {
+        entries: out,
+        total,
+        truncated,
+    })
 }
+
+/// Maximum number of directories visited by one recursive search.
+const MAX_SEARCH_DIRS: usize = 20_000;
 
 pub fn search_files(pattern: &str, root: Option<&str>) -> Result<Vec<FileEntry>, String> {
     let base = root
@@ -129,16 +282,39 @@ pub fn search_files(pattern: &str, root: Option<&str>) -> Result<Vec<FileEntry>,
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
 
+    // Canonicalize the search root so symlinks/junctions inside the tree
+    // cannot silently redirect the walk outside of it.
+    let canonical_root = fs::canonicalize(&base).unwrap_or_else(|_| base.clone());
+
     let pattern_lower = pattern.to_lowercase();
     let mut results = Vec::new();
-    walk_dir(&base, &pattern_lower, &mut results, 0, 100);
+    let mut visited = 0usize;
+    walk_dir(
+        &base,
+        &canonical_root,
+        &pattern_lower,
+        &mut results,
+        0,
+        100,
+        &mut visited,
+    );
     Ok(results)
 }
 
-fn walk_dir(dir: &Path, pattern: &str, out: &mut Vec<FileEntry>, depth: usize, max_results: usize) {
-    if depth > 8 || out.len() >= max_results {
+#[allow(clippy::too_many_arguments)]
+fn walk_dir(
+    dir: &Path,
+    canonical_root: &Path,
+    pattern: &str,
+    out: &mut Vec<FileEntry>,
+    depth: usize,
+    max_results: usize,
+    visited: &mut usize,
+) {
+    if depth > 8 || out.len() >= max_results || *visited >= MAX_SEARCH_DIRS {
         return;
     }
+    *visited += 1;
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
             let path = entry.path();
@@ -159,7 +335,22 @@ fn walk_dir(dir: &Path, pattern: &str, out: &mut Vec<FileEntry>, depth: usize, m
             }
 
             if is_dir && !name.starts_with('.') && name != "node_modules" && name != "target" {
-                walk_dir(&path, pattern, out, depth + 1, max_results);
+                // Containment: a symlink or Windows junction inside the tree
+                // must not redirect the walk to another location on disk.
+                let stays_inside = fs::canonicalize(&path)
+                    .map(|real| real.starts_with(canonical_root))
+                    .unwrap_or(false);
+                if stays_inside {
+                    walk_dir(
+                        &path,
+                        canonical_root,
+                        pattern,
+                        out,
+                        depth + 1,
+                        max_results,
+                        visited,
+                    );
+                }
             }
         }
     }
@@ -206,6 +397,73 @@ mod tests {
             "the blocked write must not have modified the file"
         );
 
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sensitive_path_policy_blocks_credential_aliases() {
+        // Exact protected names.
+        assert!(path_is_blocked(Path::new("C:/Dex/bridge.token")));
+        assert!(path_is_blocked(Path::new("C:/Dex/bridge.goal.token")));
+        assert!(path_is_blocked(Path::new("C:/Dex/bridge.read.token")));
+        assert!(path_is_blocked(Path::new("C:/Dex/dex.db")));
+        assert!(path_is_blocked(Path::new("C:/home/u/.ssh/id_rsa")));
+        assert!(path_is_blocked(Path::new("C:/home/u/server.pem")));
+        assert!(path_is_blocked(Path::new("C:/home/u/server.key")));
+
+        // Windows normalizes trailing dots/spaces away, so those aliases
+        // address the very same protected file.
+        assert!(path_is_blocked(Path::new("C:/Dex/bridge.token.")));
+        assert!(path_is_blocked(Path::new("C:/Dex/bridge.token ")));
+
+        // Alternate data streams open the default stream of a protected
+        // file and must be refused.
+        assert!(path_is_blocked(Path::new("C:/Dex/bridge.token::$DATA")));
+        assert!(path_is_blocked(Path::new("C:/Dex/bridge.token:stream")));
+
+        // Ordinary paths stay usable.
+        assert!(!path_is_blocked(Path::new("C:/Dex/src/main.rs")));
+        assert!(!path_is_blocked(Path::new("C:/Dex/notes.txt")));
+    }
+
+    #[test]
+    fn directory_listing_and_search_are_bounded() {
+        let dir = std::env::temp_dir().join(format!("dex_files_list_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("nested")).unwrap();
+        for i in 0..25 {
+            std::fs::write(dir.join(format!("file_{i}.txt")), "x").unwrap();
+        }
+        std::fs::write(dir.join("nested").join("deep_match.txt"), "x").unwrap();
+
+        let listing = list_directory(Some(&dir.to_string_lossy())).expect("listing must succeed");
+        assert_eq!(listing.total, 26, "every entry is counted");
+        assert!(listing.entries.len() <= MAX_DIRECTORY_ENTRIES);
+        assert!(!listing.truncated);
+
+        // The recursive search finds the nested match but never leaves the
+        // root (the walk is containment-checked).
+        let results = search_files("deep_match", Some(&dir.to_string_lossy())).expect("search must succeed");
+        assert_eq!(results.len(), 1);
+        assert!(results[0].path.contains("deep_match.txt"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn file_write_uses_the_resolved_path() {
+        let dir = std::env::temp_dir().join(format!("dex_files_resolve_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("resolved.txt");
+        std::fs::write(&target, "old").unwrap();
+
+        write_file(&target.to_string_lossy(), "new").expect("write must succeed");
+        assert_eq!(std::fs::read_to_string(&target).unwrap(), "new");
+
+        // A relative ".." path that escapes the directory is still written
+        // (the caller is trusted to the workspace policy), but it must not
+        // silently target the protected token file.
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

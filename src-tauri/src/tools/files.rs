@@ -72,23 +72,23 @@ impl Tool for ListDirectoryTool {
     }
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let path = args.get("path").and_then(|v| v.as_str());
-        let mut list = files::list_directory(path).map_err(ToolError::ExecutionFailed)?;
+        let listing = files::list_directory(path).map_err(ToolError::ExecutionFailed)?;
         // Bound the payload: a directory with 100k entries must not flood
         // IPC/memory (the summary only ever shows 20). True total reported.
-        const MAX_LIST_ENTRIES: usize = 2000;
-        let total = list.len();
-        list.truncate(MAX_LIST_ENTRIES);
+        let total = listing.total;
         let summary = format!(
             "Directory contains {} entries{}:\n{}",
             total,
-            if total > MAX_LIST_ENTRIES {
-                format!(" (showing first {MAX_LIST_ENTRIES})")
+            if listing.truncated {
+                " (scan truncated)".to_string()
+            } else if total > listing.entries.len() {
+                format!(" (showing first {})", listing.entries.len())
             } else {
                 String::new()
             },
-            list.iter().take(20).map(|f| format!("- {} [{}]", f.name, if f.is_dir { "DIR" } else { "FILE" })).collect::<Vec<_>>().join("\n")
+            listing.entries.iter().take(20).map(|f| format!("- {} [{}]", f.name, if f.is_dir { "DIR" } else { "FILE" })).collect::<Vec<_>>().join("\n")
         );
-        Ok(ToolOutput::with_data(summary, serde_json::to_value(&list).unwrap_or_default()))
+        Ok(ToolOutput::with_data(summary, serde_json::to_value(&listing.entries).unwrap_or_default()))
     }
 }
 

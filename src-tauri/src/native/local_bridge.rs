@@ -8,6 +8,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use serde_json::{json, Value};
 use crate::engine::ExecutionRuntime;
+use crate::engine::runtime::MAX_GOAL_CHARS;
 
 pub struct LocalBridgeServer {
     port: u16,
@@ -34,6 +35,12 @@ fn read_valid_token(path: &std::path::Path) -> Option<String> {
     valid_format.then_some(trimmed)
 }
 
+/// Create the full bridge token atomically.
+///
+/// A second Dex instance starting concurrently must not create a different
+/// token and race the first one to the file: the loser would then serve a
+/// token that clients cannot read from disk. `create_new` makes exactly one
+/// creator win; the loser re-reads the winner's file.
 fn get_or_create_bridge_token() -> String {
     if let Some(path) = token_file_path("bridge.token") {
         if let Some(tok) = read_valid_token(&path) {
@@ -43,10 +50,64 @@ fn get_or_create_bridge_token() -> String {
         if let Some(dir) = path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let _ = std::fs::write(&path, &new_token);
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut f) => {
+                use std::io::Write;
+                if f.write_all(new_token.as_bytes()).is_ok() {
+                    let _ = f.sync_all();
+                    return new_token;
+                }
+                // Write failed after the file was created: fall through to
+                // the replace path so a valid token still ends up on disk.
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                // Another instance won the race — adopt its token.
+                if let Some(tok) = read_valid_token(&path) {
+                    return tok;
+                }
+            }
+            Err(_) => {}
+        }
+        // The file exists but holds an invalid value (planted/corrupt) or a
+        // concurrent creator wrote a partial value: replace it atomically.
+        if write_token_atomic(&path, &new_token).is_ok() {
+            return new_token;
+        }
+        // Could not persist: fall back to an ephemeral token. It is still
+        // valid for this session (clients can fetch it from the IPC status
+        // surface), but it is not shared across restarts.
+        log::warn!(
+            target: "bridge",
+            "failed to persist bridge.token; using an ephemeral in-memory token"
+        );
         return new_token;
     }
     new_token_value()
+}
+
+/// Write a token file atomically (temp file + rename) so a crash mid-write
+/// can never leave a half-written (and therefore invalid) token behind.
+fn write_token_atomic(path: &std::path::Path, token: &str) -> std::io::Result<()> {
+    let dir = path.parent().unwrap_or_else(|| std::path::Path::new("."));
+    std::fs::create_dir_all(dir)?;
+    let tmp = dir.join(format!(
+        ".{}.tmp",
+        path.file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_else(|| "token".to_string())
+    ));
+    std::fs::write(&tmp, token)?;
+    match std::fs::rename(&tmp, path) {
+        Ok(()) => Ok(()),
+        Err(e) => {
+            let _ = std::fs::remove_file(&tmp);
+            Err(e)
+        }
+    }
 }
 
 /// Authorization scope of a bridge token. The full token (bridge.token)
@@ -107,6 +168,88 @@ fn required_scope(method: &str, path: &str) -> BridgeScope {
 /// bound, any local process could exhaust memory/FDs with a flood of
 /// slow-loris sockets that never complete a request.
 const MAX_BRIDGE_CONNECTIONS: usize = 32;
+
+/// Maximum request body size (512 KB).
+const MAX_REQUEST_BYTES: usize = 512 * 1024;
+
+/// Maximum response body size. The screenshot route returns a base64 JPEG,
+/// which is by far the largest response; the cap keeps one authenticated
+/// client from pushing unbounded data into a stalled socket.
+const MAX_RESPONSE_BYTES: usize = 16 * 1024 * 1024;
+
+/// Deadline for reading a request (headers + body).
+const REQUEST_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// Deadline for the header phase only. Unauthenticated clients are
+/// rejected as soon as the headers arrive, so a slow-loris that never
+/// sends them cannot hold a connection permit for the full body timeout.
+const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+
+/// Deadline for writing a response. Without it a client that stops reading
+/// blocks the write forever and holds a connection permit.
+const RESPONSE_WRITE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Maximum number of bridge screenshot captures in flight at once. Each
+/// capture allocates a full-window bitmap plus its RGB copy, so concurrent
+/// captures would otherwise multiply memory without bound.
+const MAX_CONCURRENT_CAPTURES: usize = 2;
+
+/// Semaphore limiting concurrent bridge screenshot captures.
+fn bridge_capture_semaphore() -> &'static tokio::sync::Semaphore {
+    static SEM: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+    SEM.get_or_init(|| tokio::sync::Semaphore::new(MAX_CONCURRENT_CAPTURES))
+}
+
+/// Path of the HTTP request line (`GET /api/status HTTP/1.1` → `/api/status`).
+fn request_line_path(header_block: &str) -> Option<&str> {
+    let first = header_block.lines().next()?;
+    let mut parts = first.split_whitespace();
+    let _method = parts.next()?;
+    parts.next()
+}
+
+/// True when the header block carries a bridge credential header.
+fn headers_contain_auth(header_block: &str) -> bool {
+    header_block.lines().any(|line| {
+        let Some((k, _)) = line.split_once(':') else {
+            return false;
+        };
+        let key = k.trim().to_ascii_lowercase();
+        key == "authorization" || key == "x-dex-auth"
+    })
+}
+
+/// Parse the declared body length from a raw header block.
+///
+/// Ambiguous framing is refused: duplicate `Content-Length` headers, an
+/// unparsable value, or `Transfer-Encoding` all raise an error so the
+/// request is rejected before any body byte is interpreted.
+fn parse_content_length(headers: &str) -> Result<usize, &'static str> {
+    let mut declared: Option<usize> = None;
+    for line in headers.lines() {
+        let Some((k, v)) = line.split_once(':') else {
+            continue;
+        };
+        let key = k.trim().to_ascii_lowercase();
+        if key == "transfer-encoding" {
+            return Err("Transfer-Encoding is not supported");
+        }
+        if key == "content-length" {
+            if declared.is_some() {
+                return Err("Duplicate Content-Length header");
+            }
+            let parsed = v
+                .trim()
+                .parse::<usize>()
+                .map_err(|_| "Invalid Content-Length header")?;
+            if parsed > MAX_REQUEST_BYTES {
+                return Err("Payload exceeds 512KB limit");
+            }
+            declared = Some(parsed);
+        }
+    }
+    Ok(declared.unwrap_or(0))
+}
 
 #[derive(Debug, Clone)]
 pub struct BridgeTokens {
@@ -171,6 +314,10 @@ fn scoped_token_file(scope: BridgeScope) -> Option<&'static str> {
 /// once for the caller to hand to the user. Generation overwrites any
 /// previous scoped token of the same scope (the old value stops working
 /// immediately).
+///
+/// File write and in-memory update happen under the same exclusive lock:
+/// a concurrent revoke must not be able to interleave between them and
+/// leave a token alive on disk while the memory says it is gone.
 pub fn generate_scoped_bridge_token(scope: BridgeScope) -> Result<String, String> {
     let file = scoped_token_file(scope)
         .ok_or_else(|| "The full-access token is managed via bridge.token, not generated here".to_string())?;
@@ -180,11 +327,12 @@ pub fn generate_scoped_bridge_token(scope: BridgeScope) -> Result<String, String
         std::fs::create_dir_all(dir).map_err(|e| format!("Failed to create token directory: {e}"))?;
     }
     let token = new_token_value();
-    std::fs::write(&path, &token).map_err(|e| format!("Failed to write bridge token: {e}"))?;
 
     let mut tokens = shared_bridge_tokens()
         .write()
         .map_err(|_| "Bridge token store lock poisoned".to_string())?;
+    write_token_atomic(&path, &token).map_err(|e| format!("Failed to write bridge token: {e}"))?;
+
     match scope {
         BridgeScope::Goal => tokens.goal = Some(token.clone()),
         BridgeScope::Read => tokens.read = Some(token.clone()),
@@ -194,21 +342,44 @@ pub fn generate_scoped_bridge_token(scope: BridgeScope) -> Result<String, String
 }
 
 /// Revoke a scoped bridge token (file + memory). Idempotent.
+///
+/// A failed deletion must not be reported as a successful revocation: the
+/// file would be reloaded on the next start and the token would come back
+/// to life. When the file cannot be removed it is truncated instead —
+/// `read_valid_token` rejects anything that is not a well-formed token, so
+/// the revoked value can never be adopted again.
 pub fn revoke_scoped_bridge_token(scope: BridgeScope) -> Result<(), String> {
-    if let Some(file) = scoped_token_file(scope) {
-        if let Some(path) = token_file_path(file) {
-            let _ = std::fs::remove_file(path);
-        }
-    }
     let mut tokens = shared_bridge_tokens()
         .write()
         .map_err(|_| "Bridge token store lock poisoned".to_string())?;
+
+    let mut durable_error: Option<String> = None;
+    if let Some(file) = scoped_token_file(scope) {
+        if let Some(path) = token_file_path(file) {
+            match std::fs::remove_file(&path) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => {
+                    // Deletion failed (read-only file, locked handle, ...).
+                    // Invalidate the file content so it cannot be reloaded.
+                    let invalidated = std::fs::write(&path, "")
+                        .map_err(|e2| format!("Failed to remove bridge token ({e}) and failed to invalidate it ({e2})"));
+                    if let Err(msg) = invalidated {
+                        durable_error = Some(msg);
+                    }
+                }
+            }
+        }
+    }
     match scope {
         BridgeScope::Goal => tokens.goal = None,
         BridgeScope::Read => tokens.read = None,
         BridgeScope::Full => {}
     }
-    Ok(())
+    match durable_error {
+        Some(msg) => Err(msg),
+        None => Ok(()),
+    }
 }
 
 /// Whether scoped tokens currently exist (values are never exposed here).
@@ -280,20 +451,16 @@ impl LocalBridgeServer {
                             }
                         };
                         let runtime = self.runtime.clone();
-                        // Snapshot tokens per connection so generated/
-                        // revoked scoped tokens apply without a restart.
-                        let tokens = shared_bridge_tokens()
-                            .read()
-                            .unwrap_or_else(|poisoned| poisoned.into_inner())
-                            .clone();
                         tokio::spawn(async move {
                             let _permit = permit;
                             let mut req_bytes = Vec::new();
                             let mut temp_buf = [0u8; 4096];
                             let mut content_length: Option<usize> = None;
-                            let mut header_len = 0;
+                            let mut header_len = 0usize;
                             let mut payload_too_large = false;
-                            let read_deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+                            let mut framing_error: Option<&'static str> = None;
+                            let mut read_deadline =
+                                tokio::time::Instant::now() + HEADER_READ_TIMEOUT;
 
                             loop {
                                 let read_fut = socket.read(&mut temp_buf);
@@ -303,29 +470,52 @@ impl LocalBridgeServer {
                                 };
                                 req_bytes.extend_from_slice(&temp_buf[..n]);
 
-                                if content_length.is_none() {
+                                if content_length.is_none() && framing_error.is_none() {
                                     if let Some(pos) = req_bytes.windows(4).position(|w| w == b"\r\n\r\n") {
                                         header_len = pos + 4;
                                         let headers_str = String::from_utf8_lossy(&req_bytes[..pos]);
-                                        for line in headers_str.lines() {
-                                            if let Some((k, v)) = line.split_once(':') {
-                                                if k.trim().eq_ignore_ascii_case("content-length") {
-                                                    if let Ok(cl) = v.trim().parse::<usize>() {
-                                                        if cl > 524288 {
-                                                            payload_too_large = true;
-                                                        }
-                                                        content_length = Some(cl);
-                                                    }
-                                                }
-                                            }
+                                        // Reject unauthenticated requests as
+                                        // soon as the headers are in: a
+                                        // client that trickles (or never
+                                        // sends) the body must not hold a
+                                        // connection permit for the full
+                                        // body timeout.
+                                        let path = request_line_path(&headers_str);
+                                        let needs_auth = path != Some("/health");
+                                        if needs_auth && !headers_contain_auth(&headers_str) {
+                                            let body = json!({
+                                                "error": "Unauthorized: missing or invalid token. Provide 'X-Dex-Auth: <token>' or 'Authorization: Bearer <token>' header."
+                                            }).to_string();
+                                            write_response(
+                                                &mut socket,
+                                                "401 Unauthorized",
+                                                None,
+                                                &body,
+                                            )
+                                            .await;
+                                            return;
                                         }
-                                        if content_length.is_none() {
-                                            content_length = Some(0);
+                                        // Authenticated (or public): the
+                                        // body may take the full timeout.
+                                        read_deadline =
+                                            tokio::time::Instant::now() + REQUEST_READ_TIMEOUT;
+                                        match parse_content_length(&headers_str) {
+                                            Ok(cl) => content_length = Some(cl),
+                                            Err("Payload exceeds 512KB limit") => {
+                                                payload_too_large = true;
+                                            }
+                                            Err(reason) => framing_error = Some(reason),
+                                        }
+                                        // A framing error is final: answer
+                                        // immediately instead of waiting for
+                                        // a body that will never be read.
+                                        if framing_error.is_some() {
+                                            break;
                                         }
                                     }
                                 }
 
-                                if payload_too_large || req_bytes.len() > 524288 {
+                                if payload_too_large || req_bytes.len() > MAX_REQUEST_BYTES {
                                     payload_too_large = true;
                                     break;
                                 }
@@ -343,38 +533,43 @@ impl LocalBridgeServer {
 
                             if payload_too_large {
                                 let body = json!({"error": "Payload exceeds 512KB limit"}).to_string();
-                                let response = format!(
-                                    "HTTP/1.1 413 Payload Too Large\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{}",
-                                    body.len(),
-                                    body
-                                );
-                                let _ = socket.write_all(response.as_bytes()).await;
-                                let _ = socket.shutdown().await;
+                                write_response(&mut socket, "413 Payload Too Large", None, &body).await;
                                 return;
                             }
 
-                            let req_str = String::from_utf8_lossy(&req_bytes);
-                            let (status, allowed_origin, body) = handle_request(&req_str, &runtime, &tokens).await;
+                            if let Some(reason) = framing_error {
+                                let body = json!({"error": reason}).to_string();
+                                write_response(&mut socket, "400 Bad Request", None, &body).await;
+                                return;
+                            }
 
-                            let cors_headers = if let Some(ref o) = allowed_origin {
-                                format!(
-                                    "Access-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Dex-Auth\r\n",
-                                    o
-                                )
-                            } else {
-                                String::new()
-                            };
+                            // The body must be complete: a truncated request
+                            // (client closed early, or the read deadline hit)
+                            // must not be parsed and executed as if it were a
+                            // valid payload.
+                            let cl = content_length.unwrap_or(0);
+                            if req_bytes.len() < header_len + cl {
+                                let body = json!({"error": "Incomplete request body"}).to_string();
+                                write_response(&mut socket, "400 Bad Request", None, &body).await;
+                                return;
+                            }
 
-                            let response = format!(
-                                "HTTP/1.1 {}\r\nContent-Type: application/json\r\nConnection: close\r\n{}Content-Length: {}\r\n\r\n{}",
-                                status,
-                                cors_headers,
-                                body.len(),
-                                body
+                            // Only the declared body is parsed — trailing
+                            // bytes beyond Content-Length are ignored.
+                            let req_str = String::from_utf8_lossy(
+                                &req_bytes[..(header_len + cl).min(req_bytes.len())],
                             );
+                            // Authenticate against the *current* token store:
+                            // a token revoked (or rotated) after this
+                            // connection was accepted must not authenticate.
+                            let tokens = shared_bridge_tokens()
+                                .read()
+                                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                .clone();
+                            let (status, allowed_origin, body) =
+                                handle_request(&req_str, &runtime, &tokens).await;
 
-                            let _ = socket.write_all(response.as_bytes()).await;
-                            let _ = socket.shutdown().await;
+                            write_response(&mut socket, status, allowed_origin, &body).await;
                         });
                     }
                 });
@@ -384,6 +579,64 @@ impl LocalBridgeServer {
             })
             .ok();
     }
+}
+
+/// Write a complete HTTP response with a hard deadline.
+///
+/// Without the deadline a client that stops reading blocks `write_all`
+/// forever and holds a connection permit, which lets one authenticated
+/// (or even unauthenticated) peer exhaust the whole bridge.
+async fn write_response(
+    socket: &mut tokio::net::TcpStream,
+    status: &str,
+    allowed_origin: Option<String>,
+    body: &str,
+) {
+    let cors_headers = if let Some(ref o) = allowed_origin {
+        format!(
+            "Access-Control-Allow-Origin: {}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\nAccess-Control-Allow-Headers: Content-Type, Authorization, X-Dex-Auth\r\n",
+            o
+        )
+    } else {
+        String::new()
+    };
+
+    // Never emit a body larger than the response cap: the screenshot route
+    // returns a base64 JPEG, and an oversized body would be copied into the
+    // response buffer without bound.
+    let (body, truncated) = if body.len() > MAX_RESPONSE_BYTES {
+        (
+            json!({"error": "Response too large"}).to_string(),
+            true,
+        )
+    } else {
+        (body.to_string(), false)
+    };
+    let _ = truncated;
+
+    let response = format!(
+        "HTTP/1.1 {}\r\nContent-Type: application/json\r\nConnection: close\r\n{}Content-Length: {}\r\n\r\n{}",
+        status,
+        cors_headers,
+        body.len(),
+        body
+    );
+
+    match tokio::time::timeout(
+        RESPONSE_WRITE_TIMEOUT,
+        socket.write_all(response.as_bytes()),
+    )
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            log::debug!(target: "bridge", "response write failed: {e}");
+        }
+        Err(_) => {
+            log::warn!(target: "bridge", "response write timed out; closing connection");
+        }
+    }
+    let _ = socket.shutdown().await;
 }
 
 /// Extract the host from a URI authority (strips userinfo, port, brackets).
@@ -653,17 +906,43 @@ async fn handle_request(
                     json!({"error": format!("Screen capture blocked by privacy policy: {e}")}).to_string(),
                 )
             } else {
-            match crate::native::screen_capture::capture_active_window_jpeg_base64() {
-                Ok((b64, len, x, y, w, h)) => (
-                    "200 OK",
-                    json!({
-                        "base64_jpeg": b64,
-                        "bytes": len,
-                        "window_rect": { "x": x, "y": y, "width": w, "height": h }
-                    }).to_string(),
-                ),
-                Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
-            }
+                // GDI capture + JPEG encoding are synchronous and
+                // allocation-heavy. Run them off the async worker threads
+                // (the bridge runtime has only two) and cap how many
+                // captures run at once, so concurrent screenshot requests
+                // cannot starve the bridge or multiply memory.
+                match bridge_capture_semaphore().try_acquire() {
+                    Err(_) => (
+                        "503 Service Unavailable",
+                        json!({"error": "Too many concurrent screenshot requests"}).to_string(),
+                    ),
+                    Ok(permit) => {
+                        let captured = tokio::task::spawn_blocking(move || {
+                            // 4 M pixels bounds the raw bitmap (~16 MB) plus the
+                            // RGB copy (~12 MB) per capture.
+                            crate::native::screen_capture::capture_active_window_jpeg_base64_limited(
+                                4_000_000,
+                            )
+                        })
+                        .await;
+                        drop(permit);
+                        match captured {
+                            Ok(Ok((b64, len, x, y, w, h))) => (
+                                "200 OK",
+                                json!({
+                                    "base64_jpeg": b64,
+                                    "bytes": len,
+                                    "window_rect": { "x": x, "y": y, "width": w, "height": h }
+                                }).to_string(),
+                            ),
+                            Ok(Err(e)) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+                            Err(e) => (
+                                "500 Internal Server Error",
+                                json!({"error": format!("Screenshot task failed: {e}")}).to_string(),
+                            ),
+                        }
+                    }
+                }
             }
         }
 
@@ -671,23 +950,46 @@ async fn handle_request(
             let goal = body_json.get("goal").and_then(|v| v.as_str()).unwrap_or("");
             // Optional dry-run preview: plan + simulate without actuating.
             let dry_run = body_json.get("dry_run").and_then(|v| v.as_bool()).unwrap_or(false);
-            if goal.is_empty() {
+            let trimmed = goal.trim();
+            if trimmed.is_empty() {
                 ("400 Bad Request", json!({"error": "Missing 'goal' in request body"}).to_string())
+            } else if trimmed.chars().count() > MAX_GOAL_CHARS {
+                (
+                    "413 Payload Too Large",
+                    json!({
+                        "error": format!(
+                            "'goal' too long ({} chars, max {MAX_GOAL_CHARS})",
+                            trimmed.chars().count()
+                        )
+                    }).to_string(),
+                )
             } else {
-                match runtime.start_execution_with_options(goal.to_string(), dry_run).await {
+                match runtime.start_execution_with_options(trimmed.to_string(), dry_run).await {
                     Ok(execution_id) => (
                         "200 OK",
                         json!({
                             "execution_id": execution_id,
                             "status": "started",
-                            "goal": goal,
+                            "goal": trimmed,
                             "dry_run": dry_run
                         }).to_string(),
                     ),
                     // A run is already active (single-actuator guard): that
                     // is a conflict with current state, not a server fault.
+                    // The detailed message contains the *other* run's goal
+                    // text, which must not leak to a goal-scoped caller.
                     Err(e) if e.contains("already active") => {
-                        ("409 Conflict", json!({"error": e}).to_string())
+                        (
+                            "409 Conflict",
+                            json!({"error": "Another execution is already active"}).to_string(),
+                        )
+                    }
+                    // The dry-run preview cap is a rate limit, not a fault.
+                    Err(e) if e.contains("concurrent dry-run previews") => {
+                        (
+                            "429 Too Many Requests",
+                            json!({"error": e}).to_string(),
+                        )
                     }
                     Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
                 }
@@ -907,5 +1209,73 @@ mod tests {
         let req = "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:32123\r\nX-Dex-Auth: dex_cccccccccccccccccccccccccccccccc\r\n\r\n";
         let (status, _, body) = handle_request(req, &runtime, &tokens).await;
         assert_eq!(status, "200 OK", "body: {body}");
+    }
+
+    #[tokio::test]
+    async fn goal_endpoint_rejects_invalid_input_without_leaking_other_runs() {
+        let runtime = Arc::new(ExecutionRuntime::new_offline_in_memory());
+        let tokens = test_tokens();
+        let goal_tok = tokens.goal.clone().expect("goal token present");
+
+        // Whitespace-only goal -> 400 (not a 500 from the runtime).
+        let req = format!(
+            "POST /api/goal HTTP/1.1\r\nHost: 127.0.0.1:32123\r\nX-Dex-Auth: {goal_tok}\r\nContent-Length: 15\r\n\r\n{{\"goal\":\"   \"}}"
+        );
+        let (status, _, body) = handle_request(&req, &runtime, &tokens).await;
+        assert_eq!(status, "400 Bad Request", "body: {body}");
+
+        // Oversized goal -> 413, rejected before it reaches the runtime.
+        let long_goal = "x".repeat(MAX_GOAL_CHARS + 10);
+        let payload = json!({ "goal": long_goal }).to_string();
+        let req = format!(
+            "POST /api/goal HTTP/1.1\r\nHost: 127.0.0.1:32123\r\nX-Dex-Auth: {goal_tok}\r\nContent-Length: {}\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        let (status, _, body) = handle_request(&req, &runtime, &tokens).await;
+        assert_eq!(status, "413 Payload Too Large", "body: {body}");
+    }
+
+    #[test]
+    fn request_framing_rejects_ambiguous_bodies() {
+        // These checks mirror the framing validation in the accept loop:
+        // duplicate Content-Length headers, invalid values and
+        // Transfer-Encoding are all refused before routing.
+        assert!(parse_content_length("Content-Length: 5\r\nContent-Length: 7").is_err());
+        assert!(parse_content_length("Content-Length: abc").is_err());
+        assert!(parse_content_length("Transfer-Encoding: chunked").is_err());
+        assert_eq!(
+            parse_content_length("Content-Length: 12").expect("valid length"),
+            12
+        );
+        assert_eq!(
+            parse_content_length("X-Other: 1").expect("no body"),
+            0
+        );
+    }
+
+    #[test]
+    fn early_auth_gate_recognises_paths_and_credentials() {
+        let headers = "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:32123\r\nX-Dex-Auth: dex_abc";
+        assert_eq!(request_line_path(headers), Some("/api/status"));
+        assert!(headers_contain_auth(headers));
+
+        // Case-insensitive header names.
+        assert!(headers_contain_auth(
+            "POST /api/goal HTTP/1.1\r\nauthorization: Bearer dex_abc"
+        ));
+
+        // No credential at all: the connection is rejected before the body
+        // is read, so it cannot hold a permit while trickling bytes.
+        assert!(!headers_contain_auth(
+            "GET /api/status HTTP/1.1\r\nHost: 127.0.0.1:32123"
+        ));
+
+        // The health endpoint needs no credential.
+        assert_eq!(
+            request_line_path("GET /health HTTP/1.1\r\nHost: 127.0.0.1:32123"),
+            Some("/health")
+        );
+        assert_eq!(request_line_path("garbage"), None);
     }
 }

@@ -21,12 +21,17 @@ use crate::tools::{create_default_tool_registry, ToolRegistry};
 /// Longest accepted execution goal (characters). The goal is copied into
 /// planner prompts, broadcast events and history rows; an unbounded IPC string
 /// would be duplicated into every one of them.
-const MAX_GOAL_CHARS: usize = 8_000;
+pub const MAX_GOAL_CHARS: usize = 8_000;
 
 /// Hard ceiling on history rows returned in one call. IPC-supplied limits are
 /// clamped to this range, so a `usize::MAX` request can neither overflow
 /// `limit * 2` nor turn into SQLite's `LIMIT -1` (unlimited).
 const MAX_HISTORY_LIMIT: usize = 500;
+
+/// Maximum number of live dry-run previews at any time. Dry runs do not
+/// actuate, so they bypass the single-actuator guard; without this cap a
+/// caller could spawn unbounded planning tasks (and LLM cost).
+const MAX_CONCURRENT_DRY_RUNS: usize = 4;
 
 pub struct ExecutionRuntime {
     active_executions: Arc<RwLock<HashMap<String, Execution>>>,
@@ -157,6 +162,29 @@ impl ExecutionRuntime {
                         "Another execution is already active ({}: {:?}, goal '{}'). \
                          Finish, resume or cancel it before starting a new one.",
                         id, busy.status, busy.goal
+                    ));
+                }
+            } else {
+                // Dry runs dispatch nothing, so they bypass the
+                // single-actuator guard — but each one still plans (which
+                // can call the LLM), spawns a task and retains an execution
+                // record. Without a cap, a bridge client could flood the
+                // runtime with previews and drive unbounded cost/state.
+                let live_dry_runs = active
+                    .values()
+                    .filter(|e| {
+                        e.dry_run
+                            && !matches!(
+                                e.status,
+                                ExecutionStatus::Completed
+                                    | ExecutionStatus::Failed
+                                    | ExecutionStatus::Cancelled
+                            )
+                    })
+                    .count();
+                if live_dry_runs >= MAX_CONCURRENT_DRY_RUNS {
+                    return Err(format!(
+                        "Too many concurrent dry-run previews ({live_dry_runs} active, max {MAX_CONCURRENT_DRY_RUNS})"
                     ));
                 }
             }

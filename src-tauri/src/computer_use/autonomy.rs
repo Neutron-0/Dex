@@ -186,9 +186,6 @@ impl AutonomyPolicy {
             | "vlm_visual_ground"
             | "vlm_describe_screen"
             | "browser_dom_inspect"
-            | "list_directory"
-            | "search_files"
-            | "git_status"
             | "recall"
             | "list_memories"
             | "web_search"
@@ -201,6 +198,38 @@ impl AutonomyPolicy {
             // containment rule write_file already follows.
             "read_file" => {
                 if self.is_within_authorized_workspace(args) {
+                    AutonomyTier::Tier0Observation
+                } else {
+                    AutonomyTier::Tier3ExternallyConsequential
+                }
+            }
+
+            // Directory enumeration is observation only inside the
+            // authorized workspace as well. Otherwise a prompt-injected goal
+            // could map the user's home directory, credential stores and
+            // whole disk tree with no approval at all — a metadata-only
+            // exfiltration channel that bypasses the read_file rule.
+            "list_directory" => {
+                if self.is_within_authorized_workspace_at(args, &["path"]) {
+                    AutonomyTier::Tier0Observation
+                } else {
+                    AutonomyTier::Tier3ExternallyConsequential
+                }
+            }
+            "search_files" => {
+                if self.is_within_authorized_workspace_at(args, &["root"]) {
+                    AutonomyTier::Tier0Observation
+                } else {
+                    AutonomyTier::Tier3ExternallyConsequential
+                }
+            }
+
+            // Git metadata (branch, changed file names, commit subjects) of an
+            // arbitrary repository is still information about other projects
+            // on the host, so it is scoped to the workspace like the file
+            // tools.
+            "git_status" => {
+                if self.is_within_authorized_workspace_at(args, &["repo_path"]) {
                     AutonomyTier::Tier0Observation
                 } else {
                     AutonomyTier::Tier3ExternallyConsequential
@@ -366,10 +395,30 @@ impl AutonomyPolicy {
         }
     }
 
+    /// Strict containment check: the tool must name a path explicitly.
+    /// A missing path is never "inside the workspace".
     fn is_within_authorized_workspace(&self, args: &Value) -> bool {
         let Some(path_str) = args.get("path").and_then(|v| v.as_str()) else {
             return false;
         };
+        self.path_is_within_workspace(path_str)
+    }
+
+    /// Workspace containment for a tool whose path argument may live under
+    /// any of `keys`. A missing argument means "the current directory"
+    /// (the same default the file tools use), which is the authorized
+    /// workspace in the default policy.
+    fn is_within_authorized_workspace_at(&self, args: &Value, keys: &[&str]) -> bool {
+        let path_str = keys
+            .iter()
+            .find_map(|k| args.get(*k).and_then(|v| v.as_str()))
+            .unwrap_or(".");
+        self.path_is_within_workspace(path_str)
+    }
+
+    /// True when `path_str` resolves inside one of the authorized
+    /// workspace roots.
+    fn path_is_within_workspace(&self, path_str: &str) -> bool {
         let target = std::path::Path::new(path_str);
         let abs_target = if target.is_absolute() {
             target.to_path_buf()
@@ -435,6 +484,67 @@ impl AutonomyPolicy {
 #[cfg(test)]
 mod settings_ceiling_tests {
     use super::*;
+
+    #[test]
+    fn directory_and_git_enumeration_need_approval_outside_workspace() {
+        let workspace = std::env::temp_dir();
+        let policy = AutonomyPolicy::with_workspaces(vec![workspace.to_string_lossy().to_string()]);
+
+        // Inside the workspace: autonomous observation.
+        let inside = workspace.join("subdir");
+        let (tier, decision) = policy.evaluate_tool(
+            "list_directory",
+            &serde_json::json!({ "path": inside.to_string_lossy() }),
+        );
+        assert_eq!(tier, AutonomyTier::Tier0Observation);
+        assert!(matches!(decision, AutonomyDecision::AllowAutonomous));
+
+        // A missing path means "current directory". That is the authorized
+        // workspace in the *default* policy...
+        let default_policy = AutonomyPolicy::default();
+        let (tier, decision) =
+            default_policy.evaluate_tool("list_directory", &serde_json::json!({}));
+        assert_eq!(tier, AutonomyTier::Tier0Observation);
+        assert!(matches!(decision, AutonomyDecision::AllowAutonomous));
+
+        // ...but not when the policy authorizes a different workspace: the
+        // process cwd is then outside every authorized root and listing it
+        // must ask for approval.
+        let (tier, decision) = policy.evaluate_tool("list_directory", &serde_json::json!({}));
+        assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+        assert!(matches!(decision, AutonomyDecision::RequireApproval { .. }));
+
+        // Outside the workspace: metadata about other projects on the host
+        // must not be harvested without approval.
+        let outside = if cfg!(windows) {
+            "C:\\Windows"
+        } else {
+            "/etc"
+        };
+        let (tier, decision) =
+            policy.evaluate_tool("list_directory", &serde_json::json!({ "path": outside }));
+        assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+        assert!(
+            matches!(decision, AutonomyDecision::RequireApproval { .. }),
+            "out-of-workspace listing must park for approval, got {decision:?}"
+        );
+
+        // search_files uses the "root" argument.
+        let (tier, decision) = policy.evaluate_tool(
+            "search_files",
+            &serde_json::json!({ "root": outside, "pattern": "secret" }),
+        );
+        assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+        assert!(matches!(decision, AutonomyDecision::RequireApproval { .. }));
+
+        // git_status uses "repo_path".
+        let (tier, decision) = policy.evaluate_tool(
+            "git_status",
+            &serde_json::json!({ "repo_path": outside }),
+        );
+        assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+        assert!(matches!(decision, AutonomyDecision::RequireApproval { .. }));
+    }
 
     #[test]
     fn settings_values_parse_and_clamp_to_tier2() {

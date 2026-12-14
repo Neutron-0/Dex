@@ -157,8 +157,29 @@ pub fn screen_signature() -> Result<ScreenSignature, String> {
 
 
 pub fn capture_region_jpeg_base64(x: i32, y: i32, width: i32, height: i32) -> Result<(String, usize), String> {
+    capture_region_jpeg_base64_scaled(x, y, width, height, width, height)
+}
+
+/// Capture a region and JPEG-encode it, optionally downscaling to
+/// `target_width` x `target_height`.
+///
+/// The raw bitmap path allocates `width * height * 4` bytes plus an RGB
+/// copy, so a huge window is a memory amplifier. The scaled variant lets
+/// callers (the local HTTP bridge) bound the working-set size while still
+/// returning a usable image.
+pub fn capture_region_jpeg_base64_scaled(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+    target_width: i32,
+    target_height: i32,
+) -> Result<(String, usize), String> {
     if width <= 0 || height <= 0 {
         return Err("Invalid screenshot dimensions".into());
+    }
+    if target_width <= 0 || target_height <= 0 {
+        return Err("Invalid screenshot target dimensions".into());
     }
     // Cap total pixels so width*height*4 allocations stay bounded and
     // i32-overlap-free even for absurd virtual-screen rects.
@@ -169,16 +190,33 @@ pub fn capture_region_jpeg_base64(x: i32, y: i32, width: i32, height: i32) -> Re
     unsafe {
         let hdc_screen: HDC = GetDC(HWND(std::ptr::null_mut()));
         let hdc_mem: HDC = CreateCompatibleDC(hdc_screen);
-        let hbm: HBITMAP = CreateCompatibleBitmap(hdc_screen, width, height);
+        let hbm: HBITMAP = CreateCompatibleBitmap(hdc_screen, target_width, target_height);
         let old_bmp = SelectObject(hdc_mem, hbm);
 
-        let _ = BitBlt(hdc_mem, 0, 0, width, height, hdc_screen, x, y, SRCCOPY);
+        if target_width == width && target_height == height {
+            let _ = BitBlt(hdc_mem, 0, 0, width, height, hdc_screen, x, y, SRCCOPY);
+        } else {
+            let _ = SetStretchBltMode(hdc_mem, COLORONCOLOR);
+            let _ = StretchBlt(
+                hdc_mem,
+                0,
+                0,
+                target_width,
+                target_height,
+                hdc_screen,
+                x,
+                y,
+                width,
+                height,
+                SRCCOPY,
+            );
+        }
 
         let mut bi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER {
                 biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
-                biWidth: width,
-                biHeight: -height, // top-down
+                biWidth: target_width,
+                biHeight: -target_height, // top-down
                 biPlanes: 1,
                 biBitCount: 32,
                 biCompression: BI_RGB.0,
@@ -187,12 +225,12 @@ pub fn capture_region_jpeg_base64(x: i32, y: i32, width: i32, height: i32) -> Re
             ..Default::default()
         };
 
-        let mut raw_bytes = vec![0u8; (width * height * 4) as usize];
+        let mut raw_bytes = vec![0u8; (target_width * target_height * 4) as usize];
         let lines = GetDIBits(
             hdc_mem,
             hbm,
             0,
-            height as u32,
+            target_height as u32,
             Some(raw_bytes.as_mut_ptr() as *mut _),
             &mut bi,
             DIB_RGB_COLORS,
@@ -207,7 +245,7 @@ pub fn capture_region_jpeg_base64(x: i32, y: i32, width: i32, height: i32) -> Re
             return Err("Failed to copy bitmap bits from GDI".into());
         }
 
-        let mut rgb_bytes = Vec::with_capacity((width * height * 3) as usize);
+        let mut rgb_bytes = Vec::with_capacity((target_width * target_height * 3) as usize);
         for chunk in raw_bytes.as_chunks::<4>().0 {
             rgb_bytes.push(chunk[2]); // R (from BGR)
             rgb_bytes.push(chunk[1]); // G
@@ -215,7 +253,7 @@ pub fn capture_region_jpeg_base64(x: i32, y: i32, width: i32, height: i32) -> Re
         }
 
         let img: ImageBuffer<image::Rgb<u8>, Vec<u8>> =
-            ImageBuffer::from_raw(width as u32, height as u32, rgb_bytes)
+            ImageBuffer::from_raw(target_width as u32, target_height as u32, rgb_bytes)
                 .ok_or_else(|| "Failed to construct ImageBuffer from raw bytes".to_string())?;
 
         let mut jpeg_bytes: Vec<u8> = Vec::new();
@@ -229,6 +267,19 @@ pub fn capture_region_jpeg_base64(x: i32, y: i32, width: i32, height: i32) -> Re
 }
 
 pub fn capture_active_window_jpeg_base64() -> Result<(String, usize, i32, i32, i32, i32), String> {
+    capture_active_window_jpeg_base64_limited(64_000_000)
+}
+
+/// Capture the active window, downscaling so the decoded bitmap never
+/// exceeds `max_pixels`.
+///
+/// `max_pixels` bounds the working set: a 4K window is ~8.3 M pixels
+/// (~33 MB raw bitmap + 25 MB RGB), and several concurrent captures would
+/// otherwise multiply that. The returned rectangle still describes the
+/// original window.
+pub fn capture_active_window_jpeg_base64_limited(
+    max_pixels: i64,
+) -> Result<(String, usize, i32, i32, i32, i32), String> {
     unsafe {
         let hwnd = GetForegroundWindow();
         let mut rect = RECT::default();
@@ -236,7 +287,15 @@ pub fn capture_active_window_jpeg_base64() -> Result<(String, usize, i32, i32, i
             let width = rect.right - rect.left;
             let height = rect.bottom - rect.top;
             if width > 50 && height > 50 {
-                let (b64, len) = capture_region_jpeg_base64(rect.left, rect.top, width, height)?;
+                let (tw, th) = scaled_dimensions(width, height, max_pixels);
+                let (b64, len) = capture_region_jpeg_base64_scaled(
+                    rect.left,
+                    rect.top,
+                    width,
+                    height,
+                    tw,
+                    th,
+                )?;
                 return Ok((b64, len, rect.left, rect.top, width, height));
             }
         }
@@ -244,8 +303,21 @@ pub fn capture_active_window_jpeg_base64() -> Result<(String, usize, i32, i32, i
 
     let screen_w = unsafe { GetSystemMetrics(SM_CXSCREEN) };
     let screen_h = unsafe { GetSystemMetrics(SM_CYSCREEN) };
-    let (b64, len) = capture_region_jpeg_base64(0, 0, screen_w, screen_h)?;
+    let (tw, th) = scaled_dimensions(screen_w, screen_h, max_pixels);
+    let (b64, len) = capture_region_jpeg_base64_scaled(0, 0, screen_w, screen_h, tw, th)?;
     Ok((b64, len, 0, 0, screen_w, screen_h))
+}
+
+/// Largest `w x h` that fits into `max_pixels`, preserving the aspect ratio.
+fn scaled_dimensions(width: i32, height: i32, max_pixels: i64) -> (i32, i32) {
+    let pixels = (width as i64).saturating_mul(height as i64);
+    if max_pixels <= 0 || pixels <= max_pixels {
+        return (width, height);
+    }
+    let scale = (max_pixels as f64 / pixels as f64).sqrt();
+    let tw = ((width as f64 * scale).round() as i32).max(1);
+    let th = ((height as f64 * scale).round() as i32).max(1);
+    (tw, th)
 }
 
 pub fn capture_region_base64(x: i32, y: i32, width: i32, height: i32) -> Result<(String, usize), String> {
