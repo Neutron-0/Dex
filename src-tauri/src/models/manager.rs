@@ -23,6 +23,123 @@ fn download_size_cap(catalog_bytes: u64) -> u64 {
         .max(FLOOR)
 }
 
+/// Remove the files created by a failed extraction attempt plus the
+/// downloaded archive itself.
+fn cleanup_extracted(created_files: &[PathBuf], temp_dest: &Path) {
+    for p in created_files {
+        let _ = std::fs::remove_file(p);
+    }
+    let _ = std::fs::remove_file(temp_dest);
+}
+
+/// Extract a downloaded zip archive with a hard cap on the total
+/// extracted size (a zip bomb must not fill the disk). Blocking file I/O
+/// by design: callers run it on the blocking pool.
+///
+/// On failure every file created by this attempt is removed again, so a
+/// half-extracted model never looks "Installed".
+fn extract_zip_bounded(
+    temp_dest: &Path,
+    final_dest: &Path,
+    extract_cap: u64,
+    cancel: &AtomicBool,
+) -> Result<(), String> {
+    use std::io::Read;
+
+    let zip_file =
+        std::fs::File::open(temp_dest).map_err(|e| format!("Failed to open downloaded zip: {e}"))?;
+    let mut archive =
+        zip::ZipArchive::new(zip_file).map_err(|e| format!("Invalid zip archive: {e}"))?;
+    std::fs::create_dir_all(final_dest).map_err(|e| e.to_string())?;
+
+    let mut extracted_total: u64 = 0;
+    let mut created_files: Vec<PathBuf> = Vec::new();
+
+    for i in 0..archive.len() {
+        if cancel.load(Ordering::Relaxed) {
+            cleanup_extracted(&created_files, temp_dest);
+            return Err("Download cancelled by user".to_string());
+        }
+        let mut entry = match archive.by_index(i) {
+            Ok(e) => e,
+            Err(e) => {
+                cleanup_extracted(&created_files, temp_dest);
+                return Err(format!("Zip extraction failed: {e}"));
+            }
+        };
+        // `enclosed_name` rejects absolute paths and `..` traversal.
+        let outpath = match entry.enclosed_name() {
+            Some(p) => final_dest.join(p),
+            None => continue,
+        };
+
+        if entry.is_dir() {
+            let _ = std::fs::create_dir_all(&outpath);
+            continue;
+        }
+        if entry.size() > extract_cap.saturating_sub(extracted_total) {
+            cleanup_extracted(&created_files, temp_dest);
+            return Err(format!(
+                "Zip entry '{}' would exceed extraction cap ({extract_cap} bytes)",
+                entry.name()
+            ));
+        }
+        if let Some(p) = outpath.parent() {
+            let _ = std::fs::create_dir_all(p);
+        }
+        let mut outfile = match std::fs::File::create(&outpath) {
+            Ok(f) => f,
+            Err(e) => {
+                cleanup_extracted(&created_files, temp_dest);
+                return Err(format!("Zip extraction failed: {e}"));
+            }
+        };
+        // Copy through a bounded reader as a second guard in case the
+        // header size understates the real entry.
+        let remaining = extract_cap - extracted_total;
+        let mut limited = entry.by_ref().take(remaining + 1);
+        match std::io::copy(&mut limited, &mut outfile) {
+            Ok(written) => {
+                if written > remaining {
+                    drop(outfile);
+                    created_files.push(outpath);
+                    cleanup_extracted(&created_files, temp_dest);
+                    return Err(format!("Zip extraction exceeded cap ({extract_cap} bytes)"));
+                }
+                extracted_total += written;
+                created_files.push(outpath);
+            }
+            Err(e) => {
+                drop(outfile);
+                cleanup_extracted(&created_files, temp_dest);
+                return Err(format!("Zip extraction failed: {e}"));
+            }
+        }
+    }
+
+    let _ = std::fs::remove_file(temp_dest);
+
+    // Auto-flatten if the archive contained an enclosing root folder.
+    if !final_dest.join("am").exists() {
+        if let Ok(entries) = std::fs::read_dir(final_dest) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() && p.join("am").exists() {
+                    if let Ok(inner) = std::fs::read_dir(&p) {
+                        for sub in inner.flatten() {
+                            let target = final_dest.join(sub.file_name());
+                            let _ = std::fs::rename(sub.path(), target);
+                        }
+                    }
+                    let _ = std::fs::remove_dir_all(&p);
+                    break;
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub struct ModelManager {
     models_dir: PathBuf,
     active_model_id: RwLock<String>,
@@ -191,7 +308,7 @@ impl ModelManager {
 
         let worker_res = tokio::task::spawn(async move {
             let outcome = async move {
-            let _ = std::fs::create_dir_all(&target_dir);
+            let _ = tokio::fs::create_dir_all(&target_dir).await;
             let temp_dest = target_dir.join(format!("{}.download", target_filename));
             let final_dest = target_dir.join(&target_filename);
 
@@ -211,7 +328,7 @@ impl ModelManager {
                         total_bytes,
                     });
                 }
-                let _ = std::fs::write(&final_dest, b"MOCK_MODEL_BIN_DATA");
+                let _ = tokio::fs::write(&final_dest, b"MOCK_MODEL_BIN_DATA").await;
                 return Ok(());
             }
 
@@ -232,7 +349,7 @@ impl ModelManager {
             let remote_total = resp.content_length().unwrap_or(total_bytes);
             let mut stream = resp.bytes_stream();
             use futures_util::StreamExt;
-            use std::io::{Read, Write};
+            use tokio::io::AsyncWriteExt;
 
             // Hard size cap from the catalog's expected size: a compromised
             // or wrong endpoint must not fill the disk. Legitimate servers
@@ -240,12 +357,14 @@ impl ModelManager {
             // hence the generous multiplier + slack.
             let size_cap = download_size_cap(total_bytes);
 
-            let mut file = std::fs::File::create(&temp_dest).map_err(|e| format!("Failed to create temp download file: {e}"))?;
+            let mut file = tokio::fs::File::create(&temp_dest)
+                .await
+                .map_err(|e| format!("Failed to create temp download file: {e}"))?;
             let mut downloaded: u64 = 0;
 
             while let Some(chunk_res) = stream.next().await {
                 if cancel_flag.load(Ordering::Relaxed) {
-                    let _ = std::fs::remove_file(&temp_dest);
+                    let _ = tokio::fs::remove_file(&temp_dest).await;
                     return Err("Download cancelled by user".to_string());
                 }
 
@@ -253,12 +372,14 @@ impl ModelManager {
                 downloaded += chunk.len() as u64;
                 if downloaded > size_cap {
                     drop(file);
-                    let _ = std::fs::remove_file(&temp_dest);
+                    let _ = tokio::fs::remove_file(&temp_dest).await;
                     return Err(format!(
                         "Download exceeded size cap ({size_cap} bytes for catalog size {total_bytes} bytes); aborting"
                     ));
                 }
-                file.write_all(&chunk).map_err(|e| format!("File write error: {e}"))?;
+                file.write_all(&chunk)
+                    .await
+                    .map_err(|e| format!("File write error: {e}"))?;
 
                 let percent = if remote_total > 0 {
                     (downloaded as f32 / remote_total as f32) * 100.0
@@ -274,116 +395,39 @@ impl ModelManager {
                 });
             }
 
-            file.flush().map_err(|e| format!("File flush error: {e}"))?;
+            file.flush().await.map_err(|e| format!("File flush error: {e}"))?;
             drop(file);
 
-            // If it's a zip file, extract it (bounded: total extracted
-            // bytes capped so a zip bomb cannot fill the disk either).
+            // Zip extraction is heavy blocking file I/O (hundreds of MiB
+            // and thousands of entries): run it on the blocking pool so it
+            // cannot stall the async workers that serve IPC.
             if download_url.ends_with(".zip") {
-                let zip_file = std::fs::File::open(&temp_dest).map_err(|e| format!("Failed to open downloaded zip: {e}"))?;
-                let mut archive = zip::ZipArchive::new(zip_file).map_err(|e| format!("Invalid zip archive: {e}"))?;
-                std::fs::create_dir_all(&final_dest).map_err(|e| e.to_string())?;
-
+                let temp_for_extract = temp_dest.clone();
+                let final_for_extract = final_dest.clone();
+                let cancel_for_extract = cancel_flag.clone();
                 let extract_cap = size_cap.saturating_mul(8);
-                let mut extracted_total: u64 = 0;
-                let mut created_files: Vec<std::path::PathBuf> = Vec::new();
-                let mut extract_err: Option<String> = None;
-
-                for i in 0..archive.len() {
-                    let mut entry = match archive.by_index(i) {
-                        Ok(e) => e,
-                        Err(e) => {
-                            extract_err = Some(e.to_string());
-                            break;
-                        }
-                    };
-                    let outpath = match entry.enclosed_name() {
-                        Some(p) => final_dest.join(p),
-                        None => continue,
-                    };
-
-                    if entry.is_dir() {
-                        let _ = std::fs::create_dir_all(&outpath);
-                        continue;
-                    }
-                    if entry.size() > extract_cap.saturating_sub(extracted_total) {
-                        extract_err = Some(format!(
-                            "Zip entry '{}' would exceed extraction cap ({extract_cap} bytes)",
-                            entry.name()
-                        ));
-                        break;
-                    }
-                    if let Some(p) = outpath.parent() {
-                        let _ = std::fs::create_dir_all(p);
-                    }
-                    let mut outfile = match std::fs::File::create(&outpath) {
-                        Ok(f) => f,
-                        Err(e) => {
-                            extract_err = Some(e.to_string());
-                            break;
-                        }
-                    };
-                    // Copy through a bounded reader as a second guard in
-                    // case the header size understates the real entry.
-                    let remaining = extract_cap - extracted_total;
-                    let mut limited = entry.by_ref().take(remaining + 1);
-                    match std::io::copy(&mut limited, &mut outfile) {
-                        Ok(written) => {
-                            if written > remaining {
-                                extract_err = Some(format!(
-                                    "Zip extraction exceeded cap ({extract_cap} bytes)"
-                                ));
-                                drop(outfile);
-                                created_files.push(outpath);
-                                break;
-                            }
-                            extracted_total += written;
-                            created_files.push(outpath);
-                        }
-                        Err(e) => {
-                            extract_err = Some(e.to_string());
-                            break;
-                        }
-                    }
-                }
-
-                if let Some(e) = extract_err {
-                    // Remove only files created by this extraction attempt.
-                    for p in &created_files {
-                        let _ = std::fs::remove_file(p);
-                    }
-                    let _ = std::fs::remove_file(&temp_dest);
-                    return Err(format!("Zip extraction failed: {e}"));
-                }
-                let _ = std::fs::remove_file(&temp_dest);
-
-                // Auto-flatten if archive contained an enclosing root folder
-                if !final_dest.join("am").exists() {
-                    if let Ok(entries) = std::fs::read_dir(&final_dest) {
-                        for entry in entries.flatten() {
-                            let p = entry.path();
-                            if p.is_dir() && p.join("am").exists() {
-                                if let Ok(inner) = std::fs::read_dir(&p) {
-                                    for sub in inner.flatten() {
-                                        let target = final_dest.join(sub.file_name());
-                                        let _ = std::fs::rename(sub.path(), target);
-                                    }
-                                }
-                                let _ = std::fs::remove_dir_all(&p);
-                                break;
-                            }
-                        }
-                    }
-                }
+                let extract_result = tokio::task::spawn_blocking(move || {
+                    extract_zip_bounded(
+                        &temp_for_extract,
+                        &final_for_extract,
+                        extract_cap,
+                        &cancel_for_extract,
+                    )
+                })
+                .await
+                .map_err(|e| format!("Zip extraction worker failed: {e}"))?;
+                extract_result?;
             } else {
                 // Rename temp download to final destination. Propagate
                 // failures (previously ignored: caller got Ok while a stale
                 // file remained at the final path and showed "Installed").
                 if final_dest.exists() {
-                    std::fs::remove_file(&final_dest)
+                    tokio::fs::remove_file(&final_dest)
+                        .await
                         .map_err(|e| format!("Failed to replace existing model file: {e}"))?;
                 }
-                std::fs::rename(&temp_dest, &final_dest)
+                tokio::fs::rename(&temp_dest, &final_dest)
+                    .await
                     .map_err(|e| format!("Failed to finalize model file: {e}"))?;
             }
 
@@ -444,6 +488,56 @@ impl ModelManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+
+    fn write_zip(path: &Path, entries: &[(&str, &[u8])]) {
+        let file = std::fs::File::create(path).expect("create zip file");
+        let mut zip = zip::ZipWriter::new(file);
+        let options = zip::write::SimpleFileOptions::default();
+        for (name, data) in entries {
+            zip.start_file(*name, options).expect("start zip entry");
+            zip.write_all(data).expect("write zip entry");
+        }
+        zip.finish().expect("finish zip");
+    }
+
+    #[test]
+    fn extract_zip_bounded_writes_entries_and_enforces_cap() {
+        let dir = std::env::temp_dir().join(format!("dex_zip_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let cancel = AtomicBool::new(false);
+
+        let zip_path = dir.join("model.zip");
+        write_zip(&zip_path, &[("am/model.bin", b"payload")]);
+        let out = dir.join("out");
+        extract_zip_bounded(&zip_path, &out, 1024, &cancel).expect("extraction must succeed");
+        assert_eq!(
+            std::fs::read(out.join("am").join("model.bin")).expect("extracted file"),
+            b"payload"
+        );
+
+        // A zip bomb (entry larger than the cap) is rejected and leaves no
+        // half-extracted file behind.
+        let big_zip = dir.join("big.zip");
+        write_zip(&big_zip, &[("am/big.bin", &vec![0u8; 4096][..])]);
+        let out2 = dir.join("out2");
+        let err = extract_zip_bounded(&big_zip, &out2, 128, &cancel)
+            .expect_err("oversized entry must be rejected");
+        assert!(err.contains("cap"), "unexpected error: {err}");
+        assert!(!out2.join("am").join("big.bin").exists());
+
+        // A cancelled download stops the extraction and cleans up.
+        let zip3 = dir.join("cancel.zip");
+        write_zip(&zip3, &[("am/one.bin", b"data")]);
+        let out3 = dir.join("out3");
+        let cancelled = AtomicBool::new(true);
+        let err = extract_zip_bounded(&zip3, &out3, 1024, &cancelled)
+            .expect_err("cancelled extraction must fail");
+        assert!(err.contains("cancelled"), "unexpected error: {err}");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn download_cap_scales_with_catalog_size() {
