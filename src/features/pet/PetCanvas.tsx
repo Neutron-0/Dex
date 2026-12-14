@@ -71,6 +71,17 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   const [recentlyCancelled, setRecentlyCancelled] = useState<boolean>(false);
   const [executingSecs, setExecutingSecs] = useState<number>(0);
   const bootDismissedRef = useRef(false);
+  // Fallback: if neither load nor error fires (stalled asset), do not
+  // leave the boot stand-in up forever.
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      if (!bootDismissedRef.current) {
+        bootDismissedRef.current = true;
+        dismissPetBootSurface();
+      }
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, []);
   const prevExecStatusRef = useRef(execStatus);
 
   // Brief post-execution beats so carrying/sweeping clips actually appear:
@@ -208,6 +219,16 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
     }
   };
 
+  // If the first GIF fails to load (404/corrupt asset), onLoad never
+  // fires and the boot stand-in would double-render forever. Dismiss on
+  // error too — a broken frame beats a permanent ghost pet.
+  const handleImgError = () => {
+    if (!bootDismissedRef.current) {
+      bootDismissedRef.current = true;
+      dismissPetBootSurface();
+    }
+  };
+
   return (
     <div
       onClick={interactive ? interact : undefined}
@@ -221,6 +242,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
         width={size}
         height={size}
         onLoad={handleImgLoad}
+        onError={handleImgError}
         className={`drop-shadow-lg pointer-events-none ${dragging ? '!drop-shadow-none' : ''}`}
         style={{
           width: size,

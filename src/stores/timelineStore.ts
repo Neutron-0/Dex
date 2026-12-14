@@ -59,30 +59,37 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
       if (existingIndex >= 0) {
         const updated = [...state.activities];
         updated[existingIndex] = activity;
+        updated.sort((a, b) => (b.timestamp_ms ?? 0) - (a.timestamp_ms ?? 0));
         return { activities: updated };
       }
-      // New item (newest first, bound to 200 items in memory)
+      // New item (newest first, bound to 200 items in memory). Re-sort by
+      // timestamp so an in-place update with a newer timestamp doesn't
+      // keep its stale position.
       return {
-        activities: [activity, ...state.activities].slice(0, 200),
+        activities: [activity, ...state.activities]
+          .sort((a, b) => (b.timestamp_ms ?? 0) - (a.timestamp_ms ?? 0))
+          .slice(0, 200),
       };
     });
   },
 
   clearTimeline: async () => {
     // Invalidate any in-flight snapshot fetch first, so its merge cannot
-    // resurrect the just-cleared items.
+    // resurrect the just-cleared items. The stale fetch returns without
+    // clearing isLoading, so the clearers must clear it themselves or
+    // the refresh button stays disabled forever.
     ++snapshotSeq;
     try {
       await safeInvoke('clear_timeline');
-      set({ activities: [] });
+      set({ activities: [], isLoading: false });
     } catch (err: unknown) {
-      set({ error: String(err) });
+      set({ error: String(err), isLoading: false });
     }
   },
 
   clearLocal: () => {
     ++snapshotSeq;
-    set({ activities: [], error: null });
+    set({ activities: [], error: null, isLoading: false });
   },
 }));
 

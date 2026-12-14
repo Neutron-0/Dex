@@ -15,14 +15,22 @@ import {
 import type { AgentState, AgentType } from '../../types/agents';
 
 export const AgentMonitorView: React.FC = () => {
-  const { sessions, installations, isLoading, error, fetchSessions, fetchInstallations } =
-    useAgentStore();
+  const {
+    sessions,
+    installations,
+    isLoading,
+    sessionsError,
+    installationsError,
+    fetchSessions,
+    fetchInstallations,
+  } = useAgentStore();
 
   useEffect(() => {
     void fetchSessions();
     void fetchInstallations();
     const interval = setInterval(() => {
       void fetchSessions();
+      void fetchInstallations();
     }, 3000);
     return () => clearInterval(interval);
   }, [fetchSessions, fetchInstallations]);
@@ -117,9 +125,14 @@ export const AgentMonitorView: React.FC = () => {
 
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-6 space-y-6">
-        {error && (
+        {sessionsError && (
           <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
-            {error}
+            Session refresh failed: {sessionsError}
+          </div>
+        )}
+        {installationsError && (
+          <div className="p-4 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+            Installation detection failed (badges below may be stale): {installationsError}
           </div>
         )}
 

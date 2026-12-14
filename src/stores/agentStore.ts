@@ -8,7 +8,10 @@ interface AgentStoreState {
   sessions: AgentSession[];
   installations: AgentInstallation[];
   isLoading: boolean;
-  error: string | null;
+  /** Per-action errors: a sessions success must not erase an installations
+   * failure (stale "Installed" badges presented as current). */
+  sessionsError: string | null;
+  installationsError: string | null;
 
   // Actions
   fetchSessions: () => Promise<void>;
@@ -22,7 +25,8 @@ export const useAgentStore = create<AgentStoreState>((set) => ({
   sessions: [],
   installations: [],
   isLoading: false,
-  error: null,
+  sessionsError: null,
+  installationsError: null,
 
   fetchSessions: async () => {
     const seq = ++sessionsSeq;
@@ -30,10 +34,10 @@ export const useAgentStore = create<AgentStoreState>((set) => ({
       set({ isLoading: true });
       const sessions = await safeInvoke<AgentSession[]>('get_agent_sessions');
       if (seq !== sessionsSeq) return;
-      set({ sessions, isLoading: false, error: null });
+      set({ sessions, isLoading: false, sessionsError: null });
     } catch (err: unknown) {
       if (seq !== sessionsSeq) return;
-      set({ error: String(err), isLoading: false });
+      set({ sessionsError: String(err), isLoading: false });
     }
   },
 
@@ -42,13 +46,12 @@ export const useAgentStore = create<AgentStoreState>((set) => ({
     try {
       const installations = await safeInvoke<AgentInstallation[]>('detect_agent_installations');
       if (seq !== installationsSeq) return;
-      // A successful scan clears the previous failure banner.
-      set({ installations, error: null });
+      set({ installations, installationsError: null });
     } catch (err: unknown) {
       if (seq !== installationsSeq) return;
       // Surface the failure: the old code only logged it, so a stale
       // "Installed" list was presented as current.
-      set({ error: String(err) });
+      set({ installationsError: String(err) });
     }
   },
 }));

@@ -8,7 +8,8 @@ export type ActivityStatus =
   | 'completed'
   | 'failed'
   | 'waiting_approval'
-  | 'cancelled';
+  | 'cancelled'
+  | 'idle';
 
 export type ActivitySource = 'dex_execution' | 'dex_voice' | 'system';
 

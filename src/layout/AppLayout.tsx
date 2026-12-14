@@ -29,22 +29,31 @@ const ViewLoadingFallback: React.FC = () => (
 export const AppLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
   const [splitView, setSplitView] = useState<boolean>(true);
-  const {
-    currentExecution,
-    status,
-    isExecuting,
-    error: executionError,
-    pauseExecution,
-    resumeExecution,
-    cancelExecution,
-  } = useExecutionStore();
+  // Per-field selectors: subscribing to the whole store rerendered the
+  // entire layout (incl. the workspace) on every execution-store tick.
+  const status = useExecutionStore((s) => s.status);
+  const isExecuting = useExecutionStore((s) => s.isExecuting);
+  const executionError = useExecutionStore((s) => s.error);
+  const pauseExecution = useExecutionStore((s) => s.pauseExecution);
+  const resumeExecution = useExecutionStore((s) => s.resumeExecution);
+  const cancelExecution = useExecutionStore((s) => s.cancelExecution);
+  const currentGoal = useExecutionStore((s) => s.currentExecution?.goal);
   const approvalOpen = useChatStore((s) => s.approvalDialog?.isOpen ?? false);
   const { status: onboardingStatus, error: onboardingError, fetchStatus: refetchOnboarding } =
     useOnboardingStore();
   useEffect(() => {
+    // Whitelist nav targets: IPC/DOM payloads are cast to TabType without
+    // validation, and an unknown string silently fell through to the
+    // Settings view.
+    const TAB_NAMES: TabType[] = [
+      'chat', 'graph', 'skills', 'timeline', 'history', 'agents',
+      'context', 'models', 'memory', 'settings', 'diagnostics',
+    ];
+    const isTab = (v: unknown): v is TabType =>
+      typeof v === 'string' && (TAB_NAMES as string[]).includes(v);
     const handleNavigate = (e: Event) => {
       const customEvent = e as CustomEvent<TabType>;
-      if (customEvent.detail) {
+      if (isTab(customEvent.detail)) {
         setActiveTab(customEvent.detail);
       }
     };
@@ -54,8 +63,8 @@ export const AppLayout: React.FC = () => {
     let cancelled = false;
     void import('../services/tauriBridge')
       .then(({ safeListen }) =>
-        safeListen<TabType>('dex:navigate-tab', (ev) => {
-          if (ev.payload) {
+        safeListen<unknown>('dex:navigate-tab', (ev) => {
+          if (isTab(ev.payload)) {
             setActiveTab(ev.payload);
           }
         }).then((fn) => {
@@ -123,7 +132,7 @@ export const AppLayout: React.FC = () => {
             </span>
 
             {/* Active Execution Banner */}
-            {currentExecution && (
+            {currentGoal && (
               <div className="flex items-center gap-2.5 px-2.5 py-1 rounded-full bg-[#181926] border border-[#2b2d42] text-[11px] max-w-md truncate">
                 {status === 'executing' || status === 'planning' ? (
                   <Loader2 className="w-3 h-3 text-violet-400 animate-spin shrink-0" />
@@ -135,7 +144,7 @@ export const AppLayout: React.FC = () => {
                   <Sparkles className="w-3 h-3 text-violet-400 shrink-0" />
                 )}
                 <span className="text-gray-400 truncate">
-                  <strong className="text-gray-200">{currentExecution.goal}</strong>
+                  <strong className="text-gray-200">{currentGoal}</strong>
                 </span>
                 <span className="text-[10px] text-violet-300 font-mono uppercase shrink-0">
                   [{status}]

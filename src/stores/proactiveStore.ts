@@ -8,7 +8,22 @@ import type { PetPresenceState, ProactiveSuggestion } from '../types/proactive';
 // dismissed/accepted ids so a poll issued before the dismiss landed
 // cannot resurrect the suggestion.
 let suggestionsSeq = 0;
+// Pet-state sequence shared by the push listener and fetch/mood/bubble
+// writes: a fetch issued before a push event must not land over it.
+let petStateSeq = 0;
 const dismissedSuggestionIds = new Set<string>();
+
+function tombstone(id: string) {
+  dismissedSuggestionIds.add(id);
+  // Bound tombstone growth (successful dismissals are retained for the
+  // session by design): FIFO-evict beyond the cap.
+  const MAX_TOMBSTONES = 500;
+  while (dismissedSuggestionIds.size > MAX_TOMBSTONES) {
+    const oldest = dismissedSuggestionIds.values().next().value;
+    if (oldest === undefined) break;
+    dismissedSuggestionIds.delete(oldest);
+  }
+}
 
 interface ProactiveStoreState {
   suggestions: ProactiveSuggestion[];
@@ -28,6 +43,7 @@ interface ProactiveStoreState {
 export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
   // Listen for pet state IPC updates from backend
   void listenOwned<PetPresenceState>('proactive-store:pet-state', 'pet:state', (event) => {
+    petStateSeq += 1;
     set({ petState: event.payload });
   });
 
@@ -67,12 +83,15 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
     },
 
     fetchPetState: async () => {
+      const seq = ++petStateSeq;
       try {
         const petState = await safeInvoke<PetPresenceState>('get_pet_state');
+        if (seq !== petStateSeq) return;
         if (petState) {
           set({ petState, error: null });
         }
       } catch (err: unknown) {
+        if (seq !== petStateSeq) return;
         set({ error: String(err) });
       }
     },
@@ -80,7 +99,7 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
     dismissSuggestion: async (suggestionId: string) => {
       // Tombstone first: an in-flight poll that returns after this point
       // must not resurrect the dismissed suggestion.
-      dismissedSuggestionIds.add(suggestionId);
+      tombstone(suggestionId);
       try {
         await safeInvoke('dismiss_suggestion', { suggestionId });
         set((state) => ({
@@ -110,22 +129,28 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
     },
 
     setPetMood: async (mood: string) => {
+      const seq = ++petStateSeq;
       try {
         await safeInvoke('set_pet_mood', { mood });
+        if (seq !== petStateSeq) return;
         set((state) => ({ petState: { ...state.petState, mood }, error: null }));
       } catch (err: unknown) {
+        if (seq !== petStateSeq) return;
         set({ error: String(err) });
       }
     },
 
     setPetSpeechBubble: async (bubble?: string) => {
+      const seq = ++petStateSeq;
       try {
         await safeInvoke('set_pet_speech_bubble', { bubble: bubble || null });
+        if (seq !== petStateSeq) return;
         set((state) => ({
           petState: { ...state.petState, speech_bubble: bubble },
           error: null,
         }));
       } catch (err: unknown) {
+        if (seq !== petStateSeq) return;
         set({ error: String(err) });
       }
     },

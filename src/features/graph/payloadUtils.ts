@@ -63,7 +63,8 @@ export function formatPayloadPreview(payload: unknown, maxChars = 4000): string 
     text = payload;
   } else {
     try {
-      text = JSON.stringify(payload, null, 2);
+      // JSON.stringify(undefined) returns undefined (not a string).
+      text = JSON.stringify(payload, null, 2) ?? String(payload);
     } catch {
       text = String(payload);
     }

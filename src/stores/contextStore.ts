@@ -42,6 +42,9 @@ export const useContextStore = create<ContextStoreState>((set) => ({
     set({ isLoading: true, error: null });
     try {
       await safeInvoke('invalidate_context');
+      // A newer fetch superseded us during the invalidate await: don't
+      // spend a second capture (and don't land stale state).
+      if (seq !== snapshotSeq) return;
       const snapshot = await safeInvoke<ContextSnapshot>('get_context_snapshot', { purpose: 'diagnostics' });
       if (seq !== snapshotSeq) return;
       set({ snapshot, isLoading: false });

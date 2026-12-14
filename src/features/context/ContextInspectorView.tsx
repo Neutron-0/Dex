@@ -103,9 +103,18 @@ export const ContextInspectorView: React.FC = () => {
               <AppWindow className="w-4 h-4 text-cyan-400" />
               <span>Active Foreground Window</span>
             </div>
-            <span className="text-[10px] px-2 py-0.5 rounded-md bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 flex items-center gap-1">
+            <span
+              className={`text-[10px] px-2 py-0.5 rounded-md border flex items-center gap-1 ${
+                contextError
+                  ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                  : 'bg-cyan-500/15 text-cyan-300 border-cyan-500/30'
+              }`}
+              title={snapshot?.captured_at_utc ? `Captured ${snapshot.captured_at_utc}` : undefined}
+            >
               <Clock className="w-3 h-3" />
-              TTL: {snapshot?.ttl_seconds || 5}s
+              {contextError && snapshot
+                ? `Stale — captured ${new Date(snapshot.captured_at_utc).toLocaleTimeString()}`
+                : `TTL: ${snapshot?.ttl_seconds || 5}s`}
             </span>
           </div>
 

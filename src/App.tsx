@@ -71,6 +71,7 @@ export const App: React.FC = () => {
           // Default to the dashboard, never the widget: a detection failure
           // previously left the main window permanently showing the pet.
           setWindowLabel('main');
+          dismissPetBootSurface();
         }
       } else {
         const params = new URLSearchParams(window.location.search);

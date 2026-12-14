@@ -7,7 +7,8 @@ import { useExecutionStore } from '../../stores/executionStore';
 import type { SuggestionSource, SuggestionUrgency } from '../../types/proactive';
 
 export const ProactiveSuggestionsFeed: React.FC = () => {
-  const { suggestions, fetchSuggestions, dismissSuggestion, acceptSuggestion } = useProactiveStore();
+  const { suggestions, error, fetchSuggestions, dismissSuggestion, acceptSuggestion } =
+    useProactiveStore();
   const { startExecution, isExecuting } = useExecutionStore();
 
   useEffect(() => {
@@ -18,7 +19,7 @@ export const ProactiveSuggestionsFeed: React.FC = () => {
     return () => clearInterval(interval);
   }, [fetchSuggestions]);
 
-  if (suggestions.length === 0) return null;
+  if (suggestions.length === 0 && !error) return null;
 
   const handleAccept = async (id: string) => {
     // The suggestion is dismissed only AFTER the run starts: dismissing
@@ -74,6 +75,11 @@ export const ProactiveSuggestionsFeed: React.FC = () => {
 
   return (
     <div className="p-3 space-y-2">
+      {error && (
+        <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-[11px]">
+          Suggestion action failed: {error}
+        </div>
+      )}
       {suggestions.map((suggestion) => (
         <div
           key={suggestion.id}

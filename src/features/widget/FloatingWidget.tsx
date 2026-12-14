@@ -117,6 +117,9 @@ export const FloatingWidget: React.FC = () => {
     execStatus === 'verifying';
 
   useEffect(() => {
+    // Voice errors own the bubble while present (this effect is declared
+    // later and would otherwise overwrite them in the same commit).
+    if (voiceError) return;
     if (execStatus === 'waiting_approval') {
       setBubbleText('Approval required — click to open Dex');
       setShowBubble(true);
@@ -132,8 +135,17 @@ export const FloatingWidget: React.FC = () => {
     } else if (execStatus === 'failed') {
       setBubbleText('Task encountered an error');
       setShowBubble(true);
+      // Auto-hide: a permanent error bubble outlived its run.
+      const timer = setTimeout(() => setShowBubble(false), 4000);
+      return () => clearTimeout(timer);
+    } else if (execStatus === 'cancelled') {
+      // Clear any stuck "Working:…" bubble from the cancelled run.
+      setShowBubble(false);
+    } else if (execStatus === 'completed') {
+      const timer = setTimeout(() => setShowBubble(false), 8000);
+      return () => clearTimeout(timer);
     }
-  }, [execStatus, currentExecution?.goal]);
+  }, [execStatus, currentExecution?.goal, voiceError]);
 
   useEffect(() => {
     if (isTauri()) return; // Native Tauri uses cpal / Vosk / Whisper pipeline
@@ -324,6 +336,12 @@ export const FloatingWidget: React.FC = () => {
   // Sleep physics: when the cat falls asleep it settles onto the taskbar
   // (bottom of the work area) instead of floating mid-screen.
   const sleepDockedRef = React.useRef(false);
+  // Live mirror of petShownState for async callbacks (sleep-dock geometry
+  // fetch must abort if the pet woke while the IPC was in flight).
+  const petShownStateRef = React.useRef(petShownState);
+  React.useEffect(() => {
+    petShownStateRef.current = petShownState;
+  }, [petShownState]);
   useEffect(() => {
     if (petShownState !== 'sleeping') {
       sleepDockedRef.current = false;
@@ -335,9 +353,11 @@ export const FloatingWidget: React.FC = () => {
     void (async () => {
       const g = await fetchGeometry();
       if (!g) return;
-      // The user grabbed the pet (or it woke) while geometry was in
-      // flight: don't yank the window to the taskbar under their cursor.
+      // The user grabbed the pet (or it woke by mood — no drag involved)
+      // while geometry was in flight: don't yank the window to the
+      // taskbar under their cursor / while awake.
       if (dragGenRef.current !== genAtStart) return;
+      if (petShownStateRef.current !== 'sleeping') return;
       try {
         const win = getCurrentWebviewWindow();
         const x = Math.min(Math.max(g.x, g.work_x), g.work_x + g.work_w - g.width);

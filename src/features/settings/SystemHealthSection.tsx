@@ -81,17 +81,28 @@ export const SystemHealthSection: React.FC = () => {
   const [progress, setProgress] = useState<UpdateProgress | null>(null);
   const [dataMessage, setDataMessage] = useState('');
 
+  const [preflightError, setPreflightError] = useState('');
+  const preflightSeqRef = React.useRef(0);
+
   const runPreflight = useCallback(async () => {
+    const seq = ++preflightSeqRef.current;
     setLoading(true);
+    setPreflightError('');
     try {
-      setReport(await tauriService.runPreflight());
+      const next = await tauriService.runPreflight();
+      if (seq !== preflightSeqRef.current) return;
+      setReport(next);
     } catch (err) {
+      if (seq !== preflightSeqRef.current) return;
       // Drop the previous report: a failed recheck left the stale "Ready"
-      // summary on screen as if it were current.
+      // summary on screen as if it were current. Reported in its own
+      // state, not under the updater heading.
       setReport(null);
-      setUpdateError(String(err));
+      setPreflightError(String(err));
     } finally {
-      setLoading(false);
+      if (seq === preflightSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
@@ -116,18 +127,37 @@ export const SystemHealthSection: React.FC = () => {
     }
   };
 
+  // Synchronous in-flight guard: the Install button disables only once
+  // progress is set (first plugin event), so a rapid double-click could
+  // start two concurrent installs on the same handle.
+  const installingRef = React.useRef(false);
+
   const onInstall = async () => {
-    if (!update) return;
+    if (!update || installingRef.current) return;
+    installingRef.current = true;
     setUpdateError('');
+    setProgress({ downloaded: 0, phase: 'downloading' });
     try {
       await installUpdate(update, setProgress);
-      await relaunchApp();
     } catch (err) {
       setUpdateError(String(err));
       // Clear progress so Install is re-enabled for a retry; previously a
       // failed download left progress non-null and the button permanently
       // disabled with no way to retry or re-check.
       setProgress(null);
+      installingRef.current = false;
+      return;
+    }
+    // Installed. Relaunch is a SEPARATE step: if it fails, the update is
+    // already on disk — say so and keep the done state instead of
+    // reporting an install failure and re-enabling a reinstall.
+    try {
+      await relaunchApp();
+    } catch (err) {
+      setUpdateError(
+        `Update installed, but automatic restart failed (${String(err)}). Restart Dex manually to finish updating.`
+      );
+      setUpdate(null);
     }
   };
 
@@ -149,6 +179,10 @@ export const SystemHealthSection: React.FC = () => {
           Re-check
         </button>
       </div>
+
+      {preflightError && (
+        <p className="text-[11px] text-rose-300 break-words">Preflight check failed: {preflightError}</p>
+      )}
 
       {report && (
         <div className="space-y-2">
@@ -273,6 +307,10 @@ export const SystemHealthSection: React.FC = () => {
                     : 'History deleted. A running execution was left untouched.'
                 );
               } catch (err) {
+                // A partial wipe may already have deleted backend data:
+                // clear the in-memory projections anyway (still refuses
+                // while an execution is live) so they cannot resurrect it.
+                clearProjectionsAfterDelete();
                 setDataMessage(String(err));
               }
             }}
@@ -294,6 +332,7 @@ export const SystemHealthSection: React.FC = () => {
                 clearProjectionsAfterDelete();
                 setDataMessage('All local data deleted. Restart Dex and complete onboarding again.');
               } catch (err) {
+                clearProjectionsAfterDelete();
                 setDataMessage(String(err));
               }
             }}

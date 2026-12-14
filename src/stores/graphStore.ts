@@ -228,7 +228,34 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
         break;
       }
 
-      case 'ToolCompleted':
+      case 'ToolCompleted': {
+        // Merge-only: ToolCompleted carries payload_ref/duration; the
+        // StepCompleted that follows carries neither and must not null
+        // them out (previously live nodes lost both until history reload).
+        const stepNodeId = `step-${payload.step_id}`;
+        set({
+          nodes: nodes.map((n) =>
+            n.id === stepNodeId
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    status: 'success',
+                    isActive: false,
+                    observationSummary: payload.observation_summary ?? n.data.observationSummary,
+                    payloadRef: payload.payload_ref ?? n.data.payloadRef,
+                    durationMs: payload.duration_ms ?? n.data.durationMs,
+                  },
+                }
+              : n
+          ),
+          edges: edges.map((e) =>
+            e.target === stepNodeId ? { ...e, animated: false } : e
+          ),
+        });
+        break;
+      }
+
       case 'StepCompleted': {
         const stepNodeId = `step-${payload.step_id}`;
         set({
@@ -240,8 +267,7 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
                     ...n.data,
                     status: 'success',
                     isActive: false,
-                    observationSummary: payload.observation_summary,
-                    durationMs: (payload as any).duration_ms || null,
+                    observationSummary: payload.observation_summary ?? n.data.observationSummary,
                   },
                 }
               : n
@@ -250,6 +276,57 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
             e.target === stepNodeId ? { ...e, animated: false } : e
           ),
         });
+        break;
+      }
+
+      case 'ApprovalRequested': {
+        // Parked step: waiting badge + stop edge animation (the plan
+        // sentinel step id has no node and is ignored by the map).
+        const stepNodeId = `step-${payload.step_id}`;
+        set({
+          nodes: nodes.map((n) =>
+            n.id === stepNodeId
+              ? { ...n, data: { ...n.data, status: 'waiting_approval' as const, isActive: false } }
+              : n
+          ),
+          edges: edges.map((e) =>
+            e.target === stepNodeId ? { ...e, animated: false } : e
+          ),
+        });
+        break;
+      }
+
+      case 'ApprovalResolved': {
+        const stepNodeId = `step-${payload.step_id}`;
+        set({
+          nodes: nodes.map((n) =>
+            n.id === stepNodeId
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    status: (payload.approved ? 'pending' : 'cancelled') as typeof n.data.status,
+                    isActive: false,
+                  },
+                }
+              : n
+          ),
+        });
+        break;
+      }
+
+      case 'ExecutionPaused': {
+        set({
+          nodes: nodes.map((n) => ({ ...n, data: { ...n.data, isActive: false } })),
+          edges: edges.map((e) => ({ ...e, animated: false })),
+        });
+        break;
+      }
+
+      case 'ExecutionResumed': {
+        // Active step re-marks itself executing via StepStarted; here we
+        // only clear the cancelled-by-pause visuals nothing set — edges
+        // stay unanimated until then.
         break;
       }
 

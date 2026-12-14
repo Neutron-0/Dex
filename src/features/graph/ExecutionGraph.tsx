@@ -16,6 +16,7 @@ import { Network } from 'lucide-react';
 
 export const ExecutionGraph: React.FC = () => {
   const { nodes, edges, onNodesChange, onEdgesChange } = useGraphStore();
+  const graphExecutionId = useGraphStore((s) => s.graphExecutionId);
 
   const nodeTypes: NodeTypes = useMemo(
     () => ({
@@ -39,6 +40,7 @@ export const ExecutionGraph: React.FC = () => {
       ) : null}
 
       <ReactFlow
+        key={graphExecutionId ?? 'none'}
         nodes={nodes}
         edges={edges}
         onNodesChange={onNodesChange}

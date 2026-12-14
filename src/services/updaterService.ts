@@ -88,6 +88,9 @@ export async function installUpdate(
     }
   });
 
+  // Installed: the pending handle is spent. Clear it so a retry path can
+  // never reinstall the same handle against an already-updated app.
+  delete (globalThis as unknown as { __dexUpdate?: PendingUpdate }).__dexUpdate;
   onProgress({ downloaded, total, phase: 'done' });
 }
 
