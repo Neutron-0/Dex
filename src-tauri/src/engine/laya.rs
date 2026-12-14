@@ -469,26 +469,16 @@ impl LayaEngine {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::{Read, Write};
     use std::net::TcpListener;
 
     fn spawn_mock_laya() -> u16 {
-        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let mut buf = [0u8; 8192];
-                let _ = stream.read(&mut buf);
-                let body = "{\"predictions\":{\"intent\":{\"selected_choice\":\"snap_window\",\"confidence\":0.99,\"probabilities\":{\"snap_window\":0.99},\"expected_score\":null,\"is_yes\":null}},\"latency_ms\":12.0}";
-                let resp = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-                    body.len(),
-                    body
-                );
-                let _ = stream.write_all(resp.as_bytes());
-            }
-        });
-        port
+        let body = "{\"predictions\":{\"intent\":{\"selected_choice\":\"snap_window\",\"confidence\":0.99,\"probabilities\":{\"snap_window\":0.99},\"expected_score\":null,\"is_yes\":null}},\"latency_ms\":12.0}";
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+            body.len(),
+            body
+        );
+        crate::utils::spawn_test_http_server(resp)
     }
 
     #[tokio::test]

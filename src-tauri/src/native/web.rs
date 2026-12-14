@@ -792,21 +792,10 @@ mod ssrf_guard_tests {
         check_host_resolves_public(&u).await.unwrap();
     }
 
-    /// One-shot loopback HTTP server returning a canned response.
-    fn spawn_one_shot_server(response: &'static str) -> u16 {
-        use std::io::{Read, Write};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            if let Ok((mut stream, _)) = listener.accept() {
-                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-                let mut buf = [0u8; 2048];
-                let _ = stream.read(&mut buf);
-                let _ = stream.write_all(response.as_bytes());
-                let _ = stream.flush();
-            }
-        });
-        port
+    /// Loopback HTTP server that serves the canned response to every
+    /// connection inside a bounded window (retry-safe).
+    fn spawn_one_shot_server(response: &str) -> u16 {
+        crate::utils::spawn_test_http_server(response.to_string())
     }
 
     #[tokio::test]

@@ -170,6 +170,40 @@ pub fn is_local_url(destination: &str) -> bool {
     )
 }
 
+/// Spawn a loopback HTTP server that serves `response` to every
+/// connection inside a bounded time window.
+///
+/// A single-accept server was flaky under load: a retried request (or a
+/// delayed accept) hit a closed port and failed an otherwise healthy test
+/// suite. This helper keeps serving until the window closes.
+#[cfg(test)]
+pub(crate) fn spawn_test_http_server(response: String) -> u16 {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind loopback listener");
+    let port = listener.local_addr().expect("listener local address").port();
+    std::thread::spawn(move || {
+        let _ = listener.set_nonblocking(true);
+        let deadline = std::time::Instant::now() + Duration::from_secs(30);
+        while std::time::Instant::now() < deadline {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    let _ = stream.set_nonblocking(false);
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                    let mut buf = [0u8; 8192];
+                    let _ = stream.read(&mut buf);
+                    let _ = stream.write_all(response.as_bytes());
+                    let _ = stream.flush();
+                }
+                Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    port
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
