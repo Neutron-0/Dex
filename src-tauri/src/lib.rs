@@ -586,6 +586,14 @@ pub fn run() {
             commands::skills::learn_new_skill,
             commands::skills::self_engineer_skill,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Dex application");
+        .build(tauri::generate_context!())
+        .expect("error while building Dex application")
+        .run(|app_handle, event| {
+            if let tauri::RunEvent::Exit = event {
+                // Timeline writes are debounced; flush the pending entries so
+                // the last minutes of activity survive the shutdown.
+                let timeline = app_handle.state::<Arc<TimelineStore>>();
+                timeline.flush();
+            }
+        });
 }

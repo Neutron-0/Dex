@@ -81,6 +81,22 @@ impl SkillManager {
         PathBuf::from("skills")
     }
 
+    /// Test-only constructor that isolates the catalog from the user's real
+    /// skills directory (tests must never wipe or rewrite live user data).
+    #[cfg(test)]
+    fn with_skills_dir(skills_dir: PathBuf) -> Self {
+        let _ = fs::create_dir_all(&skills_dir);
+        let _ = fs::create_dir_all(skills_dir.join("presets"));
+        let _ = fs::create_dir_all(skills_dir.join("custom"));
+
+        let mut mgr = Self {
+            skills: Arc::new(Mutex::new(Vec::new())),
+            skills_dir,
+        };
+        mgr.load_or_initialize();
+        mgr
+    }
+
     pub fn manifest_path(&self) -> PathBuf {
         self.skills_dir.join("skills.json")
     }
@@ -89,18 +105,79 @@ impl SkillManager {
     pub fn load_or_initialize(&mut self) {
         let manifest_file = self.manifest_path();
         if manifest_file.exists() {
-            if let Ok(content) = fs::read_to_string(&manifest_file) {
-                if let Ok(parsed) = serde_json::from_str::<SkillsManifest>(&content) {
-                    *self.skills.lock().unwrap_or_else(|e| e.into_inner()) = parsed.skills;
-                    self.ingest_catalog_skills();
-                    return;
-                }
+            match fs::read_to_string(&manifest_file) {
+                Ok(content) => match serde_json::from_str::<SkillsManifest>(&content) {
+                    Ok(parsed) => {
+                        let skills = Self::only_runnable(parsed.skills);
+                        *self.skills.lock().unwrap_or_else(|e| e.into_inner()) = skills;
+                        self.ingest_catalog_skills();
+                        return;
+                    }
+                    Err(parse_err) => {
+                        // Never silently overwrite a manifest we could not
+                        // parse: it may still hold recoverable skills. Keep a
+                        // timestamped copy before re-seeding the presets.
+                        let backup = self.skills_dir.join(format!(
+                            "skills.corrupt-{}.json",
+                            chrono::Utc::now().timestamp_millis()
+                        ));
+                        match fs::copy(&manifest_file, &backup) {
+                            Ok(_) => log::error!(
+                                target: "skills",
+                                "skills manifest is corrupt ({parse_err}); preserved a copy at {}",
+                                backup.display()
+                            ),
+                            Err(e) => log::error!(
+                                target: "skills",
+                                "skills manifest is corrupt ({parse_err}) and could not be backed up: {e}"
+                            ),
+                        }
+                    }
+                },
+                Err(e) => log::error!(target: "skills", "failed to read skills manifest: {e}"),
             }
         }
 
         // Initialize presets on first run
         self.initialize_presets();
         self.ingest_catalog_skills();
+    }
+
+    /// Keep only skills whose script is actually on disk. A catalog entry
+    /// without a script can never run, and offering it is worse than hiding
+    /// it: the user would see a skill that always fails.
+    fn only_runnable(skills: Vec<SkillDefinition>) -> Vec<SkillDefinition> {
+        skills
+            .into_iter()
+            .filter(|s| {
+                let exists = Path::new(&s.script_path).exists();
+                if !exists {
+                    log::warn!(
+                        target: "skills",
+                        "skill '{}' has no script on disk and was hidden from the catalog: {}",
+                        s.id,
+                        s.script_path
+                    );
+                }
+                exists
+            })
+            .collect()
+    }
+
+    /// Write a preset script. Failures are reported instead of swallowed:
+    /// a preset whose script never landed must not be registered.
+    fn write_preset_script(path: &Path, contents: &str) -> bool {
+        match fs::write(path, contents) {
+            Ok(()) => true,
+            Err(e) => {
+                log::error!(
+                    target: "skills",
+                    "failed to write preset script {}: {e}",
+                    path.display()
+                );
+                false
+            }
+        }
     }
 
     /// Seed essential Windows automation scripts directly into skills/presets
@@ -112,7 +189,7 @@ impl SkillManager {
 
         // 1. Lock PC
         let lock_script = presets_dir.join("lock_pc.ps1");
-        let _ = fs::write(&lock_script, "rundll32.exe user32.dll,LockWorkStation\nWrite-Output \"Workstation locked.\"\n");
+        let _ = Self::write_preset_script(&lock_script, "rundll32.exe user32.dll,LockWorkStation\nWrite-Output \"Workstation locked.\"\n");
         presets.push(SkillDefinition {
             id: "lock_pc".to_string(),
             name: "Lock PC".to_string(),
@@ -135,7 +212,7 @@ impl SkillManager {
 
         // 2. Sleep PC
         let sleep_script = presets_dir.join("sleep_pc.ps1");
-        let _ = fs::write(
+        let _ = Self::write_preset_script(
             &sleep_script,
             "Add-Type -Assembly System.Windows.Forms\n[System.Windows.Forms.Application]::SetSuspendState([System.Windows.Forms.PowerState]::Suspend, $false, $false)\n",
         );
@@ -161,7 +238,7 @@ impl SkillManager {
 
         // 3. Mute Volume
         let mute_script = presets_dir.join("mute_volume.ps1");
-        let _ = fs::write(
+        let _ = Self::write_preset_script(
             &mute_script,
             "$w = New-Object -ComObject WScript.Shell\n$w.SendKeys([char]173)\nWrite-Output \"Audio muted/unmuted.\"\n",
         );
@@ -187,7 +264,7 @@ impl SkillManager {
 
         // 4. Volume Up
         let vol_up_script = presets_dir.join("volume_up.ps1");
-        let _ = fs::write(
+        let _ = Self::write_preset_script(
             &vol_up_script,
             "$w = New-Object -ComObject WScript.Shell\nfor ($i = 0; $i -lt 3; $i++) { $w.SendKeys([char]175) }\nWrite-Output \"Volume increased.\"\n",
         );
@@ -212,7 +289,7 @@ impl SkillManager {
 
         // 5. Volume Down
         let vol_down_script = presets_dir.join("volume_down.ps1");
-        let _ = fs::write(
+        let _ = Self::write_preset_script(
             &vol_down_script,
             "$w = New-Object -ComObject WScript.Shell\nfor ($i = 0; $i -lt 3; $i++) { $w.SendKeys([char]174) }\nWrite-Output \"Volume decreased.\"\n",
         );
@@ -237,7 +314,7 @@ impl SkillManager {
 
         // 6. Empty Recycle Bin
         let empty_bin_script = presets_dir.join("empty_recycle.ps1");
-        let _ = fs::write(
+        let _ = Self::write_preset_script(
             &empty_bin_script,
             "Clear-RecycleBin -Force -ErrorAction SilentlyContinue\nWrite-Output \"Recycle Bin emptied successfully.\"\n",
         );
@@ -262,7 +339,7 @@ impl SkillManager {
 
         // 7. Media Play / Pause
         let media_script = presets_dir.join("media_play_pause.ps1");
-        let _ = fs::write(
+        let _ = Self::write_preset_script(
             &media_script,
             "$w = New-Object -ComObject WScript.Shell\n$w.SendKeys([char]179)\nWrite-Output \"Media playback toggled.\"\n",
         );
@@ -288,7 +365,7 @@ impl SkillManager {
 
         // 8. Screenshot Tool
         let screenshot_script = presets_dir.join("screenshot.ps1");
-        let _ = fs::write(
+        let _ = Self::write_preset_script(
             &screenshot_script,
             "Start-Process \"ms-screenclip:\" -ErrorAction SilentlyContinue\nWrite-Output \"Windows Snip tool launched.\"\n",
         );
@@ -311,6 +388,11 @@ impl SkillManager {
             is_favorite: false,
         });
 
+        // A preset whose script could not be written must not be
+        // registered: it would sit in the catalog and fail on every
+        // invocation. Only publish the ones that landed on disk.
+        let presets = Self::only_runnable(presets);
+
         *self.skills.lock().unwrap_or_else(|e| e.into_inner()) = presets;
         if let Err(e) = self.save_manifest() {
             log::warn!(target: "skills", "failed to persist preset manifest: {e}");
@@ -323,8 +405,32 @@ impl SkillManager {
         };
         let json = serde_json::to_string_pretty(&manifest)
             .map_err(|e| format!("Failed to serialize skills manifest: {e}"))?;
-        fs::write(self.manifest_path(), json)
-            .map_err(|e| format!("Failed to write skills manifest: {e}"))?;
+        // Atomic replace: write a uniquely named temp file next to the
+        // manifest and rename it over the target. A crash, a full disk or
+        // an antivirus lock mid-write can then never leave a half-written
+        // manifest — which would wipe every learned skill on the next
+        // start (the parser rejects the partial file).
+        let target = self.manifest_path();
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let tmp = target.with_file_name(format!(
+            "{}.tmp-{}-{stamp}",
+            target
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or("skills.json"),
+            std::process::id()
+        ));
+        if let Err(e) = fs::write(&tmp, json) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Failed to write skills manifest: {e}"));
+        }
+        if let Err(e) = fs::rename(&tmp, &target) {
+            let _ = fs::remove_file(&tmp);
+            return Err(format!("Failed to replace skills manifest: {e}"));
+        }
         Ok(())
     }
 
@@ -491,13 +597,90 @@ impl SkillManager {
         for skill in guard.iter() {
             for trigger in &skill.triggers {
                 let t = trigger.to_lowercase();
-                if q == t || q.starts_with(&format!("{t} ")) || q.ends_with(&format!(" {t}")) || q.contains(&t) {
+                // Word-boundary matching only: a plain substring test makes
+                // "I am asleep" match the "sleep" preset, and that preset
+                // suspends the machine.
+                if q == t
+                    || q.starts_with(&format!("{t} "))
+                    || q.ends_with(&format!(" {t}"))
+                    || Self::contains_phrase(&q, &t)
+                {
                     return Some(skill.clone());
                 }
             }
         }
 
         None
+    }
+
+    /// True when `needle` occurs in `haystack` on word boundaries only.
+    fn contains_phrase(haystack: &str, needle: &str) -> bool {
+        if needle.is_empty() {
+            return false;
+        }
+        let mut start = 0usize;
+        while let Some(idx) = haystack[start..].find(needle) {
+            let begin = start + idx;
+            let end = begin + needle.len();
+            let left_ok = haystack[..begin]
+                .chars()
+                .next_back()
+                .is_none_or(|c| !c.is_alphanumeric());
+            let right_ok = haystack[end..]
+                .chars()
+                .next()
+                .is_none_or(|c| !c.is_alphanumeric());
+            if left_ok && right_ok {
+                return true;
+            }
+            start = begin + 1;
+            if start >= haystack.len() {
+                break;
+            }
+        }
+        false
+    }
+
+    /// Remove a skill from the catalog and persist the change.
+    pub fn unregister_skill(&self, skill_id: &str) -> Result<(), String> {
+        {
+            let mut guard = self.skills.lock().unwrap_or_else(|e| e.into_inner());
+            guard.retain(|s| s.id != skill_id);
+        }
+        self.save_manifest()
+    }
+
+    /// Drop every user-learned skill (and its script) from the catalog.
+    ///
+    /// Used by the "delete everything" privacy wipe: learned skills are
+    /// user-authored code plus the intent text that produced it, so they
+    /// must not survive a full wipe. Presets and bundled catalog skills are
+    /// app content and are re-seeded on the next start.
+    pub fn purge_user_skills(&self) -> Result<(), String> {
+        {
+            let mut guard = self.skills.lock().unwrap_or_else(|e| e.into_inner());
+            guard.retain(|s| s.created_by == "preset" || s.created_by == "system");
+        }
+        let custom_dir = self.skills_dir.join("custom");
+        if let Ok(entries) = fs::read_dir(&custom_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    if let Err(e) = fs::remove_file(&path) {
+                        log::error!(
+                            target: "skills",
+                            "failed to delete learned skill script {}: {e}",
+                            path.display()
+                        );
+                        return Err(format!(
+                            "Failed to delete learned skill script {}: {e}",
+                            path.display()
+                        ));
+                    }
+                }
+            }
+        }
+        self.save_manifest()
     }
 
     /// Ultra-fast native execution of a skill script (<20ms) across PowerShell, Node.js, Python, Cmd, or Markdown workflows
@@ -800,29 +983,82 @@ impl SkillManager {
             "self_engineered",
         )?;
 
-        let test_res = self.execute_skill(&learned.id, None).await?;
+        // A failed test must not leave a broken skill registered: the user
+        // would see it in the catalog and every later run would fail too.
+        let test_res = match self.execute_skill(&learned.id, None).await {
+            Ok(res) => res,
+            Err(e) => {
+                self.unregister_skill(&learned.id)?;
+                return Err(format!("Self-engineered skill failed to run: {e}"));
+            }
+        };
 
         // Step 3: Self-Healing / Auto-debugging loop if test failed
         if !test_res.success {
             let error_details = if !test_res.stderr.is_empty() {
-                &test_res.stderr
+                test_res.stderr.clone()
             } else {
-                &test_res.stdout
+                test_res.stdout.clone()
             };
 
             // Call repair_skill_script
-            if let Ok(repaired_code) = llm.repair_skill_script(&script_code, error_details).await {
-                Self::validate_script_safety(&repaired_code)?;
-                script_code = repaired_code;
-                learned = self.learn_new_skill(
-                    &test_name,
-                    &format!("Self-engineered and auto-healed skill to {}", intent),
-                    learned.triggers.clone(),
-                    &script_code,
-                    "self_engineered",
-                )?;
-                // Re-test repaired version
-                let _ = self.execute_skill(&learned.id, None).await;
+            let repaired = match llm.repair_skill_script(&script_code, &error_details).await {
+                Ok(code) => match Self::validate_script_safety(&code) {
+                    Ok(()) => Ok(code),
+                    Err(e) => Err(e),
+                },
+                Err(e) => Err(e),
+            };
+
+            match repaired {
+                Ok(repaired_code) => {
+                    script_code = repaired_code;
+                    let learned_id = learned.id.clone();
+                    let triggers = learned.triggers.clone();
+                    learned = match self
+                        .learn_new_skill(
+                            &test_name,
+                            &format!("Self-engineered and auto-healed skill to {}", intent),
+                            triggers,
+                            &script_code,
+                            "self_engineered",
+                        ) {
+                        Ok(skill) => skill,
+                        Err(e) => {
+                            let _ = self.unregister_skill(&learned_id);
+                            return Err(e);
+                        }
+                    };
+                    // Re-test the repaired version and report the truth:
+                    // the old code discarded this result and returned Ok
+                    // even when the repaired script still failed.
+                    match self.execute_skill(&learned.id, None).await {
+                        Ok(res) if res.success => return Ok(learned),
+                        Ok(res) => {
+                            let detail = if !res.stderr.is_empty() {
+                                res.stderr.clone()
+                            } else {
+                                res.stdout.clone()
+                            };
+                            let _ = self.unregister_skill(&learned.id);
+                            return Err(format!(
+                                "Self-engineered skill still failed after auto-repair: {detail}"
+                            ));
+                        }
+                        Err(e) => {
+                            let _ = self.unregister_skill(&learned.id);
+                            return Err(format!(
+                                "Self-engineered skill could not be re-run after auto-repair: {e}"
+                            ));
+                        }
+                    }
+                }
+                Err(e) => {
+                    let _ = self.unregister_skill(&learned.id);
+                    return Err(format!(
+                        "Self-engineered skill failed and could not be auto-repaired ({e}); original error: {error_details}"
+                    ));
+                }
             }
         }
 
@@ -972,6 +1208,102 @@ mod tests {
             )
             .expect_err("destructive learned skill must be rejected");
         assert!(err.contains("destructive"), "unexpected error: {err}");
+    }
+
+    #[test]
+    fn registered_presets_always_have_a_script_on_disk() {
+        // A preset whose script failed to write must never be published:
+        // the catalog would offer a skill that can only ever fail.
+        let mgr = SkillManager::new();
+        for skill in mgr.list_skills() {
+            if skill.created_by == "preset" {
+                assert!(
+                    Path::new(&skill.script_path).exists(),
+                    "preset '{}' is registered but its script is missing: {}",
+                    skill.id,
+                    skill.script_path
+                );
+            }
+        }
+    }
+
+    /// Isolated scratch directory for tests that mutate the catalog.
+    fn scratch_dir(label: &str) -> PathBuf {
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        std::env::temp_dir().join(format!(
+            "dex-skills-test-{label}-{}-{stamp}",
+            std::process::id()
+        ))
+    }
+
+    #[test]
+    fn manifest_write_is_atomic_and_leaves_no_temp_files() {
+        let dir = scratch_dir("manifest");
+        let mgr = SkillManager::with_skills_dir(dir.clone());
+        mgr.save_manifest().expect("manifest save should succeed");
+
+        let manifest = mgr.manifest_path();
+        let content = fs::read_to_string(&manifest).expect("manifest should exist");
+        let parsed: SkillsManifest =
+            serde_json::from_str(&content).expect("manifest should be valid JSON");
+        assert_eq!(parsed.skills.len(), mgr.list_skills().len());
+
+        // No half-written temp file may survive a successful save.
+        let leftovers: Vec<String> = fs::read_dir(&mgr.skills_dir)
+            .map(|entries| {
+                entries
+                    .flatten()
+                    .map(|e| e.file_name().to_string_lossy().to_string())
+                    .filter(|n| n.starts_with("skills.json.tmp"))
+                    .collect()
+            })
+            .unwrap_or_default();
+        assert!(leftovers.is_empty(), "temp files left behind: {leftovers:?}");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn skill_matching_respects_word_boundaries() {
+        // "asleep" must not fire the "sleep" preset: a substring match
+        // would suspend the machine from an unrelated sentence.
+        assert!(!SkillManager::contains_phrase("i am asleep", "sleep"));
+        assert!(!SkillManager::contains_phrase("sleepy", "sleep"));
+        assert!(SkillManager::contains_phrase("please sleep now", "sleep"));
+        assert!(SkillManager::contains_phrase("sleep", "sleep"));
+        assert!(SkillManager::contains_phrase("dex sleep mode", "sleep mode"));
+    }
+
+    #[test]
+    fn purge_user_skills_drops_learned_entries_but_keeps_presets() {
+        let dir = scratch_dir("purge");
+        let mgr = SkillManager::with_skills_dir(dir.clone());
+        let learned = mgr
+            .learn_new_skill(
+                "Purge Me Skill",
+                "test",
+                vec!["purge me skill".to_string()],
+                "Write-Output 'ok'",
+                "user",
+            )
+            .expect("learning a safe skill should succeed");
+        assert!(mgr.get_skill(&learned.id).is_some());
+
+        mgr.purge_user_skills().expect("purge should succeed");
+
+        assert!(
+            mgr.get_skill(&learned.id).is_none(),
+            "learned skill survived the purge"
+        );
+        assert!(
+            mgr.get_skill("lock_pc").is_some(),
+            "preset skills must survive the purge"
+        );
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }
 

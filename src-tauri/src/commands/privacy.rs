@@ -187,6 +187,31 @@ pub async fn export_user_data(destination: Option<String>) -> Result<String, Str
             }
         }
     }
+    // Learned skills are user data too: the manifest carries the user's
+    // intents and the custom folder carries the scripts they produced.
+    let skills_dir = crate::skills::SkillManager::resolve_skills_dir();
+    let manifest = skills_dir.join("skills.json");
+    if manifest.exists() {
+        if let Err(e) = std::fs::copy(&manifest, dir.join("skills.json")) {
+            copy_failures.push(format!("skills.json: {e}"));
+        }
+    }
+    let custom_dir = skills_dir.join("custom");
+    if custom_dir.is_dir() {
+        let scripts_dir = dir.join("skills");
+        if let Err(e) = std::fs::create_dir_all(&scripts_dir) {
+            copy_failures.push(format!("skills/: {e}"));
+        } else if let Ok(entries) = std::fs::read_dir(&custom_dir) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.is_file() {
+                    if let Err(e) = std::fs::copy(&path, scripts_dir.join(entry.file_name())) {
+                        copy_failures.push(format!("skills/{}: {e}", entry.file_name().to_string_lossy()));
+                    }
+                }
+            }
+        }
+    }
 
     let readme = "Dex data export\n\
 ================\n\n\
@@ -197,7 +222,9 @@ language_profile.json dictation formatting preferences (if present).\n\
 privacy.json    privacy policy (if present).\n\
 timeline.json   recent activity timeline (if present).\n\
 personalization.json personalization profile (if present).\n\
-memory.json     semantic-memory JSON mirror (if present).\n\n\
+memory.json     semantic-memory JSON mirror (if present).\n\
+skills.json     learned-skill catalog (if present).\n\
+skills/         scripts of the learned skills (if present).\n\n\
 This folder is a user-readable export, not a restorable backup of secrets.\n";
     std::fs::write(dir.join("README.txt"), readme).map_err(|e| e.to_string())?;
 
@@ -243,6 +270,7 @@ pub async fn delete_user_data(
     timeline: State<'_, Arc<crate::activity::TimelineStore>>,
     voice: State<'_, crate::commands::voice::VoicePipelineHandle>,
     personalization: State<'_, Arc<crate::personalization::PersonalizationManager>>,
+    skills: State<'_, crate::commands::skills::SkillManagerHandle>,
 ) -> Result<(), String> {
     let db = crate::storage::Database::shared()
         .ok_or_else(|| "Local database is not available".to_string())?;
@@ -292,6 +320,12 @@ pub async fn delete_user_data(
     }
     if include_settings {
         remove_file_if_present(&data_dir.join("privacy.json"), &mut failures);
+        // Learned skills are user-authored code plus the intent text that
+        // produced it. A "delete everything" wipe that left them behind
+        // would resurrect the user's private automations on the next start.
+        if let Err(e) = skills.0.purge_user_skills() {
+            failures.push(format!("learned skills: {e}"));
+        }
         // Settings dual-write to a confy file; load_settings falls back to
         // it when the DB kv row is gone, so a full wipe must remove it too
         // or every preference (incl. encrypted keys) resurrects.

@@ -94,6 +94,20 @@ impl TimelineStore {
         }
     }
 
+    /// Persist the current snapshot right away.
+    ///
+    /// Writes are debounced (at most once every 5 s), so a shutdown would
+    /// otherwise drop the last few entries: the in-memory timeline dies with
+    /// the process while the file on disk stays stale.
+    pub fn flush(&self) {
+        if let Ok(guard) = self.items.read() {
+            let now = chrono::Utc::now().timestamp_millis() as u64;
+            self.last_saved_ms.store(now, Ordering::Relaxed);
+            self.pending_count.store(0, Ordering::Relaxed);
+            self.save_snapshot_locked(&guard);
+        }
+    }
+
     fn save_snapshot_locked(&self, items: &VecDeque<ActivityItem>) {
         if let Some(ref path) = self.storage_path {
             if let Some(parent) = path.parent() {
