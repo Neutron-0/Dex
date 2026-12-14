@@ -1,7 +1,7 @@
 # DEX — IPC Command Reference & Event Stream Catalog
 
 > **Specification**: Revision 4.0 (Authoritative Release)  
-> **Total Registered Commands**: 95 Commands (complete catalog in §2 — every registered command is listed)  
+> **Total Registered Commands**: 82 Commands (complete catalog in §2 — every registered command is listed)  
 > **Real-Time Event Streams**: 11 Streams  
 > **Status**: `v0.3.0 Release`
 
@@ -32,7 +32,7 @@ sequenceDiagram
 
 ---
 
-## 2. Core Command Catalog (95 registered)
+## 2. Core Command Catalog (82 registered)
 
 ### Subsystem 1: Execution Engine (9 Commands)
 | Command Name | Arguments | Return Type | Description |
@@ -61,39 +61,30 @@ sequenceDiagram
 | `remember_memory` | `key: String, value: String` | `Result<(), String>` | Stores a semantic key/value fact in the local memory store. |
 | `forget_memory` | `key: String` | `Result<(), String>` | Deletes a stored memory by key. |
 
-### Subsystem 4: Settings & Provider Diagnostics (5 Commands)
+### Subsystem 4: Settings & Provider Diagnostics (4 Commands)
 | Command Name | Arguments | Return Type | Description |
 |---|---|---|---|
 | `get_app_settings` | *None* | `Result<AppSettings, String>` | Loads the AI provider and audio configuration. |
 | `save_app_settings` | `settings: AppSettings` | `Result<(), String>` | Persists the AI provider and audio settings; persistence failures are surfaced. |
 | `test_llm_connection` | `settings: Option<AppSettings>` | `Result<String, String>` | Runs a minimal completion against the configured provider and reports the outcome. |
 | `test_laya_connection` | `endpoint: Option<String>` | `Result<String, String>` | Probes the Laya decision endpoint and reports reachability. |
-| `evaluate_laya_decision` | `transcript: String, endpoint: Option<String>` | `Result<Value, String>` | Classifies a voice transcript with the Laya engine (intent, confidence, source). |
 
-### Subsystem 5: System Telemetry & Window Control (13 Commands)
+### Subsystem 5: System Telemetry & Window Control (7 Commands)
 | Command Name | Arguments | Return Type | Description |
 |---|---|---|---|
 | `get_system_stats` | *None* | `SystemStats` | Returns real-time CPU, RAM and battery metrics. |
 | `list_desktop_windows` | *None* | `Vec<WindowInfo>` | Enumerates visible top-level desktop windows. |
 | `show_main_window` | *None* | `Result<(), String>` | Shows and focuses the main Dex window. |
-| `hide_main_window` | *None* | `Result<(), String>` | Hides the main Dex window (the app keeps running in the tray). |
-| `toggle_main_window` | *None* | `Result<bool, String>` | Toggles the main window and reports its new visibility. |
-| `show_pet_window` | *None* | `Result<(), String>` | Shows the companion pet window. |
 | `hide_pet_window` | *None* | `Result<(), String>` | Hides the companion pet window. |
-| `toggle_pet_window` | *None* | `Result<bool, String>` | Toggles the companion pet window and reports its new visibility. |
-| `get_pet_window_info` | *None* | `Result<PetWindowInfo, String>` | Returns the pet window position, size and visibility. |
-| `save_pet_window_position` | `x: i32, y: i32` | `Result<(), String>` | Persists the pet window position (clamped to the monitor work area). |
 | `pet_drag_start` | *None* | `Result<(), String>` | Marks the start of a pet drag so the window stops following the pointer. |
 | `pet_drag_end` | *None* | `()` | Ends a pet drag and persists the final position. |
 | `pet_window_geometry` | *None* | `Result<PetGeometry, String>` | Returns the pet window geometry used by the frontend for drag clamping. |
 
-### Subsystem 6: Voice, Smart Dictation & Native TTS (16 Commands)
+### Subsystem 6: Voice, Smart Dictation & Native TTS (14 Commands)
 | Command Name | Arguments | Return Type | Description |
 |---|---|---|---|
 | `start_dictation` | `mode: String` | `Result<String, String>` | Starts a smart dictation session ("toggle" or "push_to_talk"). |
 | `start_assistant` | `mode: String` | `Result<String, String>` | Starts a voice assistant session for speech command execution. |
-| `start_continuous_listening` | `session_type: Option<String>` | `Result<String, String>` | Begins hands-free continuous voice listening. |
-| `stop_continuous_listening` | *None* | `Result<Option<String>, String>` | Halts continuous voice listening. |
 | `stop_dictation` | *None* | `Result<Option<String>, String>` | Ends dictation recording and performs the text injection. |
 | `cancel_dictation` | *None* | `Result<(), String>` | Cancels audio capture without injecting transcribed text. |
 | `get_voice_state` | *None* | `Result<VoiceState, String>` | Returns the current VAD and audio capture pipeline status. |
@@ -121,14 +112,12 @@ sequenceDiagram
 | `get_agent_sessions` | *None* | `Result<Vec<AgentSession>, String>` | Returns the live status and activity of Cursor and Claude Code. |
 | `detect_agent_installations` | *None* | `Result<Vec<AgentInstallation>, String>` | Inspects the system for installed external coding agent CLI tools. |
 
-### Subsystem 9: Privacy & Data Portability (7 Commands)
+### Subsystem 9: Privacy & Data Portability (5 Commands)
 | Command Name | Arguments | Return Type | Description |
 |---|---|---|---|
 | `get_privacy_policy` | *None* | `Result<PrivacyPolicy, String>` | Queries the active privacy permissions and the local-only mode flag. |
 | `update_privacy_policy` | `policy: PrivacyPolicy` | `Result<(), String>` | Updates the PrivacyGate policy and persists it. |
-| `check_signal_access` | `signal: SignalType, purpose: PurposeTag, fields: Option<Vec<String>>` | `Result<bool, String>` | Validates a signal permission under the active privacy gate. |
 | `resolve_feature_flags` | `flags: FeatureFlags` | `Result<ResolvedCapabilities, String>` | Evaluates the effective feature capabilities. |
-| `validate_egress_payload` | `payload: String, destination: String` | `Result<String, String>` | Inspects the payload for secrets and enforces the local-only egress rule. |
 | `export_user_data` | `destination: Option<String>` | `Result<String, String>` | Writes a redacted, human-readable export folder and returns its path. |
 | `delete_user_data` | `include_settings: bool` | `Result<(), String>` | Deletes local history, memory, dictionary, timeline and (optionally) settings and learned skills; partial failures are reported. |
 
@@ -152,11 +141,10 @@ sequenceDiagram
 | `update_personalization_profile` | `profile: PersonalizationProfile` | `Result<(), String>` | Persists the updated personalization profile. |
 | `set_app_style_mapping` | `process_name: String, dev_case_mode: String` | `Result<(), String>` | Sets the dictation formatting rule for a specific application. |
 
-### Subsystem 12: Local Model Management (9 Commands)
+### Subsystem 12: Local Model Management (8 Commands)
 | Command Name | Arguments | Return Type | Description |
 |---|---|---|---|
 | `list_models` | *None* | `Result<Vec<ModelSpec>, String>` | Returns the catalog of models with download and installation status. |
-| `get_model_status` | `model_id: String` | `Result<ModelSpec, String>` | Returns the catalog entry and installation status of a model. |
 | `set_active_model` | `model_id: String` | `Result<(), String>` | Switches the active ASR inference model. |
 | `warmup_model` | `model_id: String` | `Result<String, String>` | Pre-validates the model weights on disk for a fast startup. |
 | `download_model` | `model_id: String` | `Result<(), String>` | Streams the model download and extracts the archive. |
@@ -175,11 +163,10 @@ sequenceDiagram
 | `set_pet_mood` | `mood: String` | `Result<(), String>` | Updates the pet expression (idle, working, happy, error). |
 | `set_pet_speech_bubble` | `bubble: Option<String>` | `Result<(), String>` | Sets or clears the contextual pet speech bubble. |
 
-### Subsystem 14: Self-Engineering Skills (6 Commands)
+### Subsystem 14: Self-Engineering Skills (5 Commands)
 | Command Name | Arguments | Return Type | Description |
 |---|---|---|---|
 | `list_skills` | *None* | `Result<Vec<SkillDefinition>, String>` | Lists the skill catalog (presets, bundled catalog skills and learned skills). |
-| `get_skill` | `skill_id: String` | `Result<Option<SkillDefinition>, String>` | Returns one skill definition by id. |
 | `read_skill_code` | `skill_id: String` | `Result<String, String>` | Returns the script source of a skill for inspection (8 MiB cap). |
 | `execute_skill` | `skill_id: String, extra_args: Option<String>` | `Result<SkillExecutionResult, String>` | Executes a registered skill script (bounded to 30 s, output capped). |
 | `learn_new_skill` | `name: String, description: String, triggers: Vec<String>, script_code: String` | `Result<SkillDefinition, String>` | Registers a user-authored skill after the destructive-pattern safety check. |

@@ -61,7 +61,7 @@
 - [14. Ambient Intelligence & Living Character](#14-ambient-intelligence--living-character)
 - [15. Neural TTS & Voice Readout](#15-neural-tts--voice-readout)
 - [16. Frontend Architecture & Reactive Projections](#16-frontend-architecture--reactive-projections)
-- [17. IPC Layer — 95 Commands & 11 Event Streams](#17-ipc-layer--95-commands--11-event-streams)
+- [17. IPC Layer — 82 Commands & 11 Event Streams](#17-ipc-layer--95-commands--11-event-streams)
 - [18. Storage Architecture](#18-storage-architecture)
 - [19. Security & Privacy Architecture](#19-security--privacy-architecture)
 - [20. Concurrency Model & Threading](#20-concurrency-model--threading)
@@ -102,7 +102,7 @@ graph LR
         WR["Web Research<br/><i>Deep Research</i>"]
     end
 
-    subgraph IPC ["Tauri IPC — 95 Commands · 11 Event Streams"]
+    subgraph IPC ["Tauri IPC — 82 Commands · 11 Event Streams"]
         Events["execution:event<br/>voice:event<br/>activity:event<br/>pet:state<br/>hotkey:trigger<br/>proactive:suggestions<br/>attention:decision<br/>models:download_progress<br/>overlay:badges<br/>overlay:highlight<br/>overlay:point"]
     end
 
@@ -218,7 +218,7 @@ graph TB
     end
 
     subgraph TauriIPC ["Tauri IPC Bridge"]
-        Cmds["95 Typed Commands"]
+        Cmds["82 Typed Commands"]
         Evts["11 Event Streams"]
     end
 
@@ -1181,9 +1181,9 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 
 ---
 
-## 17. IPC Layer — 95 Commands & 11 Event Streams
+## 17. IPC Layer — 82 Commands & 11 Event Streams
 
-### Command Catalog (95 Commands across 14 Modules)
+### Command Catalog (82 Commands across 14 Modules)
 
 #### Execution Engine (9)
 | Command | Signature |
@@ -1212,39 +1212,30 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 | `remember_memory` | `(key: String, value: String) → Result<(), String>` |
 | `forget_memory` | `(key: String) → Result<(), String>` |
 
-#### Settings & Provider Diagnostics (5)
+#### Settings & Provider Diagnostics (4)
 | Command | Signature |
 |:---|:---|
 | `get_app_settings` | `() → Result<AppSettings, String>` |
 | `save_app_settings` | `(settings: AppSettings) → Result<(), String>` |
 | `test_llm_connection` | `(settings: Option<AppSettings>) → Result<String, String>` |
 | `test_laya_connection` | `(endpoint: Option<String>) → Result<String, String>` |
-| `evaluate_laya_decision` | `(transcript: String, endpoint: Option<String>) → Result<Value, String>` |
 
-#### System Telemetry & Window Control (13)
+#### System Telemetry & Window Control (7)
 | Command | Signature |
 |:---|:---|
 | `get_system_stats` | `() → SystemStats` |
 | `list_desktop_windows` | `() → Vec<WindowInfo>` |
 | `show_main_window` | `() → Result<(), String>` |
-| `hide_main_window` | `() → Result<(), String>` |
-| `toggle_main_window` | `() → Result<bool, String>` |
-| `show_pet_window` | `() → Result<(), String>` |
 | `hide_pet_window` | `() → Result<(), String>` |
-| `toggle_pet_window` | `() → Result<bool, String>` |
-| `get_pet_window_info` | `() → Result<PetWindowInfo, String>` |
-| `save_pet_window_position` | `(x: i32, y: i32) → Result<(), String>` |
 | `pet_drag_start` | `() → Result<(), String>` |
 | `pet_drag_end` | `() → ()` |
 | `pet_window_geometry` | `() → Result<PetGeometry, String>` |
 
-#### Voice, Smart Dictation & Native TTS (16)
+#### Voice, Smart Dictation & Native TTS (14)
 | Command | Signature |
 |:---|:---|
 | `start_dictation` | `(mode: String) → Result<String, String>` |
 | `start_assistant` | `(mode: String) → Result<String, String>` |
-| `start_continuous_listening` | `(session_type: Option<String>) → Result<String, String>` |
-| `stop_continuous_listening` | `() → Result<Option<String>, String>` |
 | `stop_dictation` | `() → Result<Option<String>, String>` |
 | `cancel_dictation` | `() → Result<(), String>` |
 | `get_voice_state` | `() → Result<VoiceState, String>` |
@@ -1272,14 +1263,12 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 | `get_agent_sessions` | `() → Result<Vec<AgentSession>, String>` |
 | `detect_agent_installations` | `() → Result<Vec<AgentInstallation>, String>` |
 
-#### Privacy & Data Portability (7)
+#### Privacy & Data Portability (5)
 | Command | Signature |
 |:---|:---|
 | `get_privacy_policy` | `() → Result<PrivacyPolicy, String>` |
 | `update_privacy_policy` | `(policy: PrivacyPolicy) → Result<(), String>` |
-| `check_signal_access` | `(signal: SignalType, purpose: PurposeTag, fields: Option<Vec<String>>) → Result<bool, String>` |
 | `resolve_feature_flags` | `(flags: FeatureFlags) → Result<ResolvedCapabilities, String>` |
-| `validate_egress_payload` | `(payload: String, destination: String) → Result<String, String>` |
 | `export_user_data` | `(destination: Option<String>) → Result<String, String>` |
 | `delete_user_data` | `(include_settings: bool) → Result<(), String>` |
 
@@ -1303,11 +1292,10 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 | `update_personalization_profile` | `(profile: PersonalizationProfile) → Result<(), String>` |
 | `set_app_style_mapping` | `(process_name: String, dev_case_mode: String) → Result<(), String>` |
 
-#### Local Model Management (9)
+#### Local Model Management (8)
 | Command | Signature |
 |:---|:---|
 | `list_models` | `() → Result<Vec<ModelSpec>, String>` |
-| `get_model_status` | `(model_id: String) → Result<ModelSpec, String>` |
 | `set_active_model` | `(model_id: String) → Result<(), String>` |
 | `warmup_model` | `(model_id: String) → Result<String, String>` |
 | `download_model` | `(model_id: String) → Result<(), String>` |
@@ -1326,11 +1314,10 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 | `set_pet_mood` | `(mood: String) → Result<(), String>` |
 | `set_pet_speech_bubble` | `(bubble: Option<String>) → Result<(), String>` |
 
-#### Self-Engineering Skills (6)
+#### Self-Engineering Skills (5)
 | Command | Signature |
 |:---|:---|
 | `list_skills` | `() → Result<Vec<SkillDefinition>, String>` |
-| `get_skill` | `(skill_id: String) → Result<Option<SkillDefinition>, String>` |
 | `read_skill_code` | `(skill_id: String) → Result<String, String>` |
 | `execute_skill` | `(skill_id: String, extra_args: Option<String>) → Result<SkillExecutionResult, String>` |
 | `learn_new_skill` | `(name: String, description: String, triggers: Vec<String>, script_code: String) → Result<SkillDefinition, String>` |
@@ -1667,7 +1654,7 @@ Dex/
 │   │   ├── 📁 tools/              # 49 Tool implementations, Registry
 │   │   ├── 📁 skills/             # ★ NEW — SkillManager, presets, self-engineering
 │   │   ├── 📁 native/             # Win32, Web research, Overlay events, Local bridge
-│   │   ├── 📁 commands/           # 95 IPC command handlers (16 modules)
+│   │   ├── 📁 commands/           # 82 IPC command handlers (16 modules)
 │   │   ├── 📁 activity/           # Bus, Normalizer, Deduplicator, Timeline
 │   │   ├── 📁 agents/             # Cursor + Claude monitoring
 │   │   ├── 📁 attention/          # Policy, Diagnostics
@@ -1680,7 +1667,7 @@ Dex/
 │   │   ├── 📁 onboarding/         # OnboardingManager, diagnostics
 │   │   ├── 📁 personalization/    # Per-app casing
 │   │   └── 📁 terminal/           # ConPTY multiplexer
-│   └── 📁 tests/                   # 24 integration test files · 304 tests total
+│   └── 📁 tests/                   # 24 integration test files · 305 tests total
 │
 ├── 📁 models/                       # Local ASR models (gitignored)
 ├── 📁 scripts/                      # 7 build & codegen scripts
@@ -1728,18 +1715,18 @@ npm run dev
 
 ```powershell
 cd src-tauri
-cargo test --jobs 2     # All 304 tests (164 unit + 140 integration)
+cargo test --jobs 2     # All 305 tests (165 unit + 140 integration)
 cargo check             # Zero compiler warnings
 cd ..
 npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (304 Tests across 25 Suites)
+### Test Suite Breakdown (305 Tests across 25 Suites)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
-| `src-tauri/src/**` (lib unit tests) | 164 | Autonomy policy, workspace containment, SSRF guard, bridge token scopes, bridge HTTP framing/auth/deadlines, bounded directory listing & file search, sensitive-path policy, secret redaction (incl. Dex bridge tokens), payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, skill manifest atomicity, learned-skill purge, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, attention wire format, ConPTY caps |
+| `src-tauri/src/**` (lib unit tests) | 165 | Autonomy policy, workspace containment, SSRF guard, bridge token scopes, bridge HTTP framing/auth/deadlines, bounded directory listing & file search, sensitive-path policy, secret redaction (incl. Dex bridge tokens), payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, skill manifest atomicity, learned-skill purge, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, attention wire format, ConPTY caps |
 | `activity_tests` | 5 | Activity normalization, dedup, bounded timeline, attention modes |
 | `agent_tests` | 7 | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking |
 | `browser_bridge_tests` | 4 | Chrome native messaging, DOM lifecycle, tabs |
@@ -1765,7 +1752,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | `voice_tests` | 8 | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state (1 live-device test is `#[ignore]`d for headless CI) |
 | `wakeword_aec_tests` | 2 | AEC subtraction, wake word detection |
 
-Result on the current tree: **303 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
+Result on the current tree: **304 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
 
 ---
 
@@ -1832,7 +1819,7 @@ graph LR
 
 | Version | Date | Highlights |
 |:---|:---|:---|
-| **v0.3.0** | Current | Self-engineering skills engine (8 presets + custom), floating desktop widget (3-window architecture), multi-tier ASR (Groq Whisper → OpenAI → Vosk), 6 LLM providers (+ Grok/xAI, Gemini, DeepSeek), dual-model routing, neural TTS (Edge + Web Speech), autonomous web research, spoken hotkeys (scroll, hotkey injection), 304 tests across 25 suites, system tray with widget toggle |
+| **v0.3.0** | Current | Self-engineering skills engine (8 presets + custom), floating desktop widget (3-window architecture), multi-tier ASR (Groq Whisper → OpenAI → Vosk), 6 LLM providers (+ Grok/xAI, Gemini, DeepSeek), dual-model routing, neural TTS (Edge + Web Speech), autonomous web research, spoken hotkeys (scroll, hotkey injection), 305 tests across 25 suites, system tray with widget toggle |
 | **v0.2.0** | 2026-08-23 | Major architecture transformation: Tauri v2 + React 19 migration, ReAct execution engine, visual execution graph (React Flow + Dagre), unified Tool trait, typed IPC event bus, HTML5 Canvas Null Wisp |
 | **v0.1.3** | 2026-08-11 | Published to GitHub (Neutron-0/Dex) |
 | **v0.1.2** | 2026-08-11 | Null Wisp character with violet flame silhouette |
@@ -1855,7 +1842,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for full guidelines. Key architectural ru
 ### Quality Gates
 
 ```powershell
-cargo test          # All 304 tests must pass
+cargo test          # All 305 tests must pass
 cargo check         # Zero compiler warnings
 npm run build       # Clean TypeScript + Vite build
 scripts/check-secrets.ps1  # Zero credential leaks
@@ -1870,13 +1857,13 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture, topology, execution state machine (rev 5.0) |
 | [BACKEND.md](docs/BACKEND.md) | Rust backend, Tokio threading, SQLite schema, module layout |
 | [FRONTEND.md](docs/FRONTEND.md) | React 19 architecture, Zustand stores, Dagre layout, UI hierarchy |
-| [IPC.md](docs/IPC.md) | Full IPC catalog — 95 commands & 11 event streams |
+| [IPC.md](docs/IPC.md) | Full IPC catalog — 82 commands & 11 event streams |
 | [TOOLS.md](docs/TOOLS.md) | 49-tool catalog, Tool trait, approval gating |
 | [VOICE.md](docs/VOICE.md) | Audio pipeline, WASAPI, multi-tier ASR, smart formatting |
 | [EXPANSION_PLAN.md](docs/EXPANSION_PLAN.md) | v1.0 roadmap — 6 pillars, phased delivery |
 | [SECURITY.md](docs/SECURITY.md) | PrivacyGate, SecretRedactor, DataEgressPolicy |
 | [ACTIVITY.md](docs/ACTIVITY.md) | Activity bus, 3000ms dedup, 500-item timeline |
-| [STATUS.md](docs/STATUS.md) | 19 subsystems verified, 304 tests, 0 failures |
+| [STATUS.md](docs/STATUS.md) | 19 subsystems verified, 305 tests, 0 failures |
 | [BASELINE.md](docs/BASELINE.md) | Performance benchmarks across operational phases |
 | [AGENT_INTEGRATIONS.md](docs/AGENT_INTEGRATIONS.md) | Cursor & Claude Code non-invasive monitoring |
 | [ATTENTION.md](docs/ATTENTION.md) | Attention policy state machine (4 modes) |
@@ -1926,5 +1913,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 304 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 11 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 305 Tests · 19 Subsystems · 49 Tools · 82 IPC Commands · 11 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>

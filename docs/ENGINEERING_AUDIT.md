@@ -196,3 +196,38 @@ union gaps (`auto`, `continuous`).
   buttons/radio semantics for step cards, skill filters, onboarding
   providers and voice cards, `aria-label`s on icon controls, and input
   length bounds matching the backend caps.
+
+## Residual Disposition Round
+
+The prior round's known residuals were fixed or formally dispositioned:
+
+- **Self-engineered code no longer test-executes unseen.** Self-engineering
+  is now phase 1 only: generate, safety-validate, register. Execution is a
+  separate approval-gated `execute_skill` step whose dialog previews the
+  script (path, fingerprint, excerpt). Voice self-engineering likewise
+  registers without running.
+- **Tier 4 evasion surface reduced, not eliminated.** Matching now also
+  normalizes subexpression/grouping punctuation and `${IFS}` whitespace
+  idioms. Fully dynamic construction (variables assembled at runtime)
+  cannot be pattern-matched; the compensating control is that the literal
+  command text is what the Tier 3 approval dialog shows the user.
+- **Model downloads are checksum-pinned (TOFU).** The catalog carries no
+  hashes, so the first successful download's SHA-256 is pinned in the DB
+  and every later download must reproduce it or installation is refused
+  before extraction/swap. First-download trust rests on HTTPS + size cap.
+- **Dead IPC surface removed.** 13 registered commands with no frontend
+  caller (window toggles, continuous-listening forms, signal/egress
+  probes, `get_skill`, `get_model_status`, `evaluate_laya_decision`,
+  pet-position save) were unregistered along with their wrappers and
+  browser mocks: 95 -> 82 commands. Native implementations used by the
+  tray/pet subsystems are unchanged.
+- **Path TOCTOU closed for file I/O.** `read_file`/`write_file`/
+  `code_edit`/`apply_patch` now open through a handle and verify the
+  handle's final path against the policy-checked resolved path before
+  reading or writing a byte; a swapped symlink/junction is refused.
+  Residual same-user risk is limited to directory-level races during
+  parent creation, which cannot redirect the verified file itself.
+- **Fabricated telemetry removed.** CPU temperature reports `null` when
+  no sensor exists (no utilization-derived estimate presented as
+  measured), unknown processes report `unknown` (not `explorer.exe`),
+  and the VLM summary uses the real foreground window title.

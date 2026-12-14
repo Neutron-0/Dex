@@ -33,8 +33,8 @@ Notes:
   read the `FAILED` lines; never relax assertions to get green.
 
 Latest full run: **exit 0** (secret scan OK, build OK, frontend 22/22,
-clippy clean, Rust lib unit 164/164 + all 24 integration suites green —
-303 passed, 1 ignored in total).
+clippy clean, Rust lib unit 165/165 + all 24 integration suites green —
+304 passed, 1 ignored in total).
 
 ## Layer 2 — Live smoke tour: `scripts/smoke_cdp.mjs`
 

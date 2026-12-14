@@ -85,3 +85,6 @@ tokens (`goal` scope, `read` scope).
 | Verification checks obey the same policy | `VerificationSpec::FileExists` refuses protected paths and anything outside the authorized workspace instead of acting as a content oracle |
 | App launch is allowlist-based | Only friendly aliases the launcher maps (Spotify, Chrome, VS Code, ...) are Tier 1. Any explicit path, protocol, quoted/trailing-dot form, executable extension, or unlisted program is Tier 3 — enforced identically for `launch_app`, the `computer_use` `open_app` primitive, voice "open X", and bridge `/api/app` (friendly aliases only) |
 | Loopback fetch needs approval | `fetch_url` to loopback/private/link-local hosts or `.local`/`.lan`/`.internal` names is Tier 3; public URLs stay Tier 0 |
+| Handle-verified file I/O | Reads/writes open the file first and verify the handle's final path against the policy-checked resolved path before transferring bytes, so a symlink swapped after the check is refused |
+| Self-engineered skills never auto-run | Generation registers the skill without executing it; running it is a separate approval-gated step whose dialog previews the script, fingerprint and excerpt |
+| Model checksum pinning | First successful download's SHA-256 is pinned (TOFU); later downloads that don't reproduce it are refused before extraction/install |

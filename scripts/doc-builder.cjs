@@ -614,7 +614,7 @@ npm run dev
 
 ### Running the Test Suites
 \`\`\`powershell
-# Run all 304 Rust unit & integration tests (25 test suites)
+# Run all 305 Rust unit & integration tests (25 test suites)
 cd src-tauri
 cargo test
 
@@ -1489,7 +1489,7 @@ writeDoc('docs/VOICE.md', voiceDoc);
 const statusDoc = `# DEX — System Capabilities & Verification Status
 
 > **Release Version**: \`v0.3.0 Release\`  
-> **Rust Unit & Integration Tests**: 303 Passed, 0 Failed, 1 Ignored (304 defined across 25 Test Suites: lib unit tests + 24 integration files)  
+> **Rust Unit & Integration Tests**: 304 Passed, 0 Failed, 1 Ignored (305 defined across 25 Test Suites: lib unit tests + 24 integration files)  
 > **Frontend TypeScript**: Clean Build (0 Errors, Vite Production Bundle)  
 > **Security Audit**: 0 Secrets Leaked (\`check-secrets.ps1\` Passed)  
 
@@ -1522,7 +1522,7 @@ flowchart TD
 
 | Test Suite File | Tests | Status | Coverage Focus |
 |---|---|---|---|
-| \`src-tauri/src/**\` (lib unit tests) | 164 | ✅ Pass | Autonomy policy, workspace containment, SSRF guard, bridge token scopes, bridge HTTP framing/auth/deadlines, bounded directory listing & file search, sensitive-path policy, secret redaction (incl. Dex bridge tokens), payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, skill manifest atomicity, learned-skill purge, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, attention wire format, ConPTY caps. |
+| \`src-tauri/src/**\` (lib unit tests) | 165 | ✅ Pass | Autonomy policy, workspace containment, SSRF guard, bridge token scopes, bridge HTTP framing/auth/deadlines, bounded directory listing & file search, sensitive-path policy, secret redaction (incl. Dex bridge tokens), payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, skill manifest atomicity, learned-skill purge, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, attention wire format, ConPTY caps. |
 | \`tests/activity_tests.rs\` | 5 | ✅ Pass | Activity normalization, dedup, bounded timeline, attention modes. |
 | \`tests/agent_tests.rs\` | 7 | ✅ Pass | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking. |
 | \`tests/browser_bridge_tests.rs\` | 4 | ✅ Pass | Chrome native messaging, DOM lifecycle, tabs. |
@@ -1547,7 +1547,7 @@ flowchart TD
 | \`tests/voice_assistant_tests.rs\` | 14 | ✅ Pass | Deterministic routing, compound fallback, meta-questions, performance benchmark, model routing. |
 | \`tests/voice_tests.rs\` | 8 | ✅ Pass (1 ignored) | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state. |
 | \`tests/wakeword_aec_tests.rs\` | 2 | ✅ Pass | AEC subtraction, wake word detection. |
-| **Total** | **304** | **✅ 303 Passed / 1 Ignored** | **Repository-wide green baseline (25 test suites, 0 failures)** |
+| **Total** | **305** | **✅ 304 Passed / 1 Ignored** | **Repository-wide green baseline (25 test suites, 0 failures)** |
 `;
 
 writeDoc('docs/STATUS.md', statusDoc);
