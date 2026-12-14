@@ -551,6 +551,14 @@ impl SkillManager {
             });
         }
 
+        // Learned skills are user- or LLM-supplied code: re-check the
+        // script before every execution (it may have been edited after it
+        // was learned). Preset skills ship with the app and are trusted.
+        if skill.created_by != "preset" {
+            let code = fs::read_to_string(script_path).unwrap_or_default();
+            Self::validate_script_safety(&code)?;
+        }
+
         let mut cmd = match skill.script_type.as_str() {
             "javascript" => {
                 let mut c = Command::new("node");
@@ -575,12 +583,8 @@ impl SkillManager {
         };
 
         if let Some(args) = extra_args {
-            let trimmed = args.trim();
-            if !trimmed.is_empty() {
-                // Ensure no command chaining injection tokens when passing extra arguments
-                let sanitized = trimmed
-                    .replace([';', '&', '|'], " ")
-                    .replace('`', "");
+            let sanitized = Self::sanitize_extra_args(args);
+            if !sanitized.is_empty() {
                 cmd.arg(sanitized);
             }
         }
@@ -718,6 +722,10 @@ impl SkillManager {
                 script_code.len()
             ));
         }
+        // The same safety bar applies to every path that stores a skill
+        // script (IPC learn and self-engineering): a destructive script
+        // must never be registered, let alone executed.
+        Self::validate_script_safety(script_code)?;
         if triggers.len() > 32 {
             return Err(format!(
                 "Too many triggers ({} max 32)",
@@ -821,6 +829,25 @@ impl SkillManager {
         Ok(learned)
     }
 
+    /// Sanitize extra arguments handed to a skill process.
+    ///
+    /// The value is passed as one argv entry, but Windows only quotes an
+    /// argument when it contains a space — so `foo&calc` reaches
+    /// `cmd.exe /C` unquoted and is parsed as a command separator. Strip
+    /// every shell metacharacter instead of relying on the quoting.
+    fn sanitize_extra_args(args: &str) -> String {
+        args.trim()
+            .chars()
+            .map(|c| match c {
+                ';' | '&' | '|' | '<' | '>' | '^' | '`' | '%' | '!' | '(' | ')' | '"' | '\'' | '\n' | '\r' => ' ',
+                _ => c,
+            })
+            .collect::<String>()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+
     fn validate_script_safety(script_code: &str) -> Result<(), String> {
         let lower_code = script_code.to_lowercase();
         // Keep in sync with the autonomy Tier-4 destructive patterns
@@ -911,6 +938,40 @@ mod tests {
         )
         .is_ok());
         assert!(SkillManager::validate_script_safety("Write-Output 'hello'").is_ok());
+    }
+
+    #[test]
+    fn skill_extra_args_strip_shell_metacharacters() {
+        // `cmd.exe /C` re-parses metacharacters in an unquoted argument
+        // (Windows only quotes argv entries that contain a space), so a
+        // value like `x&calc` would otherwise run a second command.
+        let sanitized = SkillManager::sanitize_extra_args("x&calc");
+        assert!(!sanitized.contains('&'), "unexpected: {sanitized}");
+        assert_eq!(sanitized, "x calc");
+
+        assert_eq!(SkillManager::sanitize_extra_args("  plain args  "), "plain args");
+        assert_eq!(SkillManager::sanitize_extra_args("a|b;c>d<e"), "a b c d e");
+        assert_eq!(SkillManager::sanitize_extra_args("%PATH%"), "PATH");
+        assert_eq!(SkillManager::sanitize_extra_args(""), "");
+        assert_eq!(SkillManager::sanitize_extra_args("   "), "");
+    }
+
+    #[test]
+    fn learned_skills_are_rejected_when_destructive() {
+        // The IPC learn path must apply the same safety bar as the
+        // self-engineering path, otherwise a destructive script could be
+        // registered and executed directly.
+        let mgr = SkillManager::new();
+        let err = mgr
+            .learn_new_skill(
+                "Dangerous Skill",
+                "test",
+                vec!["dangerous skill".to_string()],
+                "Remove-Item -Recurse C:\\Users\\x\\data",
+                "user",
+            )
+            .expect_err("destructive learned skill must be rejected");
+        assert!(err.contains("destructive"), "unexpected error: {err}");
     }
 }
 
