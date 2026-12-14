@@ -1703,11 +1703,11 @@ npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (275 Tests across 25 Files)
+### Test Suite Breakdown (282 Tests across 25 Files)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
-| `src-tauri/src/**` (lib unit tests) | 136 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, dictionary bounds, CDP failure handling, registry approval floor, ConPTY caps |
+| `src-tauri/src/**` (lib unit tests) | 142 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, ConPTY caps |
 | `activity_tests` | 5 | Activity normalization, dedup, bounded timeline, attention modes |
 | `agent_tests` | 7 | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking |
 | `browser_bridge_tests` | 4 | Chrome native messaging, DOM lifecycle, tabs |
@@ -1716,7 +1716,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | `context_tests` | 8 | TTL cache, privacy gating, personalization, context-aware casing |
 | `developer_tools_tests` | 6 | Terminal exec, code edit, patch apply, git status |
 | `e2e_integration_tests` | 4 | Voice→activity→proactive pipeline, context casing, privacy lockdown, model switching |
-| `engine_tests` | 2 | Runtime execution, tool registry |
+| `engine_tests` | 3 | Runtime execution, tool registry, approval-gated dispatch refusal |
 | `laya_tests` | 5 | Laya intent/confidence routing |
 | `model_tests` | 5 | Model catalog, status, download, activation, warmup, continuous listening |
 | `pet_window_tests` | 2 | Pet topology clamp/reclamp after display changes |
@@ -1733,7 +1733,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | `voice_tests` | 8 | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state (1 live-device test is `#[ignore]`d for headless CI) |
 | `wakeword_aec_tests` | 2 | AEC subtraction, wake word detection |
 
-Result on the current tree: **274 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
+Result on the current tree: **281 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
 
 ---
 
@@ -1894,5 +1894,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 275 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 282 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>

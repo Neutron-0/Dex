@@ -1,7 +1,7 @@
 # DEX — System Capabilities & Verification Status
 
 > **Release Version**: `v0.3.0 Hands-Free Zero-Touch Computing Release`  
-> **Rust Unit & Integration Tests**: 274 Passed, 0 Failed, 1 Ignored (275 defined across 25 Test Suites: lib unit tests + 24 integration files)  
+> **Rust Unit & Integration Tests**: 281 Passed, 0 Failed, 1 Ignored (282 defined across 25 Test Suites: lib unit tests + 24 integration files)  
 > **Frontend TypeScript**: Clean Build (0 Errors, Vite Production Bundle)  
 > **Security Audit**: 0 Secrets Leaked (`check-secrets.ps1` Passed)  
 
@@ -38,7 +38,7 @@ flowchart TD
 
 | Test Suite File | Tests | Status | Coverage Focus |
 |---|---|---|---|
-| `src-tauri/src/**` (lib unit tests) | 136 | ✅ Pass | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, dictionary bounds, CDP failure handling, registry approval floor, ConPTY caps. |
+| `src-tauri/src/**` (lib unit tests) | 142 | ✅ Pass | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, ConPTY caps. |
 | `tests/activity_tests.rs` | 5 | ✅ Pass | Milestone normalization, rapid event deduplication, DND override. |
 | `tests/agent_tests.rs` | 7 | ✅ Pass | Cursor / Claude Code log tailers, confidence scoring, engine isolation. |
 | `tests/browser_bridge_tests.rs` | 4 | ✅ Pass | Chrome Native Messaging manifest, DOM tree inspection, tab lifecycle. |
@@ -47,7 +47,7 @@ flowchart TD
 | `tests/context_tests.rs` | 8 | ✅ Pass | Win32 foreground context, Git branch grounding, TTL cache eviction. |
 | `tests/developer_tools_tests.rs` | 6 | ✅ Pass | Code editing, apply patch, terminal execution, git status. |
 | `tests/e2e_integration_tests.rs` | 4 | ✅ Pass | End-to-end voice-to-activity, privacy lockdown, model warmup. |
-| `tests/engine_tests.rs` | 2 | ✅ Pass | ReAct execution runtime, plan generation, step dispatch. |
+| `tests/engine_tests.rs` | 3 | ✅ Pass | ReAct execution runtime, plan generation, step dispatch, approval-gated dispatch refusal. |
 | `tests/laya_tests.rs` | 5 | ✅ Pass | Laya decision engine intent/confidence routing. |
 | `tests/model_tests.rs` | 5 | ✅ Pass | Local model discovery, warmup validation, streaming download. |
 | `tests/pet_window_tests.rs` | 2 | ✅ Pass | Pet topology clamp/reclamp after display changes. |
@@ -63,4 +63,4 @@ flowchart TD
 | `tests/voice_assistant_tests.rs` | 14 | ✅ Pass | Deterministic router benchmark (<0.05ms), SOM numbers, window snapping, hardware controls. |
 | `tests/voice_tests.rs` | 8 | ✅ Pass (1 ignored) | WASAPI resampler, VAD levels, mock ASR benchmark, voice events. The live-device benchmark is `#[ignore]`d because it crashes headless CI runners. |
 | `tests/wakeword_aec_tests.rs` | 2 | ✅ Pass | Acoustic echo cancellation filter, wake word engine detection. |
-| **Total** | **275** | **✅ 274 Passed / 1 Ignored** | **Repository-wide green baseline (25 test suites, 0 failures)** |
+| **Total** | **282** | **✅ 281 Passed / 1 Ignored** | **Repository-wide green baseline (25 test suites, 0 failures)** |

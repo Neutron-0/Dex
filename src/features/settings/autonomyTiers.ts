@@ -14,17 +14,17 @@ export const AUTONOMY_TIER_OPTIONS: AutonomyTierOption[] = [
   {
     value: 'tier0',
     label: 'Observations only',
-    detail: 'Read-only inspection (windows, screenshots, UIA/DOM, stats). Every click, keystroke or file change asks first.',
+    detail: 'Read-only inspection (windows, screenshots, UIA/DOM, stats). Every click, keystroke, hotkey, app launch or file change asks first.',
   },
   {
     value: 'tier1',
     label: 'Reversible UI actions',
-    detail: 'Focus, clicks, typing, scrolling and hotkeys run without asking. File writes, builds and app launches ask first.',
+    detail: 'Focus, scroll, snap, tab switching, memory writes and friendly app launches run without asking. Clicks, typing, hotkeys, tab closing, terminal commands and file changes always ask first.',
   },
   {
     value: 'tier2',
     label: 'Workspace operations (default)',
-    detail: 'File edits/builds inside authorized workspaces also run without asking. Externally consequential actions (Tier 3) always ask; destructive Tier 4 stays blocked.',
+    detail: 'Adds workspace file operations inside authorized workspaces to the policy. File edits and code changes still ask once per step; externally consequential actions always ask, and destructive actions stay blocked.',
   },
 ];
 

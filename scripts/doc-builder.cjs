@@ -614,7 +614,7 @@ npm run dev
 
 ### Running the Test Suites
 \`\`\`powershell
-# Run all 275 Rust unit & integration tests (25 test suites)
+# Run all 282 Rust unit & integration tests (25 test suites)
 cd src-tauri
 cargo test
 
@@ -1489,7 +1489,7 @@ writeDoc('docs/VOICE.md', voiceDoc);
 const statusDoc = `# DEX — System Capabilities & Verification Status
 
 > **Release Version**: \`v0.3.0 Release\`  
-> **Rust Unit & Integration Tests**: 274 Passed, 0 Failed, 1 Ignored (275 defined across 25 Test Suites: lib unit tests + 24 integration files)  
+> **Rust Unit & Integration Tests**: 281 Passed, 0 Failed, 1 Ignored (282 defined across 25 Test Suites: lib unit tests + 24 integration files)  
 > **Frontend TypeScript**: Clean Build (0 Errors, Vite Production Bundle)  
 > **Security Audit**: 0 Secrets Leaked (\`check-secrets.ps1\` Passed)  
 
@@ -1522,7 +1522,7 @@ flowchart TD
 
 | Test Suite File | Tests | Status | Coverage Focus |
 |---|---|---|---|
-| \`src-tauri/src/**\` (lib unit tests) | 136 | ✅ Pass | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, dictionary bounds, CDP failure handling, registry approval floor, ConPTY caps. |
+| \`src-tauri/src/**\` (lib unit tests) | 142 | ✅ Pass | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, ConPTY caps. |
 | \`tests/activity_tests.rs\` | 5 | ✅ Pass | Activity normalization, dedup, bounded timeline, attention modes. |
 | \`tests/agent_tests.rs\` | 7 | ✅ Pass | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking. |
 | \`tests/browser_bridge_tests.rs\` | 4 | ✅ Pass | Chrome native messaging, DOM lifecycle, tabs. |
@@ -1531,7 +1531,7 @@ flowchart TD
 | \`tests/context_tests.rs\` | 8 | ✅ Pass | TTL cache, privacy gating, personalization, context-aware casing. |
 | \`tests/developer_tools_tests.rs\` | 6 | ✅ Pass | Terminal exec, code edit, patch apply, git status. |
 | \`tests/e2e_integration_tests.rs\` | 4 | ✅ Pass | Voice→activity→proactive pipeline, context casing, privacy lockdown, model switching. |
-| \`tests/engine_tests.rs\` | 2 | ✅ Pass | Runtime execution, tool registry. |
+| \`tests/engine_tests.rs\` | 3 | ✅ Pass | Runtime execution, tool registry, approval-gated dispatch refusal. |
 | \`tests/laya_tests.rs\` | 5 | ✅ Pass | Laya intent/confidence routing. |
 | \`tests/model_tests.rs\` | 5 | ✅ Pass | Model catalog, status, download, activation, warmup, continuous listening. |
 | \`tests/pet_window_tests.rs\` | 2 | ✅ Pass | Pet topology clamp/reclamp after display changes. |
@@ -1547,7 +1547,7 @@ flowchart TD
 | \`tests/voice_assistant_tests.rs\` | 14 | ✅ Pass | Deterministic routing, compound fallback, meta-questions, performance benchmark, model routing. |
 | \`tests/voice_tests.rs\` | 8 | ✅ Pass (1 ignored) | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state. |
 | \`tests/wakeword_aec_tests.rs\` | 2 | ✅ Pass | AEC subtraction, wake word detection. |
-| **Total** | **275** | **✅ 274 Passed / 1 Ignored** | **Repository-wide green baseline (25 test suites, 0 failures)** |
+| **Total** | **282** | **✅ 281 Passed / 1 Ignored** | **Repository-wide green baseline (25 test suites, 0 failures)** |
 `;
 
 writeDoc('docs/STATUS.md', statusDoc);
