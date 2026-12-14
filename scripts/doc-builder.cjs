@@ -614,7 +614,7 @@ npm run dev
 
 ### Running the Test Suites
 \`\`\`powershell
-# Run all 88 Rust unit & integration test suites
+# Run all 262 Rust unit & integration tests (25 test suites)
 cd src-tauri
 cargo test
 
@@ -1489,7 +1489,7 @@ writeDoc('docs/VOICE.md', voiceDoc);
 const statusDoc = `# DEX — System Capabilities & Verification Status
 
 > **Release Version**: \`v0.3.0 Release\`  
-> **Rust Unit & Integration Tests**: 88 Passed, 0 Failed, 0 Ignored (12 Test Suites)  
+> **Rust Unit & Integration Tests**: 261 Passed, 0 Failed, 1 Ignored (262 defined across 25 Test Suites: lib unit tests + 24 integration files)  
 > **Frontend TypeScript**: Clean Build (0 Errors, Vite Production Bundle)  
 > **Security Audit**: 0 Secrets Leaked (\`check-secrets.ps1\` Passed)  
 
@@ -1520,22 +1520,34 @@ flowchart TD
 
 ## 2. Test Suite Summary Table
 
-| Test Suite File | Tests Passed | Status | Coverage Focus |
+| Test Suite File | Tests | Status | Coverage Focus |
 |---|---|---|---|
-| \`src/lib.rs\` (Unittests) | 8 | ✅ Pass | Voice commands, exact scratch that, VAD hangover, silence trimming. |
-| \`tests/activity_tests.rs\` | 5 | ✅ Pass | Milestone normalization, rapid event deduplication, DND override. |
-| \`tests/agent_tests.rs\` | 7 | ✅ Pass | Cursor / Claude Code log tailers, confidence scoring, engine isolation. |
-| \`tests/context_tests.rs\` | 8 | ✅ Pass | Win32 foreground context, Git branch grounding, TTL cache eviction. |
-| \`tests/e2e_integration_tests.rs\` | 4 | ✅ Pass | Full end-to-end voice-to-activity, privacy lockdown, model warmup. |
-| \`tests/engine_tests.rs\` | 2 | ✅ Pass | ReAct execution runtime, plan generation, step dispatch. |
-| \`tests/model_tests.rs\` | 6 | ✅ Pass | Local model discovery, warmup validation, streaming download & cancel. |
-| \`tests/privacy_tests.rs\` | 12 | ✅ Pass | PrivacyGate capability check, secret redaction engine, egress lockdown. |
-| \`tests/proactive_tests.rs\` | 5 | ✅ Pass | 60s cooldown suppression, pet mood state machine, suggestion feed. |
-| \`tests/smart_dictation_tests.rs\` | 11 | ✅ Pass | Filler removal, developer casing, spoken punctuation, inline backtrack. |
-| \`tests/storage_tests.rs\` | 3 | ✅ Pass | SQLite KV store, ACID execution history, semantic memory persistence. |
-| \`tests/voice_assistant_tests.rs\` | 10 | ✅ Pass | Deterministic router benchmark (<0.05ms), app launching, fallback. |
-| \`tests/voice_tests.rs\` | 7 | ✅ Pass | WASAPI resampler, VAD levels, mock ASR benchmark, voice events. |
-| **Total** | **88** | **✅ 100% Pass** | **Repository-wide green baseline** |
+| \`src-tauri/src/**\` (lib unit tests) | 123 | ✅ Pass | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, ConPTY caps. |
+| \`tests/activity_tests.rs\` | 5 | ✅ Pass | Activity normalization, dedup, bounded timeline, attention modes. |
+| \`tests/agent_tests.rs\` | 7 | ✅ Pass | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking. |
+| \`tests/browser_bridge_tests.rs\` | 4 | ✅ Pass | Chrome native messaging, DOM lifecycle, tabs. |
+| \`tests/computer_use_e2e_tests.rs\` | 12 | ✅ Pass | Closed-loop CUA, autonomy tiers, focus binding, cancellation, dry-run. |
+| \`tests/conpty_terminal_tests.rs\` | 2 | ✅ Pass | ANSI stripping, session lifecycle. |
+| \`tests/context_tests.rs\` | 8 | ✅ Pass | TTL cache, privacy gating, personalization, context-aware casing. |
+| \`tests/developer_tools_tests.rs\` | 6 | ✅ Pass | Terminal exec, code edit, patch apply, git status. |
+| \`tests/e2e_integration_tests.rs\` | 4 | ✅ Pass | Voice→activity→proactive pipeline, context casing, privacy lockdown, model switching. |
+| \`tests/engine_tests.rs\` | 2 | ✅ Pass | Runtime execution, tool registry. |
+| \`tests/laya_tests.rs\` | 5 | ✅ Pass | Laya intent/confidence routing. |
+| \`tests/model_tests.rs\` | 5 | ✅ Pass | Model catalog, status, download, activation, warmup, continuous listening. |
+| \`tests/pet_window_tests.rs\` | 2 | ✅ Pass | Pet topology clamp/reclamp after display changes. |
+| \`tests/privacy_tests.rs\` | 12 | ✅ Pass | PrivacyGate, secret redaction, egress policy, feature flags, onboarding. |
+| \`tests/proactive_tests.rs\` | 5 | ✅ Pass | Suggestion generation, cooldown, DND suppression, pet mood, dismissal. |
+| \`tests/security_and_regression_tests.rs\` | 9 | ✅ Pass | SSRF egress guards, token formats, regression locks. |
+| \`tests/skills_tests.rs\` | 5 | ✅ Pass | Preset init, phrase matching, custom learning, dual-model switching, Whisper enforcement. |
+| \`tests/smart_dictation_tests.rs\` | 11 | ✅ Pass | Filler removal, punctuation, casing, backtracking, dictionary, full pipeline. |
+| \`tests/storage_tests.rs\` | 3 | ✅ Pass | KV store, execution history, semantic memory. |
+| \`tests/uia_som_tests.rs\` | 2 | ✅ Pass | SOM badge generation, DPI normalization. |
+| \`tests/uia_som_tools_tests.rs\` | 4 | ✅ Pass | SOM lifecycle, UIA inspection, snap/hardware tools, voice text edit. |
+| \`tests/vlm_perception_tests.rs\` | 2 | ✅ Pass | VLM grounding lifecycle, VLM tools. |
+| \`tests/voice_assistant_tests.rs\` | 14 | ✅ Pass | Deterministic routing, compound fallback, meta-questions, performance benchmark, model routing. |
+| \`tests/voice_tests.rs\` | 8 | ✅ Pass (1 ignored) | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state. |
+| \`tests/wakeword_aec_tests.rs\` | 2 | ✅ Pass | AEC subtraction, wake word detection. |
+| **Total** | **262** | **✅ 261 Passed / 1 Ignored** | **Repository-wide green baseline (25 test suites, 0 failures)** |
 `;
 
 writeDoc('docs/STATUS.md', statusDoc);
