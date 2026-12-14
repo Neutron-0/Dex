@@ -277,11 +277,17 @@ pub fn run() {
                 let mut interval = tokio::time::interval(std::time::Duration::from_secs(3));
                 loop {
                     interval.tick().await;
-                    let mut guard = monitor_handle.lock().await;
-                    // A panicking poll must not kill the monitor ticker.
-                    if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                        guard.poll_once()
-                    }))
+                    let monitor = monitor_handle.clone();
+                    // Process enumeration and log-tail reads are blocking syscalls.
+                    // Run them on the blocking pool so a slow tick (busy machine,
+                    // stalled log file) cannot starve the async workers that serve
+                    // IPC, and so a panic surfaces as a JoinError instead of
+                    // killing the ticker.
+                    if tokio::task::spawn_blocking(move || {
+                        let mut guard = monitor.blocking_lock();
+                        guard.poll_once();
+                    })
+                    .await
                     .is_err()
                     {
                         log::error!(target: "supervisor", "agent monitor poll panicked; continuing");

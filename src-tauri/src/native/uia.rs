@@ -122,7 +122,7 @@ impl UiAutomationEngine {
             );
         }
 
-        let res = elements.into_inner().unwrap();
+        let res = elements.into_inner().unwrap_or_else(|e| e.into_inner());
         Ok(res)
     }
 
