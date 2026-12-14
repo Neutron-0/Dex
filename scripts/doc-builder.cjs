@@ -1361,7 +1361,7 @@ flowchart TD
 | \`focus_window\` | Windows | No | Brings an application window to the foreground by title or process ID. |
 | \`type_text\` | System | Yes | Types simulated Unicode text into the active foreground window. |
 | \`take_screenshot\` | Screen | No | Captures a high-resolution PNG screen buffer of the desktop. |
-| \`read_file\` | Files | No | Reads text contents of a file on the local filesystem. |
+| \`read_file\` | Files | Outside workspace | Reads text contents of a file on the local filesystem (autonomous inside the authorized workspace, approval required elsewhere). |
 | \`write_file\` | Files | Yes | Safely writes text content to a destination file on disk. |
 | \`list_directory\` | Files | No | Lists files, directories, and sizes in a target path. |
 | \`search_files\` | Files | No | Recursively searches directory trees for regex or glob patterns. |
@@ -1370,7 +1370,7 @@ flowchart TD
 | \`remember\` | Memory | No | Stores a semantic key-value fact into SQLite memory store. |
 | \`recall\` | Memory | No | Retrieves stored facts from semantic memory by key. |
 | \`list_memories\` | Memory | No | Lists all semantic memories recorded across sessions. |
-| \`active_context\` | Context | No | Returns active foreground window, Git branch, and repo state. |
+| \`get_active_context\` | System | No | Returns the active foreground window, application name, and title (privacy-gated). |
 
 ---
 

@@ -1703,22 +1703,26 @@ npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (248 Tests across 25 Files)
+### Test Suite Breakdown (258 Tests across 25 Files)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
-| `src-tauri/src/**` (lib unit tests) | 109 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, ConPTY caps |
+| `src-tauri/src/**` (lib unit tests) | 119 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, ConPTY caps |
 | `activity_tests` | 5 | Activity normalization, dedup, bounded timeline, attention modes |
 | `agent_tests` | 7 | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking |
 | `browser_bridge_tests` | 4 | Chrome native messaging, DOM lifecycle, tabs |
+| `computer_use_e2e_tests` | 12 | Closed-loop CUA, autonomy tiers, focus binding, cancellation, dry-run |
 | `conpty_terminal_tests` | 2 | ANSI stripping, session lifecycle |
 | `context_tests` | 8 | TTL cache, privacy gating, personalization, context-aware casing |
 | `developer_tools_tests` | 6 | Terminal exec, code edit, patch apply, git status |
 | `e2e_integration_tests` | 4 | Voice→activity→proactive pipeline, context casing, privacy lockdown, model switching |
 | `engine_tests` | 2 | Runtime execution, tool registry |
+| `laya_tests` | 5 | Laya intent/confidence routing |
 | `model_tests` | 5 | Model catalog, status, download, activation, warmup, continuous listening |
+| `pet_window_tests` | 2 | Pet topology clamp/reclamp after display changes |
 | `privacy_tests` | 12 | PrivacyGate, secret redaction, egress policy, feature flags, onboarding |
 | `proactive_tests` | 5 | Suggestion generation, cooldown, DND suppression, pet mood, dismissal |
+| `security_and_regression_tests` | 9 | SSRF egress guards, token formats, regression locks |
 | `skills_tests` | 5 | Preset init, phrase matching, custom learning, dual-model switching, Whisper enforcement |
 | `smart_dictation_tests` | 11 | Filler removal, punctuation, casing, backtracking, dictionary, full pipeline |
 | `storage_tests` | 3 | KV store, execution history, semantic memory |
@@ -1726,8 +1730,10 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | `uia_som_tools_tests` | 4 | SOM lifecycle, UIA inspection, snap/hardware tools, voice text edit |
 | `vlm_perception_tests` | 2 | VLM grounding lifecycle, VLM tools |
 | `voice_assistant_tests` | 14 | Deterministic routing (open/close/stats/screenshot/SOM/media/scroll/hotkey), compound fallback, meta-questions, performance benchmark, model routing |
-| `voice_tests` | 8 | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state |
-| `wakeword_aec_tests` | 4 | AEC subtraction, wake word detection, barge-in, follow-up timeout |
+| `voice_tests` | 8 | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state (1 live-device test is `#[ignore]`d for headless CI) |
+| `wakeword_aec_tests` | 2 | AEC subtraction, wake word detection |
+
+Result on the current tree: **257 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
 
 ---
 
@@ -1888,5 +1894,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 248 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 258 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>

@@ -33,33 +33,33 @@ flowchart TD
 
 | Tool ID | Category | Requires Approval | Description |
 |---|---|---|---|
-| `system_stats` | System | No | Queries Win32 kernel metrics for CPU, RAM, and battery state. |
+| `get_system_stats` | System | No | Queries Win32 kernel metrics for CPU, RAM, and battery state. |
 | `list_windows` | Windows | No | Enumerates all visible desktop top-level application windows. |
 | `focus_window` | Windows | No | Brings an application window to the foreground by title or process ID, and binds synthetic keyboard input to it. |
 | `wait_for_window` | Windows | No | Polls (read-only) until a window matching a title/process/alias appears, bounded by `timeout_ms`; use it between `launch_app` and focus/type instead of racing the launch. |
 | `wait_for_screen_change` | Screen | No | Polls a coarse luminance fingerprint of the desktop (96x54 grid, no PNG encode) until it settles (`mode: settle`, default) or visibly changes (`mode: change`), bounded by `timeout_ms`. Replaces fixed sleeps after clicks/launches; a single caret/cursor cell is ignored. |
 | `type_text` | System | Yes | Types simulated Unicode text into the active foreground window; optional `expected_app` guard refuses when that app/window is not foreground. |
-| `active_context` | System | No | Returns active foreground window, Git branch, and repo state. |
-| `execute_terminal` | System | Yes | Runs single-shot shell commands and captures exit codes and stdout. |
-| `snap_window` | Windows | No | Snaps active window to left, right, top, bottom, maximize, or minimize. |
-| `control_hardware_setting` | Windows | No | Adjusts system volume, mute, screen brightness, and power states. |
+| `get_active_context` | System | No | Returns the active foreground window, application name, and title (privacy-gated; no Git data). |
+| `execute_terminal_command` | System | Yes | Runs single-shot shell commands and captures exit codes and stdout. |
+| `snap_window` | Windows | No | Snaps the active (foreground) window to left, right, top, bottom, maximize, minimize, or restore. |
+| `control_hardware_setting` | Windows | Yes | Adjusts system volume (up/down/mute) and media playback (play-pause/next/previous). |
 | `terminal_create_session` | System | Yes | Spawns a persistent interactive ConPTY shell session (PowerShell, Cmd, Bash). |
-| `terminal_send_input` | System | No | Sends interactive input and commands to a running terminal session. |
-| `terminal_read_output` | System | No | Reads recent scrollback lines with ANSI stripping from terminal session. |
-| `terminal_close_session` | System | No | Closes and cleans up an interactive ConPTY terminal session. |
+| `terminal_send_input` | System | Yes | Sends interactive input and commands to a running terminal session. |
+| `terminal_read_output` | System | Yes | Reads recent scrollback lines with ANSI stripping from terminal session. |
+| `terminal_close_session` | System | Yes | Closes and cleans up an interactive ConPTY terminal session. |
 | `take_screenshot` | Screen | No | Captures a high-resolution PNG screen buffer of the desktop. |
 | `take_region_screenshot` | Screen | No | Captures one virtual-screen region (`x/y/width/height`, negative origins allowed, 64M-pixel cap). Privacy-gated like `take_screenshot`; prefer it when only one window matters. |
 | `show_som_numbers` | Screen | No | Generates sequential Set-of-Mark numbered badges across all UI elements. |
 | `click_som_number` | Screen | No | Clicks a specific Set-of-Mark numbered badge with DPI-normalized coordinates. |
 | `find_ui_element` | Screen | No | Searches Windows UI Automation accessibility tree by name or class name. |
-| `ui_automation_actuator`| Screen | No | Directly triggers UIA patterns (Invoke, Toggle, Value, Selection). |
+| `ui_automation_actuator`| Screen | Yes | Directly triggers UIA patterns (Invoke, Toggle, Value, Selection). |
 | `dump_window_accessibility_tree` | Screen | No | Dumps full hierarchical accessibility tree for the active window. |
 | `vlm_visual_ground` | Screen | No | Locates visual UI targets via natural language using Dual-Path VLM perception. |
 | `vlm_describe_screen` | Screen | No | Generates high-level visual description and action inventory of current screen. |
 | `browser_dom_inspect` | Web | No | Inspects DOM tree and accessibility nodes of active browser tab via Native Messaging. |
-| `browser_actuate` | Web | No | Performs click, type, scroll, navigate, and JavaScript evaluation in browser. |
-| `browser_tabs` | Web | No | Lists open browser tabs, opens new tabs, switches tabs, or closes tabs. |
-| `read_file` | Files | No | Reads text contents of a file on the local filesystem. |
+| `browser_actuate` | Web | Only for `evaluate` | Performs click, type, scroll, navigate, and JavaScript evaluation in browser. Arbitrary JS (`action_type: evaluate`) is Tier 3 and needs approval. |
+| `browser_tabs` | Web | Only for `close` | Lists open browser tabs, opens new tabs, switches tabs, or closes tabs. Closing can discard unsaved form state, so it is Tier 3. |
+| `read_file` | Files | Outside workspace | Reads text contents of a file on the local filesystem. Autonomous inside the authorized workspace; reads anywhere else (SSH keys, browser profiles, other users' projects) need explicit approval because a prompt-injected goal could exfiltrate them. |
 | `write_file` | Files | Yes | Safely writes text content to a destination file on disk. |
 | `list_directory` | Files | No | Lists files, directories, and sizes in a target path. |
 | `search_files` | Files | No | Recursively searches directory trees for regex or glob patterns. |
