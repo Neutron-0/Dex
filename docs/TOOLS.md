@@ -108,6 +108,16 @@ to redirect input silently.
   fail closed on mismatch. An empty guard is rejected rather than treated as
   "match anything".
 
+### Sensitive-path policy (file tools)
+
+`read_file`, `write_file`, `code_edit` and `apply_patch` all refuse paths that
+name credential material: `bridge.token`, `dex.db`, `id_rsa`/`id_ed25519`/
+`id_ecdsa`/`id_dsa`, `*.pem`/`*.key`/`*.pfx`/`*.p12`/`*.keystore`, browser
+`Login Data`/`Cookies`/`Credentials`, and the `.ssh`, `.aws`, `.gnupg`,
+`.azure` and `.config\gcloud` directories. Reading a key is one leak;
+overwriting it (or Dex's own database) is just as destructive, so the write
+and edit paths enforce the same list.
+
 ---
 
 ## 2c. Cooperative Cancellation (Stop/Esc mid-dispatch)

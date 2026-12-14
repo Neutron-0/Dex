@@ -14,7 +14,10 @@ pub struct FileEntry {
 /// Paths the read_file tool must never expose to the model, even though it
 /// is nominally a local tool: a prompt-injected goal should not harvest
 /// credentials, Dex's own bridge token, or browser secret stores.
-fn is_sensitive_path(p: &Path) -> bool {
+///
+/// The same list guards writes and code edits: reading a key is one leak,
+/// overwriting it is just as destructive.
+pub(crate) fn is_sensitive_path(p: &Path) -> bool {
     let lower = p.to_string_lossy().to_ascii_lowercase().replace('/', "\\");
     let segments: Vec<&str> = lower.split('\\').collect();
     let file_name = segments.last().copied().unwrap_or("");
@@ -80,6 +83,13 @@ pub fn write_file(path: &str, content: &str) -> Result<String, String> {
         ));
     }
     let p = Path::new(path);
+    // Same policy as read_file: a goal (possibly prompt-injected) must not
+    // clobber SSH keys, browser credential stores or Dex's own database.
+    if is_sensitive_path(p) {
+        return Err(format!(
+            "Write to sensitive path '{path}' is blocked by policy"
+        ));
+    }
     if let Some(parent) = p.parent() {
         let _ = fs::create_dir_all(parent);
     }
@@ -185,6 +195,16 @@ mod tests {
         let sensitive = dir.join("bridge.token");
         std::fs::write(&sensitive, "dex_0123456789abcdef0123456789abcdef").unwrap();
         assert!(read_file(&sensitive.to_string_lossy()).is_err());
+        // The same policy applies to writes: a goal must not clobber a
+        // credential store or Dex's own database.
+        let err = write_file(&sensitive.to_string_lossy(), "tampered")
+            .expect_err("writes to sensitive paths must be blocked");
+        assert!(err.contains("sensitive"), "unexpected error: {err}");
+        assert_eq!(
+            std::fs::read_to_string(&sensitive).unwrap(),
+            "dex_0123456789abcdef0123456789abcdef",
+            "the blocked write must not have modified the file"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

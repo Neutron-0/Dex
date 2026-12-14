@@ -87,6 +87,13 @@ impl Tool for CodeEditTool {
         if !path.exists() {
             return Err(ToolError::ExecutionFailed(format!("File does not exist: {}", path_str)));
         }
+        // Same policy as read_file: an edit must not rewrite SSH keys,
+        // browser credential stores or Dex's own database.
+        if crate::native::files::is_sensitive_path(path) {
+            return Err(ToolError::PermissionDenied(format!(
+                "Editing sensitive path '{path_str}' is blocked by policy"
+            )));
+        }
 
         let content = read_capped(path)?;
 
@@ -184,6 +191,14 @@ impl Tool for ApplyPatchTool {
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'path'".into()))?;
 
         let path = Path::new(path_str);
+
+        // Same policy as read_file/code_edit: no patching of credential
+        // stores, key material or Dex's own database.
+        if crate::native::files::is_sensitive_path(path) {
+            return Err(ToolError::PermissionDenied(format!(
+                "Patching sensitive path '{path_str}' is blocked by policy"
+            )));
+        }
 
         // Check if full patch format is provided
         if let Some(patch_str) = args.get("patch").and_then(|v| v.as_str()) {
