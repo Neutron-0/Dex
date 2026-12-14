@@ -117,7 +117,21 @@ impl Tool for CodeEditTool {
             )));
         }
 
+        if replacement.len() > crate::native::files::MAX_FILE_BYTES as usize {
+            return Err(ToolError::InvalidArguments(format!(
+                "Replacement of {} bytes exceeds the {}-byte cap",
+                replacement.len(),
+                crate::native::files::MAX_FILE_BYTES
+            )));
+        }
         let updated = content.replacen(target, replacement, 1);
+        if updated.len() > crate::native::files::MAX_FILE_BYTES as usize {
+            return Err(ToolError::ExecutionFailed(format!(
+                "Edited file would be {} bytes, exceeding the {}-byte cap",
+                updated.len(),
+                crate::native::files::MAX_FILE_BYTES
+            )));
+        }
         fs::write(&resolved, &updated)
             .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write file: {e}")))?;
 
@@ -210,6 +224,13 @@ impl Tool for ApplyPatchTool {
 
         // Check if full patch format is provided
         if let Some(patch_str) = args.get("patch").and_then(|v| v.as_str()) {
+            if patch_str.len() > crate::native::files::MAX_FILE_BYTES as usize {
+                return Err(ToolError::InvalidArguments(format!(
+                    "Patch of {} bytes exceeds the {}-byte cap",
+                    patch_str.len(),
+                    crate::native::files::MAX_FILE_BYTES
+                )));
+            }
             if !resolved.exists() {
                 return Err(ToolError::ExecutionFailed(format!("File does not exist to patch: {}", path_str)));
             }
@@ -219,6 +240,13 @@ impl Tool for ApplyPatchTool {
             let (updated, hunks_applied) = apply_fuzzy_patch(&existing, patch_str)
                 .map_err(ToolError::ExecutionFailed)?;
 
+            if updated.len() > crate::native::files::MAX_FILE_BYTES as usize {
+                return Err(ToolError::ExecutionFailed(format!(
+                    "Patched file would be {} bytes, exceeding the {}-byte cap",
+                    updated.len(),
+                    crate::native::files::MAX_FILE_BYTES
+                )));
+            }
             fs::write(&resolved, &updated)
                 .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write patched file: {e}")))?;
 
@@ -254,11 +282,25 @@ impl Tool for ApplyPatchTool {
             String::new()
         };
 
+        if content.len() > crate::native::files::MAX_FILE_BYTES as usize {
+            return Err(ToolError::InvalidArguments(format!(
+                "Content of {} bytes exceeds the {}-byte cap",
+                content.len(),
+                crate::native::files::MAX_FILE_BYTES
+            )));
+        }
         let new_content = if mode == "prepend" {
             format!("{}{}", content, existing)
         } else {
             format!("{}{}", existing, content)
         };
+        if new_content.len() > crate::native::files::MAX_FILE_BYTES as usize {
+            return Err(ToolError::ExecutionFailed(format!(
+                "Resulting file would be {} bytes, exceeding the {}-byte cap",
+                new_content.len(),
+                crate::native::files::MAX_FILE_BYTES
+            )));
+        }
 
         if let Some(parent) = resolved.parent() {
             let _ = fs::create_dir_all(parent);
@@ -319,6 +361,12 @@ pub fn apply_fuzzy_patch(original: &str, patch: &str) -> Result<(String, usize),
             if !search_lines.is_empty() && search_lines.len() <= current_lines.len() {
                 let last_start = current_lines.len() - search_lines.len();
                 for i in 0..=last_start {
+                    // The fuzzy scan is O(lines × search_lines) per hunk on
+                    // up to an 8 MiB file; observe Stop promptly instead of
+                    // grinding through a hostile patch shape.
+                    if i % 4096 == 0 {
+                        crate::cancel::check()?;
+                    }
                     let mut matches = true;
                     for (j, s_line) in search_lines.iter().enumerate() {
                         if current_lines[i + j].trim() != *s_line {

@@ -241,11 +241,12 @@ impl ModelManager {
 
         // Persist first: a swallowed write would show the model as active
         // in this session and silently revert to the old one after a
-        // restart.
-        if let Ok(db) = crate::storage::Database::open_default() {
-            db.set_kv("active_model_id", id)
-                .map_err(|e| format!("Failed to persist the active model: {e}"))?;
-        }
+        // restart. An unavailable database is a failed activation, not a
+        // session-only one.
+        let db = crate::storage::Database::open_default()
+            .map_err(|e| format!("Failed to persist the active model: {e}"))?;
+        db.set_kv("active_model_id", id)
+            .map_err(|e| format!("Failed to persist the active model: {e}"))?;
 
         {
             let mut active = self.active_model_id.write().unwrap_or_else(|e| e.into_inner());
@@ -264,7 +265,7 @@ impl ModelManager {
                 if !path.exists() {
                     return Err(format!("Model path '{local_path}' is missing on disk"));
                 }
-                Ok(format!("Model '{}' successfully warmed up ({:.1} MB validated)", model.name, size_bytes as f64 / (1024.0 * 1024.0)))
+                Ok(format!("Model '{}' successfully warmed up — verified present on disk ({:.1} MB; not loaded into memory)", model.name, size_bytes as f64 / (1024.0 * 1024.0)))
             }
             _ => Err(format!("Model '{id}' is not installed")),
         }
@@ -406,33 +407,87 @@ impl ModelManager {
             // and thousands of entries): run it on the blocking pool so it
             // cannot stall the async workers that serve IPC.
             if download_url.ends_with(".zip") {
+                // Extract into a staging dir first and swap into place only
+                // on full success: extraction previously wrote straight
+                // into the live model dir (File::create truncation), so a
+                // mid-extraction failure destroyed the working model.
+                let staging_dir = target_dir.join(format!(
+                    ".staging-{}-{}",
+                    target_filename,
+                    &uuid::Uuid::new_v4().simple().to_string()[..12]
+                ));
+                let backup_dir = target_dir.join(format!(
+                    ".backup-{}-{}",
+                    target_filename,
+                    &uuid::Uuid::new_v4().simple().to_string()[..12]
+                ));
                 let temp_for_extract = temp_dest.clone();
-                let final_for_extract = final_dest.clone();
+                let staging_for_extract = staging_dir.clone();
+                let backup_for_swap = backup_dir.clone();
+                let final_for_swap = final_dest.clone();
                 let cancel_for_extract = cancel_flag.clone();
                 let extract_cap = size_cap.saturating_mul(8);
-                let extract_result = tokio::task::spawn_blocking(move || {
-                    extract_zip_bounded(
+                tokio::task::spawn_blocking(move || -> Result<(), String> {
+                    if let Err(e) = extract_zip_bounded(
                         &temp_for_extract,
-                        &final_for_extract,
+                        &staging_for_extract,
                         extract_cap,
                         &cancel_for_extract,
-                    )
+                    ) {
+                        let _ = std::fs::remove_dir_all(&staging_for_extract);
+                        return Err(e);
+                    }
+                    // Swap: live -> backup, staging -> live, drop backup.
+                    // Any failure restores the backup so the previously
+                    // installed model survives a failed re-download.
+                    if final_for_swap.exists() {
+                        std::fs::rename(&final_for_swap, &backup_for_swap).map_err(|e| {
+                            let _ = std::fs::remove_dir_all(&staging_for_extract);
+                            format!("Failed to set aside existing model: {e}")
+                        })?;
+                    }
+                    if let Err(e) = std::fs::rename(&staging_for_extract, &final_for_swap) {
+                        if backup_for_swap.exists() {
+                            let _ = std::fs::rename(&backup_for_swap, &final_for_swap);
+                        }
+                        let _ = std::fs::remove_dir_all(&staging_for_extract);
+                        return Err(format!("Failed to install extracted model: {e}"));
+                    }
+                    if backup_for_swap.exists() {
+                        let _ = std::fs::remove_dir_all(&backup_for_swap);
+                    }
+                    Ok(())
                 })
                 .await
-                .map_err(|e| format!("Zip extraction worker failed: {e}"))?;
-                extract_result?;
+                .map_err(|e| format!("Zip extraction worker failed: {e}"))??;
+                let _ = tokio::fs::remove_file(&temp_dest).await;
             } else {
-                // Rename temp download to final destination. Propagate
-                // failures (previously ignored: caller got Ok while a stale
-                // file remained at the final path and showed "Installed").
-                if final_dest.exists() {
-                    tokio::fs::remove_file(&final_dest)
+                // Swap via backup: move the live file aside, rename the
+                // verified download in, then drop the backup. A rename
+                // failure restores the previous model instead of leaving
+                // the path empty. Failures propagate (previously ignored:
+                // caller got Ok while a stale file remained and showed
+                // "Installed").
+                let backup_dest = target_dir.join(format!("{}.bak", target_filename));
+                let had_existing = final_dest.exists();
+                if had_existing {
+                    tokio::fs::rename(&final_dest, &backup_dest)
                         .await
-                        .map_err(|e| format!("Failed to replace existing model file: {e}"))?;
+                        .map_err(|e| format!("Failed to set aside existing model file: {e}"))?;
                 }
-                tokio::fs::rename(&temp_dest, &final_dest)
-                    .await
-                    .map_err(|e| format!("Failed to finalize model file: {e}"))?;
+                match tokio::fs::rename(&temp_dest, &final_dest).await {
+                    Ok(()) => {
+                        if had_existing {
+                            let _ = tokio::fs::remove_file(&backup_dest).await;
+                        }
+                    }
+                    Err(e) => {
+                        if had_existing {
+                            let _ = tokio::fs::rename(&backup_dest, &final_dest).await;
+                        }
+                        return Err(format!("Failed to finalize model file: {e}"));
+                    }
+                }
             }
 
             Ok(())
@@ -472,20 +527,39 @@ impl ModelManager {
     }
 
     fn calculate_size(path: &Path) -> u64 {
-        if path.is_file() {
-            std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
-        } else if path.is_dir() {
-            let mut total = 0;
-            if let Ok(entries) = std::fs::read_dir(path) {
-                for entry in entries.flatten() {
-                    let p = entry.path();
-                    total += Self::calculate_size(&p);
-                }
+        fn go(
+            path: &Path,
+            visited: &mut std::collections::HashSet<std::path::PathBuf>,
+            depth: usize,
+        ) -> u64 {
+            if depth > 32 {
+                return 0;
             }
-            total
-        } else {
+            if path.is_file() {
+                return std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
+            }
+            if path.is_dir() {
+                // A symlink cycle (models/link -> models) would otherwise
+                // recurse until stack overflow.
+                let canon = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+                if !visited.insert(canon) {
+                    return 0;
+                }
+                let mut total = 0;
+                if let Ok(entries) = std::fs::read_dir(path) {
+                    for entry in entries.flatten() {
+                        total += go(&entry.path(), visited, depth + 1);
+                    }
+                }
+                return total;
+            }
             0
         }
+        go(
+            path,
+            &mut std::collections::HashSet::new(),
+            0,
+        )
     }
 }
 

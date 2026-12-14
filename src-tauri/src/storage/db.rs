@@ -368,7 +368,10 @@ impl Database {
         let mut exec = Execution::new(id, goal);
         exec.status = status_from_str(&status_str);
         exec.created_at_ms = created_ms as u64;
-        exec.updated_at_ms = created_ms as u64 + duration_ms.unwrap_or(0) as u64;
+        // Saturating: a corrupt/negative duration in a legacy row must not
+        // wrap (release) or panic (debug) timestamp reconstruction.
+        exec.updated_at_ms = (created_ms as u64)
+            .saturating_add(duration_ms.unwrap_or(0).max(0) as u64);
         exec.steps = steps;
         exec.final_answer = final_answer;
         exec.dry_run = dry_run != 0;
@@ -470,6 +473,10 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
         }
+        // Reclaim the deleted pages from the WAL/main file instead of
+        // leaving wiped content recoverable in freelist/WAL frames.
+        // Best-effort: rows are logically gone either way.
+        let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
         Ok(())
     }
 }

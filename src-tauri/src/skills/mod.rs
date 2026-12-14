@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tokio::process::Command;
 
@@ -55,6 +55,16 @@ impl Default for SkillManager {
 }
 
 impl SkillManager {
+    /// Process-wide shared manager. Every surface (IPC commands, tools,
+    /// voice pipeline) must use this instance: constructing a fresh
+    /// manager per call loaded a separate in-memory catalog, so a tool
+    /// execution could save a stale manifest over a newer one and drop
+    /// learned skills (lost-update races between surfaces).
+    pub fn shared() -> &'static Arc<SkillManager> {
+        static SHARED: OnceLock<Arc<SkillManager>> = OnceLock::new();
+        SHARED.get_or_init(|| Arc::new(Self::new()))
+    }
+
     pub fn new() -> Self {
         let skills_dir = Self::resolve_skills_dir();
         let _ = fs::create_dir_all(&skills_dir);
@@ -99,6 +109,33 @@ impl SkillManager {
 
     pub fn manifest_path(&self) -> PathBuf {
         self.skills_dir.join("skills.json")
+    }
+
+    /// Human-review preview of a skill's script for approval dialogs:
+    /// path, size, a content fingerprint, and a redacted excerpt. Without
+    /// this the approval UI showed only the skill id, so the human nodded
+    /// through code they had never seen (self-engineered and catalog
+    /// skills alike). The fingerprint is FNV-1a — a drift/accident check
+    /// for display, not a cryptographic guarantee.
+    pub fn script_approval_preview(skill_id: &str) -> Option<String> {
+        let skill = Self::shared().get_skill(skill_id)?;
+        let content = fs::read_to_string(&skill.script_path).ok()?;
+        let redacted = crate::privacy::SecretRedactor::redact(&content);
+        let excerpt: String = redacted.chars().take(3000).collect();
+        let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+        for b in content.as_bytes() {
+            hash ^= *b as u64;
+            hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        Some(format!(
+            "skill '{}' ({})\nscript: {}\nfingerprint: {:016x} ({} bytes)\n---\n{}",
+            skill.name,
+            skill.script_type,
+            skill.script_path,
+            hash,
+            content.len(),
+            excerpt
+        ))
     }
 
     /// Load skills from manifest, or initialize default presets if first run
@@ -633,7 +670,14 @@ impl SkillManager {
             if left_ok && right_ok {
                 return true;
             }
-            start = begin + 1;
+            // Advance by one full char: a bare +1 can land inside a
+            // multibyte character and panic the next slice.
+            let adv = haystack[begin..]
+                .chars()
+                .next()
+                .map(|c| c.len_utf8())
+                .unwrap_or(1);
+            start = begin + adv;
             if start >= haystack.len() {
                 break;
             }
@@ -709,17 +753,30 @@ impl SkillManager {
                     item.execution_count += 1;
                 }
             }
-            self.save_manifest()?;
+            if let Err(e) = self.save_manifest() {
+                log::error!(target: "skills", "failed to persist skill stats: {e}");
+            }
 
             if skill.id == "dex_skill_spotify-player" || skill.id.contains("spotify") {
-                let res = crate::native::win32::launch_app("spotify");
-                return Ok(SkillExecutionResult {
-                    skill_id: skill_id.to_string(),
-                    success: true,
-                    exit_code: 0,
-                    stdout: format!("Triggered Spotify Skill: {:?}", res),
-                    stderr: String::new(),
-                    duration_ms: start.elapsed().as_millis() as u64,
+                // Report the launch truthfully: a failed launch used to be
+                // returned as success with the Err hidden in stdout.
+                return Ok(match crate::native::win32::launch_app("spotify") {
+                    Ok(msg) => SkillExecutionResult {
+                        skill_id: skill_id.to_string(),
+                        success: true,
+                        exit_code: 0,
+                        stdout: format!("Triggered Spotify Skill: {msg}"),
+                        stderr: String::new(),
+                        duration_ms: start.elapsed().as_millis() as u64,
+                    },
+                    Err(e) => SkillExecutionResult {
+                        skill_id: skill_id.to_string(),
+                        success: false,
+                        exit_code: 1,
+                        stdout: String::new(),
+                        stderr: format!("Failed to launch Spotify: {e}"),
+                        duration_ms: start.elapsed().as_millis() as u64,
+                    },
                 });
             }
 
@@ -846,7 +903,9 @@ impl SkillManager {
         .trim()
         .to_string();
 
-        // Update statistics
+        // Update statistics. Best-effort: the script already ran, so a
+        // manifest failure must not turn a completed execution into an
+        // Err (callers retry on Err and would duplicate side effects).
         {
             let mut guard = self.skills.lock().unwrap_or_else(|e| e.into_inner());
             if let Some(item) = guard.iter_mut().find(|s| s.id == skill_id) {
@@ -854,7 +913,9 @@ impl SkillManager {
                 item.execution_count += 1;
             }
         }
-        self.save_manifest()?;
+        if let Err(e) = self.save_manifest() {
+            log::error!(target: "skills", "failed to persist skill stats after execution: {e}");
+        }
 
         Ok(SkillExecutionResult {
             skill_id: skill_id.to_string(),
@@ -1085,7 +1146,26 @@ impl SkillManager {
     }
 
     fn validate_script_safety(script_code: &str) -> Result<(), String> {
-        let lower_code = script_code.to_lowercase();
+        // Normalize first: shells treat quotes/backticks as grouping and
+        // flag order is free, so raw substring matching on the source is
+        // trivially evaded (`Remove-Item "C:\x" -Force -Recurse`).
+        let raw = script_code.to_lowercase();
+        let mut lower_code = String::with_capacity(raw.len());
+        let mut last_space = false;
+        for ch in raw.chars() {
+            if ch == '"' || ch == '\'' || ch == '`' {
+                continue;
+            }
+            if ch.is_whitespace() {
+                if !last_space {
+                    lower_code.push(' ');
+                }
+                last_space = true;
+            } else {
+                lower_code.push(ch);
+                last_space = false;
+            }
+        }
         // Keep in sync with the autonomy Tier-4 destructive patterns
         // (computer_use::autonomy) plus shutdown/disk-wipe verbs: a
         // self-engineered script is test-run immediately, so its bar is
@@ -1093,11 +1173,12 @@ impl SkillManager {
         let destructive_patterns = [
             "format-volume",
             "format-partition",
-            "remove-item -recurse c:\\",
-            "rm -rf /",
-            "del /s /q c:\\",
+            "rm -rf",
+            "del /s",
             "stop-computer",
             "restart-computer",
+            "shutdown /s",
+            "shutdown -s",
             "bcdedit",
             "diskpart",
             "cipher /w",
@@ -1107,12 +1188,35 @@ impl SkillManager {
             "clear-disk",
             "initialize-disk",
         ];
+        // Short shell verbs need a token boundary: plain substring would
+        // flag benign JS like `model / scale` ("del /s"⟂"model /scale").
+        let contains_bounded = |needle: &str| -> bool {
+            lower_code.match_indices(needle).any(|(idx, _)| {
+                idx == 0
+                    || !lower_code[..idx]
+                        .chars()
+                        .next_back()
+                        .map(|c| c.is_ascii_alphanumeric() || c == '_')
+                        .unwrap_or(false)
+            })
+        };
         for pat in destructive_patterns {
-            if lower_code.contains(pat) {
+            let hit = if pat == "rm -rf" || pat == "del /s" {
+                contains_bounded(pat)
+            } else {
+                lower_code.contains(pat)
+            };
+            if hit {
                 return Err(format!(
                     "Self-engineering rejected script: potentially destructive pattern '{pat}' detected"
                 ));
             }
+        }
+        if lower_code.contains("remove-item") && lower_code.contains("-recurse") {
+            return Err(
+                "Self-engineering rejected script: potentially destructive pattern 'remove-item -recurse' detected"
+                    .to_string(),
+            );
         }
         Ok(())
     }
@@ -1275,6 +1379,10 @@ mod tests {
         assert!(SkillManager::contains_phrase("please sleep now", "sleep"));
         assert!(SkillManager::contains_phrase("sleep", "sleep"));
         assert!(SkillManager::contains_phrase("dex sleep mode", "sleep mode"));
+        // Multibyte needle/haystack must not panic the advance logic.
+        assert!(!SkillManager::contains_phrase("日本語テストです", "日本語テス"));
+        assert!(SkillManager::contains_phrase("héllo wörld", "wörld"));
+        assert!(!SkillManager::contains_phrase("café aulait", "café au"));
     }
 
     #[test]

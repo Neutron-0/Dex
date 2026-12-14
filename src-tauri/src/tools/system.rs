@@ -151,8 +151,8 @@ impl Tool for ActiveContextTool {
     fn category(&self) -> ToolCategory { ToolCategory::System }
     fn input_schema(&self) -> serde_json::Value { json!({ "type": "object", "properties": {} }) }
     async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
-        let gate = PrivacyGate::new();
-        let snapshot = Win32ContextCollector::collect(PurposeTag::DirectTool, &gate);
+        let gate = PrivacyGate::shared();
+        let snapshot = Win32ContextCollector::collect(PurposeTag::DirectTool, gate);
         let app_name = snapshot.foreground_app.as_ref().map(|a| a.process_name.as_str()).unwrap_or("None");
         let title = snapshot.window_title.as_deref().unwrap_or("None");
         let summary = format!("Active App: {app_name}, Title: '{title}'");

@@ -468,7 +468,10 @@ impl ComputerUseEngine {
                                 text: text.clone(),
                                 clear_first: false,
                             }) {
-                                if res.success {
+                                // Only trust the DOM path once the
+                                // foreground binding still holds; otherwise
+                                // fall through to the grounded physical path.
+                                if res.success && self.assert_focus_held().is_ok() {
                                     return Ok(());
                                 }
                             }
@@ -641,6 +644,18 @@ impl ComputerUseEngine {
                 path,
                 expected_substring,
             } => {
+                // The verify spec rides along with any primitive (even a
+                // Tier0 wait), so it must obey the same policy as read_file:
+                // protected paths and anything outside the authorized
+                // workspace are refused outright. Otherwise this is a
+                // 1-bit-per-call content oracle over arbitrary host files
+                // (e.g. probing bridge.token candidates).
+                let p = std::path::Path::new(path);
+                if crate::native::files::path_is_blocked(p)
+                    || !super::AutonomyPolicy::current().path_is_within_workspace(path)
+                {
+                    (false, "File verification path is not permitted".to_string())
+                } else {
                 // Bounded verification: stat first; only read (capped at 1 MiB)
                 // when a substring check is actually requested. The old
                 // read_to_string loaded whole files and false-failed binaries.
@@ -664,6 +679,7 @@ impl ComputerUseEngine {
                     }
                     Ok(_) => (false, format!("Path '{}' exists but is not a file", path)),
                     Err(e) => (false, format!("File verification failed for '{}': {e}", path)),
+                }
                 }
             }
 

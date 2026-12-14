@@ -21,7 +21,13 @@ impl Tool for ReadFileTool {
     }
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
         let path = args.get("path").and_then(|v| v.as_str()).ok_or_else(|| ToolError::InvalidArguments("Missing 'path'".into()))?;
-        let content = files::read_file(path).map_err(ToolError::ExecutionFailed)?;
+        let raw = files::read_file(path).map_err(ToolError::ExecutionFailed)?;
+        // Redact before the content reaches any observation surface (model
+        // context, inspector payload): a workspace file can still embed
+        // live credentials (`config.json`, fixtures, dumps), and the
+        // egress scanner is only the last line of defense — for a local
+        // provider there is no egress block at all.
+        let content = crate::privacy::SecretRedactor::redact(&raw);
         let summary = if content.len() > 300 {
             format!("Read {} ({} chars):\n{}...", path, content.len(), crate::utils::truncate_str(&content, 300))
         } else {

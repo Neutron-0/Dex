@@ -55,7 +55,7 @@ impl Tool for ExecuteSkillTool {
 
         let extra_args = args.get("args").and_then(|v| v.as_str());
 
-        let mgr = SkillManager::new();
+        let mgr = SkillManager::shared();
         let res = mgr
             .execute_skill(skill_id, extra_args)
             .await
@@ -133,7 +133,7 @@ impl Tool for SelfEngineerSkillTool {
             .and_then(|v| v.as_str())
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'instruction'".into()))?;
 
-        let mgr = SkillManager::new();
+        let mgr = SkillManager::shared();
         let llm = LlmClient::from_settings();
 
         let learned = mgr
@@ -141,13 +141,19 @@ impl Tool for SelfEngineerSkillTool {
             .await
             .map_err(ToolError::ExecutionFailed)?;
 
+        // Surface the generated script in the tool output: the test-run
+        // already happened under the intent approval, so the transcript
+        // must at least show exactly what code was generated and run.
+        let script_preview =
+            SkillManager::script_approval_preview(&learned.id).unwrap_or_default();
         Ok(ToolOutput::with_data(
             format!("Successfully engineered and verified new skill '{}' (ID: {}).", learned.name, learned.id),
             json!({
                 "skill_id": learned.id,
                 "name": learned.name,
                 "triggers": learned.triggers,
-                "script_path": learned.script_path
+                "script_path": learned.script_path,
+                "script_preview": script_preview
             }),
         ))
     }

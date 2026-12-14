@@ -51,27 +51,75 @@ impl Tool for GitStatusTool {
 
         if let Some(p) = repo_path {
             let path = Path::new(p);
-            if path.is_dir() {
-                status_cmd.current_dir(path);
-                log_cmd.current_dir(path);
+            if !path.is_dir() {
+                return Err(ToolError::InvalidArguments(format!(
+                    "Repository path '{p}' does not exist or is not a directory"
+                )));
             }
+            status_cmd.current_dir(path);
+            log_cmd.current_dir(path);
         }
 
-        // Bounded waits: git on a hung/slow filesystem (or a locked index)
-        // must not stall the execution indefinitely.
-        let timeout = std::time::Duration::from_secs(10);
-        let status_out = tokio::time::timeout(timeout, status_cmd.output())
-            .await
-            .map_err(|_| ToolError::ExecutionFailed("git status timed out after 10s".to_string()))?
-            .map_err(|e| ToolError::ExecutionFailed(format!("Failed to run git status: {e}")))?;
+        // Bounded waits + bounded capture: git on a hung/slow filesystem
+        // (or a locked index) must not stall indefinitely, and a repo with
+        // 100k dirty files must not buffer unbounded stdout (`.output()`
+        // collects everything before the line cap below ever runs).
+        async fn run_capped(
+            mut cmd: Command,
+            label: &str,
+        ) -> Result<(std::process::ExitStatus, String, String), ToolError> {
+            use std::sync::atomic::AtomicUsize;
+            use std::sync::{Arc, Mutex};
+            cmd.stdin(std::process::Stdio::null());
+            cmd.stdout(std::process::Stdio::piped());
+            cmd.stderr(std::process::Stdio::piped());
+            let mut child = cmd
+                .spawn()
+                .map_err(|e| ToolError::ExecutionFailed(format!("Failed to run {label}: {e}")))?;
+            let out_buf = Arc::new(Mutex::new(Vec::new()));
+            let err_buf = Arc::new(Mutex::new(Vec::new()));
+            let out_task = child.stdout.take().map(|pipe| {
+                tokio::spawn(crate::utils::drain_capped(
+                    pipe,
+                    out_buf.clone(),
+                    Arc::new(AtomicUsize::new(0)),
+                    1_000_000,
+                ))
+            });
+            let err_task = child.stderr.take().map(|pipe| {
+                tokio::spawn(crate::utils::drain_capped(
+                    pipe,
+                    err_buf.clone(),
+                    Arc::new(AtomicUsize::new(0)),
+                    64 * 1024,
+                ))
+            });
+            let status = tokio::time::timeout(std::time::Duration::from_secs(10), child.wait())
+                .await
+                .map_err(|_| ToolError::ExecutionFailed(format!("{label} timed out after 10s")))?
+                .map_err(|e| ToolError::ExecutionFailed(format!("Failed to run {label}: {e}")))?;
+            for task in [out_task, err_task].into_iter().flatten() {
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(1), task).await;
+            }
+            let stdout = String::from_utf8_lossy(
+                &out_buf.lock().unwrap_or_else(|e| e.into_inner()),
+            )
+            .into_owned();
+            let stderr = String::from_utf8_lossy(
+                &err_buf.lock().unwrap_or_else(|e| e.into_inner()),
+            )
+            .into_owned();
+            Ok((status, stdout, stderr))
+        }
 
-        let log_out = tokio::time::timeout(timeout, log_cmd.output())
-            .await
-            .map_err(|_| ToolError::ExecutionFailed("git log timed out after 10s".to_string()))?
-            .map_err(|e| ToolError::ExecutionFailed(format!("Failed to run git log: {e}")))?;
-
-        let status_str = String::from_utf8_lossy(&status_out.stdout).to_string();
-        let log_str = String::from_utf8_lossy(&log_out.stdout).to_string();
+        let (status_status, status_str, status_err) = run_capped(status_cmd, "git status").await?;
+        if !status_status.success() {
+            return Err(ToolError::ExecutionFailed(format!(
+                "git status failed: {}",
+                status_err.trim()
+            )));
+        }
+        let (_log_status, log_str, _log_err) = run_capped(log_cmd, "git log").await?;
 
         let mut lines = status_str.lines();
         let branch_header = lines.next().unwrap_or("## unknown");

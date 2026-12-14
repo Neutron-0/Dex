@@ -14,6 +14,17 @@ pub fn shared_http_client() -> &'static reqwest::Client {
     SHARED_HTTP_CLIENT.get_or_init(|| {
         let redirect_policy = reqwest::redirect::Policy::custom(|attempt| {
             let next_url = attempt.url().as_str().to_string();
+            // A public endpoint redirecting INTO the LAN/loopback is an
+            // SSRF hop regardless of cloud-egress settings: block redirect
+            // targets (previous non-empty) that resolve to local hosts.
+            // The initial request itself is unaffected (direct local
+            // providers like Ollama still work).
+            if !attempt.previous().is_empty() && url_host_is_private(&next_url) {
+                return attempt.error(std::io::Error::new(
+                    std::io::ErrorKind::PermissionDenied,
+                    format!("Redirect to local/private host '{next_url}' blocked"),
+                ));
+            }
             if !is_local_url(&next_url) {
                 let policy = crate::privacy::PrivacyGate::shared().get_policy();
                 if policy.local_only_mode || !policy.allow_cloud_egress {
@@ -122,6 +133,40 @@ pub fn find_case_insensitive(haystack: &str, needle: &str) -> Option<(usize, usi
     None
 }
 
+/// True when the URL's host is a loopback/private/link-local IP literal,
+/// `localhost`, or a `.local`/`.lan`/`.internal` name.
+fn url_host_is_private(destination: &str) -> bool {
+    if is_local_url(destination) {
+        return true;
+    }
+    let trimmed = destination.trim();
+    let after_scheme = match trimmed.split_once("://") {
+        Some((_, rest)) => rest,
+        None => return false,
+    };
+    let authority = after_scheme.split(['/', '?', '#']).next().unwrap_or("");
+    let host_port = authority.rsplit('@').next().unwrap_or(authority);
+    let host = host_port
+        .trim_start_matches('[')
+        .split(']')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if host == "localhost" || host.ends_with(".local") || host.ends_with(".lan") || host.ends_with(".internal") {
+        return true;
+    }
+    match host.parse::<std::net::IpAddr>() {
+        Ok(std::net::IpAddr::V4(v4)) => {
+            v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+        }
+        Ok(std::net::IpAddr::V6(v6)) => v6.is_loopback() || v6.is_unspecified() || v6.is_unique_local(),
+        Err(_) => false,
+    }
+}
+
 /// Strictly determine whether a destination URL targets the local loopback interface or IPC.
 ///
 /// Rejects bypasses like `https://localhost.evil.com` or `https://evil.com/?q=127.0.0.1`.
@@ -191,7 +236,11 @@ pub(crate) fn spawn_test_http_server(response: String) -> u16 {
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
                     let mut buf = [0u8; 8192];
                     let _ = stream.read(&mut buf);
-                    let _ = stream.write_all(response.as_bytes());
+                    // Force Connection: close so reqwest never pools this
+                    // socket for a second request (reuse after our close
+                    // raced as "error sending request" under parallel load).
+                    let wire = response.replacen("\r\n\r\n", "\r\nConnection: close\r\n\r\n", 1);
+                    let _ = stream.write_all(wire.as_bytes());
                     let _ = stream.flush();
                 }
                 Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {

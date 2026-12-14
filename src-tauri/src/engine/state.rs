@@ -227,6 +227,15 @@ impl Execution {
     /// most recent screenshot is always inspectable.
     pub fn store_payload(&mut self, key: String, data: serde_json::Value) {
         let size = serde_json::to_string(&data).map(|s| s.len()).unwrap_or(0);
+        // Hard ceiling: a single payload beyond 4× the whole byte budget
+        // is dropped instead of retained unbounded (the newest-payload
+        // exemption below only stretches to this bound).
+        if size > MAX_PAYLOAD_BYTES * 4 {
+            self.payload_store.remove(&key);
+            self.payload_order.retain(|k| k != &key);
+            self.payload_sizes.remove(&key);
+            return;
+        }
         if self.payload_store.insert(key.clone(), data).is_some() {
             self.payload_order.retain(|k| k != &key);
         }

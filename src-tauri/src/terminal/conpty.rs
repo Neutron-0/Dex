@@ -72,6 +72,15 @@ impl TerminalSession {
 
     /// Write raw input string to process stdin
     pub fn send_input(&self, input: &str) -> Result<(), String> {
+        // Bound a single write (and its scrollback echo): an unbounded
+        // paste would block on the pipe and bloat the retained line.
+        const MAX_INPUT_BYTES: usize = 32 * 1024;
+        if input.len() > MAX_INPUT_BYTES {
+            return Err(format!(
+                "Terminal input too large ({} bytes, max {MAX_INPUT_BYTES})",
+                input.len()
+            ));
+        }
         let mut writer_lock = self.stdin_writer.lock().unwrap_or_else(|e| e.into_inner());
         if let Some(ref mut writer) = *writer_lock {
             writer.write_all(input.as_bytes()).map_err(|e| format!("Failed to write to terminal stdin: {e}"))?;
@@ -196,7 +205,7 @@ impl ConPtyManager {
             }
         }
 
-        let session_id = format!("term_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos());
+        let session_id = format!("term_{}", uuid::Uuid::new_v4().simple());
         let session = Arc::new(TerminalSession::new(session_id.clone(), shell_type.to_string(), working_dir.to_string()));
 
         let target_shell = if shell_type.is_empty() || shell_type == "powershell" {
@@ -223,7 +232,8 @@ impl ConPtyManager {
                 .spawn()
         };
 
-        if let Ok(mut child) = spawn_res {
+        match spawn_res {
+            Ok(mut child) => {
             if let Some(stdin) = child.stdin.take() {
                 *session.stdin_writer.lock().unwrap_or_else(|e| e.into_inner()) = Some(stdin);
             }
@@ -310,9 +320,15 @@ impl ConPtyManager {
             }
 
             *session.child.lock().unwrap_or_else(|e| e.into_inner()) = Some(child);
-        } else {
-            let mut sb = session.scrollback.write().unwrap_or_else(|e| e.into_inner());
-            sb.push(format!("Dex ConPTY Multiplexer [{target_shell}] ready in {working_dir}"));
+            }
+            Err(e) => {
+                // A failed spawn (bad shell, missing cwd) must surface as
+                // an error, not a "ready" session that reports
+                // is_alive=true with no process behind it.
+                return Err(format!(
+                    "Failed to spawn shell '{target_shell}' in '{working_dir}': {e}"
+                ));
+            }
         }
 
         // Insert under the map lock and enforce the cap authoritatively, so

@@ -179,6 +179,49 @@ impl Tool for CodingAgentTool {
                 let worktree_dir = Self::resolve_worktrees_root().join(&session_id);
                 let branch_name = format!("dex/{session_id}");
 
+                // Session-cap check BEFORE creating anything on disk: the
+                // old order created the worktree+branch first, then
+                // refused/evicted — leaking an untracked worktree (and the
+                // evicted session's) forever. Eviction cleans up its
+                // worktree dir and branch best-effort.
+                let evicted: Option<(String, String)> = {
+                    let mut guard =
+                        self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                    if guard.len() >= MAX_WORKER_SESSIONS {
+                        let victim = guard
+                            .values()
+                            .filter(|s| s.status != "running")
+                            .min_by_key(|s| s.start_time_ms)
+                            .map(|s| (s.id.clone(), s.worktree_path.clone(), s.branch.clone()));
+                        match victim {
+                            Some((id, path, branch)) => {
+                                guard.remove(&id);
+                                Some((path, branch))
+                            }
+                            None => {
+                                return Err(ToolError::ExecutionFailed(format!(
+                                    "Worker session limit reached ({MAX_WORKER_SESSIONS} running); wait for one to finish or clean a worktree"
+                                )));
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                };
+                if let Some((path, branch)) = evicted {
+                    let _ = Command::new("git")
+                        .current_dir(&repo_dir)
+                        .args(["worktree", "remove", "--force", &path])
+                        .output()
+                        .await;
+                    let _ = std::fs::remove_dir_all(&path);
+                    let _ = Command::new("git")
+                        .current_dir(&repo_dir)
+                        .args(["branch", "-D", &branch])
+                        .output()
+                        .await;
+                }
+
                 // Run git worktree add -b <branch> <dir> HEAD (bounded wait:
                 // a hung git must not stall the execution forever).
                 let output = tokio::time::timeout(
@@ -215,29 +258,35 @@ impl Tool for CodingAgentTool {
                     exit_code: None,
                 };
 
-                {
+                // Race re-check at insert time (two concurrent prepares can
+                // both pass the pre-check): insert, then if over cap remove
+                // our own row and clean up the just-created worktree. The
+                // guard is dropped before any await (Send future).
+                let over_cap = {
                     let mut guard =
                         self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                    // Bound retained sessions: evict oldest finished ones;
-                    // refuse new worktrees while 32 are live/prepared.
-                    if guard.len() >= MAX_WORKER_SESSIONS {
-                        let victim = guard
-                            .values()
-                            .filter(|s| s.status != "running")
-                            .min_by_key(|s| s.start_time_ms)
-                            .map(|s| s.id.clone());
-                        match victim {
-                            Some(id) => {
-                                guard.remove(&id);
-                            }
-                            None => {
-                                return Err(ToolError::ExecutionFailed(format!(
-                                    "Worker session limit reached ({MAX_WORKER_SESSIONS} running); wait for one to finish or clean a worktree"
-                                )));
-                            }
-                        }
-                    }
                     guard.insert(session_id.clone(), session.clone());
+                    guard.len() > MAX_WORKER_SESSIONS
+                };
+                if over_cap {
+                    self.sessions
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .remove(&session_id);
+                    let _ = Command::new("git")
+                        .current_dir(&repo_dir)
+                        .args(["worktree", "remove", "--force", worktree_dir.to_string_lossy().as_ref()])
+                        .output()
+                        .await;
+                    let _ = std::fs::remove_dir_all(&worktree_dir);
+                    let _ = Command::new("git")
+                        .current_dir(&repo_dir)
+                        .args(["branch", "-D", &branch_name])
+                        .output()
+                        .await;
+                    return Err(ToolError::ExecutionFailed(format!(
+                        "Worker session limit reached ({MAX_WORKER_SESSIONS} running); wait for one to finish or clean a worktree"
+                    )));
                 }
 
                 Ok(ToolOutput::with_data(
@@ -271,11 +320,22 @@ impl Tool for CodingAgentTool {
                     })
                     .unwrap_or_else(|| vec!["check".to_string()]);
 
+                // Reserve the session atomically: refuse a second spawn
+                // while one is running (two workers in one worktree corrupt
+                // git state), and mark running under the same lock hold so
+                // concurrent spawns cannot both pass the check.
                 let worktree_path = {
-                    let guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                    let sess = guard.get(session_id).ok_or_else(|| {
+                    let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                    let sess = guard.get_mut(session_id).ok_or_else(|| {
                         ToolError::InvalidArguments(format!("Session '{session_id}' not found"))
                     })?;
+                    if sess.status == "running" {
+                        return Err(ToolError::ExecutionFailed(format!(
+                            "Worker for session '{session_id}' is already running"
+                        )));
+                    }
+                    sess.status = "running".to_string();
+                    sess.command = format!("{} {}", worker_bin, worker_args.join(" "));
                     sess.worktree_path.clone()
                 };
 
@@ -289,18 +349,20 @@ impl Tool for CodingAgentTool {
                 cmd.stdout(Stdio::null());
                 cmd.stderr(Stdio::null());
 
-                let mut child = cmd
-                    .spawn()
-                    .map_err(|e| ToolError::ExecutionFailed(format!("Failed to spawn worker '{worker_bin}': {e}")))?;
-
-                // Update session state
-                {
-                    let mut guard = self.sessions.lock().unwrap_or_else(|e| e.into_inner());
-                    if let Some(s) = guard.get_mut(session_id) {
-                        s.command = format!("{} {}", worker_bin, worker_args.join(" "));
-                        s.status = "running".to_string();
+                let mut child = match cmd.spawn() {
+                    Ok(c) => c,
+                    Err(e) => {
+                        // Roll back the reservation so the session is usable again.
+                        let mut guard =
+                            self.sessions.lock().unwrap_or_else(|e| e.into_inner());
+                        if let Some(s) = guard.get_mut(session_id) {
+                            s.status = "prepared".to_string();
+                        }
+                        return Err(ToolError::ExecutionFailed(format!(
+                            "Failed to spawn worker '{worker_bin}': {e}"
+                        )));
                     }
-                }
+                };
 
                 let sessions_clone = self.sessions.clone();
                 let sid = session_id.to_string();
@@ -359,7 +421,39 @@ impl Tool for CodingAgentTool {
                     let sess = guard.get(session_id).ok_or_else(|| {
                         ToolError::InvalidArguments(format!("Session '{session_id}' not found"))
                     })?;
+                    if sess.status == "running" {
+                        return Err(ToolError::ExecutionFailed(format!(
+                            "Worker for session '{session_id}' is still running; wait for it to finish before cleaning its worktree"
+                        )));
+                    }
                     (sess.worktree_path.clone(), sess.branch.clone())
+                };
+
+                // Resolve the main repo dir (git-common-dir) so the git
+                // commands run inside a repo even though the app's process
+                // cwd may not be one; relative results resolve against the
+                // worktree path.
+                let repo_cwd = {
+                    let mut cwd = PathBuf::from(&worktree_path);
+                    if let Ok(out) = Command::new("git")
+                        .current_dir(&worktree_path)
+                        .args(["rev-parse", "--git-common-dir"])
+                        .output()
+                        .await
+                    {
+                        if out.status.success() {
+                            let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+                            if !text.is_empty() {
+                                let p = PathBuf::from(&text);
+                                cwd = if p.is_absolute() {
+                                    p
+                                } else {
+                                    PathBuf::from(&worktree_path).join(p)
+                                };
+                            }
+                        }
+                    }
+                    cwd
                 };
 
                 // Prune worktree via git worktree remove --force <path>.
@@ -369,6 +463,7 @@ impl Tool for CodingAgentTool {
                 let mut cleanup_errors: Vec<String> = Vec::new();
 
                 match Command::new("git")
+                    .current_dir(&repo_cwd)
                     .args(["worktree", "remove", "--force", &worktree_path])
                     .output()
                     .await
@@ -383,17 +478,22 @@ impl Tool for CodingAgentTool {
                     Err(e) => cleanup_errors.push(format!("git worktree remove spawn failed: {e}")),
                 }
 
-                // Delete temporary branch (best effort: branch may already be gone)
+                // Delete temporary branch. "not found" is fine (already
+                // gone); any other failure is reported, not swallowed.
                 match Command::new("git")
+                    .current_dir(&repo_cwd)
                     .args(["branch", "-D", &branch])
                     .output()
                     .await
                 {
                     Ok(out) if !out.status.success() => {
-                        log::warn!(target: "coding_agent", "branch delete failed for {branch}: {}", String::from_utf8_lossy(&out.stderr).trim());
+                        let err_text = String::from_utf8_lossy(&out.stderr).trim().to_string();
+                        if !err_text.contains("not found") {
+                            cleanup_errors.push(format!("branch delete failed for {branch}: {err_text}"));
+                        }
                     }
                     Ok(_) => {}
-                    Err(e) => log::warn!(target: "coding_agent", "branch delete spawn failed: {e}"),
+                    Err(e) => cleanup_errors.push(format!("branch delete spawn failed: {e}")),
                 }
 
                 if Path::new(&worktree_path).exists() {

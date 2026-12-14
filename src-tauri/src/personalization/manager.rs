@@ -109,14 +109,10 @@ impl PersonalizationManager {
         self.profile.read().map(|p| p.clone()).unwrap_or_default()
     }
 
-    pub fn update_profile(&self, mut new_profile: PersonalizationProfile) -> Result<(), String> {
-        // Normalize before persisting: the IPC payload and the on-disk JSON
-        // are both untrusted input for this store.
-        sanitize_profile(&mut new_profile);
-        new_profile.updated_at_utc = chrono::Utc::now().to_rfc3339();
-
-        // Persist first: a profile that cannot be stored must not be
-        // reported as saved while the next launch loads the old one.
+    /// Persist `profile` to SQLite + JSON mirror (no locking here; callers
+    /// hold the profile write lock so mutate→persist→apply is atomic
+    /// against concurrent updates).
+    fn persist_profile(&self, new_profile: &PersonalizationProfile) -> Result<(), String> {
         if let Some(ref storage_path) = self.storage_path {
             // SQLite persistence
             if let Some(db) = crate::storage::Database::shared() {
@@ -130,16 +126,25 @@ impl PersonalizationManager {
                 fs::create_dir_all(parent)
                     .map_err(|e| format!("Failed to create the personalization directory: {e}"))?;
             }
-            let json = serde_json::to_string_pretty(&new_profile).map_err(|e| e.to_string())?;
+            let json = serde_json::to_string_pretty(new_profile).map_err(|e| e.to_string())?;
             fs::write(storage_path, json)
                 .map_err(|e| format!("Failed to write the personalization profile: {e}"))?;
         }
+        Ok(())
+    }
 
-        {
-            let mut guard = self.profile.write().map_err(|e| e.to_string())?;
-            *guard = new_profile;
-        }
+    pub fn update_profile(&self, mut new_profile: PersonalizationProfile) -> Result<(), String> {
+        // Normalize before persisting: the IPC payload and the on-disk JSON
+        // are both untrusted input for this store.
+        sanitize_profile(&mut new_profile);
+        new_profile.updated_at_utc = chrono::Utc::now().to_rfc3339();
 
+        // Hold the write lock across persist+apply so concurrent updates
+        // cannot interleave into a lost-update (persist first: a profile
+        // that cannot be stored must not be reported as saved).
+        let mut guard = self.profile.write().map_err(|e| e.to_string())?;
+        self.persist_profile(&new_profile)?;
+        *guard = new_profile;
         Ok(())
     }
 
@@ -154,15 +159,20 @@ impl PersonalizationManager {
             ));
         }
         let dev_case_mode = normalize_case_mode(&dev_case_mode);
-        let mut profile = self.get_profile();
         let lower = process_name.to_lowercase();
+
+        // Mutate under the write lock (clone → mutate → persist → assign):
+        // the old clone-outside/update_profile cycle lost concurrent
+        // mapping writes.
+        let mut guard = self.profile.write().map_err(|e| e.to_string())?;
+        let mut profile = guard.clone();
 
         if let Some(existing) = profile
             .app_mappings
             .iter_mut()
             .find(|m| m.process_name.to_lowercase() == lower)
         {
-            existing.dev_case_mode = dev_case_mode;
+            existing.dev_case_mode = dev_case_mode.clone();
         } else {
             if profile.app_mappings.len() >= MAX_APP_MAPPINGS {
                 return Err(format!(
@@ -175,7 +185,11 @@ impl PersonalizationManager {
             });
         }
 
-        self.update_profile(profile)
+        sanitize_profile(&mut profile);
+        profile.updated_at_utc = chrono::Utc::now().to_rfc3339();
+        self.persist_profile(&profile)?;
+        *guard = profile;
+        Ok(())
     }
 
     /// Resolve the target dev casing mode for a given application process name

@@ -193,14 +193,30 @@ impl AsrEngine for CloudWhisperEngine {
             .send()
             .map_err(|e| format!("Cloud Whisper request failed: {e}"))?;
 
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let err_text = resp.text().unwrap_or_default();
-            return Err(format!("Cloud Whisper returned HTTP {status}: {err_text}"));
+        // Bounded reads: `resp.text()`/`resp.json()` buffer unbounded
+        // bodies from the remote endpoint into memory.
+        fn read_capped(resp: reqwest::blocking::Response, cap: usize) -> Result<Vec<u8>, String> {
+            use std::io::Read;
+            let mut buf = Vec::new();
+            resp.take((cap + 1) as u64)
+                .read_to_end(&mut buf)
+                .map_err(|e| format!("Failed to read response body: {e}"))?;
+            if buf.len() > cap {
+                return Err(format!("Response body exceeded {cap}-byte cap"));
+            }
+            Ok(buf)
         }
 
-        let body_json: Value = resp
-            .json()
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_bytes = read_capped(resp, 64 * 1024).unwrap_or_default();
+            let err_text = String::from_utf8_lossy(&err_bytes).into_owned();
+            let excerpt = crate::utils::truncate_str(err_text.trim(), 500);
+            return Err(format!("Cloud Whisper returned HTTP {status}: {excerpt}"));
+        }
+
+        let body_bytes = read_capped(resp, 1024 * 1024)?;
+        let body_json: Value = serde_json::from_slice(&body_bytes)
             .map_err(|e| format!("Failed to parse Whisper JSON: {e}"))?;
 
         let text = body_json["text"]

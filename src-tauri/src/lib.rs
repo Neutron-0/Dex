@@ -122,7 +122,7 @@ pub fn run() {
     let personalization_state = personalization_manager.clone();
     let model_state = model_manager.clone();
     let proactive_state = proactive_engine.clone();
-    let skill_manager = Arc::new(SkillManager::new());
+    let skill_manager = SkillManager::shared().clone();
     let skill_manager_state = SkillManagerHandle(skill_manager.clone());
     let native_tts = Arc::new(voice::NativeTtsEngine::new());
     let native_tts_state = NativeTtsHandle(native_tts);

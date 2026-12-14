@@ -88,9 +88,12 @@ impl Tool for ExecuteTerminalTool {
 
         if let Some(cwd) = cwd_opt {
             let p = Path::new(cwd);
-            if p.is_dir() {
-                cmd.current_dir(p);
+            if !p.is_dir() {
+                return Err(ToolError::InvalidArguments(format!(
+                    "Working directory '{cwd}' does not exist or is not a directory"
+                )));
             }
+            cmd.current_dir(p);
         }
 
         cmd.stdin(std::process::Stdio::null());
@@ -218,6 +221,14 @@ impl Tool for ExecuteTerminalTool {
             "stderr_truncated": stderr_total > MAX_STREAM_BYTES,
         });
 
+        if exit_code != 0 {
+            // A non-zero exit is a failed step, not a successful one: the
+            // executor marks Ok steps Success and runs dependents. The
+            // formatted summary (with captured output) rides along as the
+            // error observation so the agent still sees stdout/stderr.
+            return Err(ToolError::ExecutionFailed(summary));
+        }
+
         Ok(ToolOutput::with_data(summary, data))
     }
 }
@@ -238,11 +249,10 @@ mod tests {
         let failing = tool
             .execute(json!({ "command": "exit 3" }))
             .await
-            .expect("exit-code command must complete");
+            .expect_err("non-zero exit must be a tool failure, not a success");
         assert!(
-            failing.summary.contains("code 3"),
-            "summary: {}",
-            failing.summary
+            failing.to_string().contains("code 3"),
+            "error must report the exit code: {failing}"
         );
     }
 

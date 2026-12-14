@@ -378,6 +378,34 @@ impl ExecutionRuntime {
 
                 let mut hist = self.history.write().await;
                 hist.push(summary);
+                if hist.len() > 1000 {
+                    let excess = hist.len() - 1000;
+                    hist.drain(..excess);
+                }
+                drop(hist);
+
+                // Same active-map bound as the planned path: without it,
+                // agent-loop executions (and their payloads) accumulated
+                // for the process lifetime.
+                while active.len() > 100 {
+                    let victim = active
+                        .iter()
+                        .find(|(_, e)| {
+                            matches!(
+                                e.status,
+                                ExecutionStatus::Completed
+                                    | ExecutionStatus::Failed
+                                    | ExecutionStatus::Cancelled
+                            )
+                        })
+                        .map(|(k, _)| k.clone());
+                    match victim {
+                        Some(key) => {
+                            active.remove(&key);
+                        }
+                        None => break,
+                    }
+                }
             }
         } else {
             // Offline fallback planner
@@ -499,6 +527,32 @@ impl ExecutionRuntime {
                             exec.status = ExecutionStatus::WaitingApproval;
                             if !already_waiting {
                                 let step = &exec.steps[step_idx];
+                                let mut args_json = step
+                                    .tool_arguments
+                                    .as_ref()
+                                    .map(|v| {
+                                        serde_json::to_string_pretty(v)
+                                            .unwrap_or_else(|_| v.to_string())
+                                    })
+                                    .unwrap_or_default();
+                                // Skill execution approval must show the
+                                // script being approved, not just its id.
+                                if step.tool_name.as_deref() == Some("execute_skill") {
+                                    if let Some(sid) = step
+                                        .tool_arguments
+                                        .as_ref()
+                                        .and_then(|v| v.get("skill_id"))
+                                        .and_then(|v| v.as_str())
+                                    {
+                                        if let Some(preview) =
+                                            crate::skills::SkillManager::script_approval_preview(sid)
+                                        {
+                                            args_json = format!(
+                                                "{args_json}\n\n--- script preview ---\n{preview}"
+                                            );
+                                        }
+                                    }
+                                }
                                 let _ = self.event_tx.send(ExecutionEvent::ApprovalRequested {
                                     execution_id: execution_id.clone(),
                                     step_id: step.id.clone(),
@@ -507,14 +561,7 @@ impl ExecutionRuntime {
                                         .clone()
                                         .unwrap_or_else(|| "action".to_string()),
                                     description: step.intent.clone(),
-                                    args_json: step
-                                        .tool_arguments
-                                        .as_ref()
-                                        .map(|v| {
-                                            serde_json::to_string_pretty(v)
-                                                .unwrap_or_else(|_| v.to_string())
-                                        })
-                                        .unwrap_or_default(),
+                                    args_json,
                                     timestamp_ms: chrono::Utc::now().timestamp_millis() as u64,
                                 });
                             }
@@ -760,8 +807,28 @@ impl ExecutionRuntime {
             let duration_ms = end_time.saturating_sub(exec.created_at_ms);
             let failed = last_failed || exec.error.is_some();
 
+            // Steps still Pending at loop exit means the step cap (or an
+            // approval timeout path) stopped the run early — that is an
+            // incomplete execution, not a completion.
+            let incomplete_steps = exec
+                .steps
+                .iter()
+                .filter(|s| s.status == StepStatus::Pending)
+                .count();
+
             if exec.status == ExecutionStatus::Cancelled {
                 // Cancellation event was already emitted by cancel_execution.
+            } else if incomplete_steps > 0 && !failed {
+                let err = format!(
+                    "Execution stopped with {incomplete_steps} step(s) incomplete (step limit reached)"
+                );
+                exec.status = ExecutionStatus::Failed;
+                exec.error = Some(err.clone());
+                let _ = self.event_tx.send(ExecutionEvent::ExecutionFailed {
+                    execution_id: execution_id.clone(),
+                    error: err,
+                    timestamp_ms: end_time,
+                });
             } else if failed {
                 exec.status = ExecutionStatus::Failed;
                 let err = exec
@@ -1069,6 +1136,21 @@ impl ExecutionRuntime {
     /// Voice cancel/explain must use this — `get_history` only contains
     /// *finalized* runs, so cancelling `get_history(1)` silently no-ops
     /// against an already-finished execution while a real run continues.
+    /// Any non-terminal execution (live or dry-run) currently in flight.
+    /// Used to refuse data wipes mid-run: a live run re-saves its summary
+    /// on finalize, resurrecting wiped history behind the user's back.
+    pub async fn has_live_execution(&self) -> bool {
+        let active = self.active_executions.read().await;
+        active.values().any(|e| {
+            !matches!(
+                e.status,
+                ExecutionStatus::Completed
+                    | ExecutionStatus::Failed
+                    | ExecutionStatus::Cancelled
+            )
+        })
+    }
+
     pub async fn get_active_execution(&self) -> Option<Execution> {
         let active = self.active_executions.read().await;
         active

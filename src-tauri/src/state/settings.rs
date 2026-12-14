@@ -568,11 +568,10 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
         cfg.has_api_key = !cfg.api_key.trim().is_empty();
     }
 
-    // Apply immediately (no restart) so tightening autonomy affects the very
-    // next tool dispatch in this session.
-    crate::computer_use::set_active_max_tier(crate::computer_use::AutonomyTier::parse_setting(
-        &merged.max_autonomous_tier,
-    ));
+    // Capture the ceiling now, but apply it only after persistence succeeds
+    // (below): applying first meant a failed save still changed this
+    // session's autonomy while the UI reported "not saved".
+    let max_tier_setting = merged.max_autonomous_tier.clone();
 
     let mut encrypted = merged;
     map_api_keys(&mut encrypted, encrypt_api_key);
@@ -595,7 +594,15 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     if let Some(e) = db_error {
         return Err(e);
     }
-    confy_result
+    confy_result?;
+
+    // Apply immediately (no restart) so tightening autonomy affects the very
+    // next tool dispatch in this session — but only once the value is
+    // durably stored, so RAM never diverges from disk on a failed save.
+    crate::computer_use::set_active_max_tier(crate::computer_use::AutonomyTier::parse_setting(
+        &max_tier_setting,
+    ));
+    Ok(())
 }
 
 #[cfg(test)]

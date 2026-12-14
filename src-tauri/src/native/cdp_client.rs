@@ -143,6 +143,9 @@ impl CdpClient {
             port,
             client: reqwest::Client::builder()
                 .timeout(Duration::from_secs(5))
+                // Loopback DevTools endpoints never redirect; following one
+                // would let any process on the port bounce requests outward.
+                .redirect(reqwest::redirect::Policy::none())
                 .build()
                 .unwrap_or_default(),
         }
@@ -217,17 +220,31 @@ impl CdpClient {
                 if path.exists() {
                     let port_flag = format!("--remote-debugging-port={}", self.port);
                     let addr_flag = "--remote-debugging-address=127.0.0.1";
-                    let profile_dir = std::env::temp_dir().join("DexBrowserProfile");
-                    let _ = std::fs::create_dir_all(&profile_dir);
+                    // Per-launch random profile dir: a fixed predictable
+                    // temp path can be pre-created/squatted (junction) by
+                    // another local process before first launch.
+                    let suffix: String = uuid::Uuid::new_v4().simple().to_string().chars().take(12).collect();
+                    let profile_dir = std::env::temp_dir().join(format!("DexBrowserProfile-{suffix}"));
+                    if std::fs::create_dir_all(&profile_dir).is_err() {
+                        continue;
+                    }
                     let profile_flag = format!("--user-data-dir={}", profile_dir.display());
 
-                    let _ = std::process::Command::new(path)
-                        .arg(port_flag)
+                    match std::process::Command::new(&path)
+                        .arg(&port_flag)
                         .arg(addr_flag)
-                        .arg(profile_flag)
-                        .spawn();
-                    launched = true;
-                    break;
+                        .arg(&profile_flag)
+                        .spawn()
+                    {
+                        Ok(_) => {
+                            launched = true;
+                            break;
+                        }
+                        Err(e) => {
+                            log::warn!(target: "cdp", "failed to launch {}: {e}", path.display());
+                            continue;
+                        }
+                    }
                 }
             }
 

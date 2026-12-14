@@ -157,13 +157,27 @@ impl BrowserBridge {
                 }
                 Err(format!("Direct DOM element click on '{selector}' requires a Chromium browser started with --remote-debugging-port=9222. Alternatively, use 'vlm_visual_ground' or 'computer' left_click to click on screen visually."))
             }
-            BrowserAction::Type { selector: _, text, clear_first: _ } => {
-                crate::native::win32::type_text(&text)?;
-                Ok(BrowserActionResult {
-                    success: true,
-                    message: format!("Typed {} characters into active browser window", text.len()),
-                    output_data: Some(serde_json::json!({ "chars_typed": text.len() })),
-                })
+            BrowserAction::Type { selector, text, clear_first: _ } => {
+                // The fallback must target the element: typing into
+                // whatever has foreground focus (terminal/chat) while
+                // reporting a DOM fill is a wrong-target hazard. Resolve
+                // the element via UIA, click to focus it, then type;
+                // refuse when it cannot be found (CDP would be needed).
+                if let Ok(elements) = crate::native::uia::UiAutomationEngine::get_active_window_elements() {
+                    let lower = selector.to_lowercase();
+                    if let Some(el) = elements.into_iter().find(|e| e.name.to_lowercase().contains(&lower) || e.id.contains(&selector)) {
+                        let (cx, cy) = el.bounds.center();
+                        crate::native::win32::move_cursor_to(cx, cy);
+                        crate::native::win32::click_mouse()?;
+                        crate::native::win32::type_text(&text)?;
+                        return Ok(BrowserActionResult {
+                            success: true,
+                            message: format!("Typed {} characters into '{}' via UI Automation focus", text.len(), el.name),
+                            output_data: Some(serde_json::json!({ "chars_typed": text.len(), "target": el.name })),
+                        });
+                    }
+                }
+                Err(format!("Direct DOM typing into '{selector}' requires a Chromium browser started with --remote-debugging-port=9222 (element not found via UI Automation)."))
             }
             BrowserAction::Scroll { delta_x: _, delta_y } => {
                 let lines = (delta_y / 100.0).clamp(-15.0, 15.0) as i32;

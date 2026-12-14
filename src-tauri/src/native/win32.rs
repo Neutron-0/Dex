@@ -164,6 +164,15 @@ pub fn focus_window(title: &str) -> Result<(), String> {
     unsafe {
         let _ = ShowWindow(HWND(hwnd as *mut _), SW_RESTORE);
         let _ = SetForegroundWindow(HWND(hwnd as *mut _));
+        // Windows may refuse the foreground steal (foreground-lock timeout,
+        // UIPI). Claiming success anyway sends later typing to the wrong
+        // window — verify the OS actually focused the target.
+        let actual = GetForegroundWindow();
+        if actual.0 as isize != hwnd {
+            return Err(format!(
+                "Window matching '{title}' exists but could not be brought to the foreground (OS refused focus)"
+            ));
+        }
     }
     Ok(())
 }
@@ -298,7 +307,8 @@ pub fn close_window(title: &str) -> Result<(), String> {
     let hwnd = find_window_by_title(title)
         .ok_or_else(|| format!("Window matching '{title}' not found"))?;
     unsafe {
-        let _ = PostMessageW(HWND(hwnd as *mut _), WM_CLOSE, None, None);
+        PostMessageW(HWND(hwnd as *mut _), WM_CLOSE, None, None)
+            .map_err(|e| format!("Failed to close window matching '{title}': {e}"))?;
     }
     Ok(())
 }
@@ -485,7 +495,12 @@ pub fn click_mouse() -> Result<(), String> {
                 },
             },
         };
-        SendInput(&[down_input, up_input], std::mem::size_of::<INPUT>() as i32);
+        let sent = SendInput(&[down_input, up_input], std::mem::size_of::<INPUT>() as i32);
+        if sent < 2 {
+            return Err(format!(
+                "SendInput inserted {sent}/2 mouse events (input blocked by policy/UIPI?)"
+            ));
+        }
     }
     Ok(())
 }
@@ -520,7 +535,10 @@ pub fn move_mouse_to(x: i32, y: i32) -> Result<(), String> {
         };
 
         let _ = SetCursorPos(x, y);
-        SendInput(&[move_input], std::mem::size_of::<INPUT>() as i32);
+        let sent = SendInput(&[move_input], std::mem::size_of::<INPUT>() as i32);
+        if sent < 1 {
+            return Err("SendInput inserted 0/1 mouse-move events (input blocked?)".to_string());
+        }
     }
     Ok(())
 }
@@ -584,7 +602,12 @@ pub fn click_mouse_at(x: i32, y: i32) -> Result<(), String> {
 
         let _ = SetCursorPos(x, y);
         let inputs = [move_input, down_input, up_input];
-        SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        let sent = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        if sent < 3 {
+            return Err(format!(
+                "SendInput inserted {sent}/3 mouse events (input blocked by policy/UIPI?)"
+            ));
+        }
     }
     Ok(())
 }

@@ -17,7 +17,15 @@ fn get_memory_file_path() -> PathBuf {
 
 pub fn load_memories() -> HashMap<String, String> {
     let _guard = MEMORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    
+    load_memories_locked()
+}
+
+/// Load assuming MEMORY_LOCK is already held by the caller. Splitting the
+/// lock/load/save cycle this way lets remember/forget hold one lock across
+/// the whole read-modify-write instead of losing updates between the
+/// load-lock release and the save-lock acquisition.
+fn load_memories_locked() -> HashMap<String, String> {
+
     // First try SQLite database
     if let Some(db) = Database::shared() {
         let db_mems = db.list_memories();
@@ -39,7 +47,12 @@ pub fn load_memories() -> HashMap<String, String> {
 
 pub fn save_memories(map: &HashMap<String, String>) -> Result<(), String> {
     let _guard = MEMORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    
+    save_memories_locked(map)
+}
+
+/// Save assuming MEMORY_LOCK is already held (see load_memories_locked).
+fn save_memories_locked(map: &HashMap<String, String>) -> Result<(), String> {
+
     // Write to SQLite. A failed write must be reported: the SQLite store
     // is authoritative when it holds rows, so a swallowed error would
     // make a "saved" memory invisible to every later read.
@@ -77,11 +90,20 @@ pub fn remember(key: &str, value: &str) -> Result<String, String> {
             value.chars().count()
         ));
     }
-    let mut map = load_memories();
+    // Hold the lock across load→mutate→save: releasing it between the
+    // load and the save let concurrent remember/forget calls lost-update.
+    let _guard = MEMORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = load_memories_locked();
+    const MAX_MEMORIES: usize = 1000;
+    if !map.contains_key(key) && map.len() >= MAX_MEMORIES {
+        return Err(format!(
+            "Memory store is full (max {MAX_MEMORIES} entries); forget something first"
+        ));
+    }
     map.insert(key.to_string(), value.to_string());
     // save_memories persists to SQLite (authoritative) and mirrors to the
     // JSON file; a failed write is reported instead of being swallowed.
-    save_memories(&map)?;
+    save_memories_locked(&map)?;
     Ok(format!("Saved memory '{key}'"))
 }
 
@@ -96,7 +118,8 @@ pub fn recall(key: &str) -> Option<String> {
 }
 
 pub fn forget(key: &str) -> Result<String, String> {
-    let mut map = load_memories();
+    let _guard = MEMORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut map = load_memories_locked();
     // The key may live in the SQLite store only (the JSON mirror can lag
     // behind), so the database deletion decides whether it existed.
     let deleted_in_db = match Database::shared() {
@@ -108,7 +131,7 @@ pub fn forget(key: &str) -> Result<String, String> {
         return Err(format!("No memory found for '{key}'"));
     }
     // Rewrite the mirror without the removed key.
-    save_memories(&map)?;
+    save_memories_locked(&map)?;
     Ok(format!("Removed memory '{key}'"))
 }
 

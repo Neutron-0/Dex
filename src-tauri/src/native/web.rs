@@ -46,7 +46,9 @@ pub async fn web_search(query: &str) -> Result<String, String> {
                 return Ok(answer);
             }
         }
-        Ok(format!("Completed web search for: {clean_query}"))
+        Err(format!(
+            "Web search found no results for '{clean_query}' (all search engines returned nothing)"
+        ))
     } else {
         let formatted: Vec<String> = items
             .into_iter()

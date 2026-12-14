@@ -349,10 +349,26 @@ pub async fn validate_provider(
     };
     // A Groq key (`gsk_…`) pasted while the xAI/Grok provider is selected
     // would otherwise be sent to api.x.ai and always rejected. Route it to
-    // the Groq endpoint and say so in the result message.
+    // the Groq endpoint and say so in the result message. Host comparison
+    // is exact: `groq.com.evil.example` must not count as Groq.
+    let base_host = base_url
+        .split("://")
+        .nth(1)
+        .unwrap_or(&base_url)
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or("")
+        .rsplit('@')
+        .next()
+        .unwrap_or("")
+        .split(':')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase();
     let groq_key_under_xai = (p == "grok" || p == "xai")
         && key.starts_with("gsk_")
-        && !base_url.contains("groq.com");
+        && base_host != "groq.com"
+        && base_host != "api.groq.com";
     let effective_base_url = if groq_key_under_xai {
         "https://api.groq.com/openai/v1".to_string()
     } else {
@@ -435,7 +451,13 @@ pub async fn validate_provider(
 
     let status_code = resp.status();
     if !status_code.is_success() {
-        let body = resp.text().await.unwrap_or_default();
+        // Bounded read: an error body must not buffer unbounded (and the
+        // message only ever shows a short excerpt).
+        let body_bytes = crate::native::web::read_bytes_capped(resp, 64 * 1024)
+            .await
+            .unwrap_or_default();
+        let body_full = String::from_utf8_lossy(&body_bytes).into_owned();
+        let body: String = crate::utils::truncate_str(body_full.trim(), 500).to_string();
         let (status, label) = match status_code.as_u16() {
             401 => (ProviderValidationStatus::InvalidKey, "API key rejected (HTTP 401)"),
             403 => (ProviderValidationStatus::PermissionDenied, "Permission denied (HTTP 403)"),
@@ -451,17 +473,30 @@ pub async fn validate_provider(
         );
     }
 
-    let val: serde_json::Value = match resp.json().await {
-        Ok(v) => v,
-        Err(e) => {
-            return base_result(
-                ProviderValidationStatus::ProviderUnavailable,
-                format!("Provider responded but the model list could not be parsed: {e}"),
-                Some(status_code.as_u16()),
-                vec![],
-            )
-        }
-    };
+    // Bounded read (2 MiB): `resp.json()` would happily buffer an
+    // unbounded catalog/error payload into memory.
+    let val: serde_json::Value =
+        match crate::native::web::read_bytes_capped(resp, 2 * 1024 * 1024).await {
+            Ok(bytes) => match serde_json::from_slice(&bytes) {
+                Ok(v) => v,
+                Err(e) => {
+                    return base_result(
+                        ProviderValidationStatus::ProviderUnavailable,
+                        format!("Provider responded but the model list could not be parsed: {e}"),
+                        Some(status_code.as_u16()),
+                        vec![],
+                    )
+                }
+            },
+            Err(e) => {
+                return base_result(
+                    ProviderValidationStatus::ProviderUnavailable,
+                    format!("Provider responded but the model list could not be read: {e}"),
+                    Some(status_code.as_u16()),
+                    vec![],
+                )
+            }
+        };
 
     let models = parse_models_response(&p, &effective_base_url, &val);
     if models.is_empty() {

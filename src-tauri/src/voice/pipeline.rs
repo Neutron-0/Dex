@@ -825,17 +825,46 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                     return Ok(format!("Focused {app_name}: {}", res.summary));
                 }
 
-                // If not running, launch via Universal App Launcher
-                match crate::native::win32::launch_app(&app_name) {
-                    Ok(msg) => Ok(msg),
-                    Err(e) => Ok(format!("Attempted to launch {app_name}: {e}")),
+                // If not running, launch via the launch_app TOOL — but only
+                // for autonomy-AllowAutonomous (friendly alias) names. The
+                // direct win32 call bypassed the dangerous-name policy, so
+                // a misheard/ambient "open powershell" launched a shell
+                // with no approval anywhere in the path.
+                let (_tier, decision) = crate::computer_use::AutonomyPolicy::current()
+                    .evaluate_tool("launch_app", &json!({ "app_name": app_name }));
+                match decision {
+                    crate::computer_use::AutonomyDecision::AllowAutonomous
+                    | crate::computer_use::AutonomyDecision::AllowWithCheckpoint => {
+                        match self
+                            .tools
+                            .execute_approved("launch_app", json!({ "app_name": app_name }))
+                            .await
+                        {
+                            Ok(res) => Ok(res.summary),
+                            Err(e) => Ok(format!("Attempted to launch {app_name}: {e:?}")),
+                        }
+                    }
+                    _ => Ok(format!(
+                        "I can't launch '{app_name}' by voice — that's not a friendly app alias. Use the chat to approve it there."
+                    )),
                 }
             }
             DeterministicAction::CloseApp { app_name } => {
-                // Post WM_CLOSE to the matching window directly. (This
-                // previously called perform_undo(), which sends Ctrl+Z —
-                // "close notepad" undid the user's last edit instead of
-                // closing anything.) WM_CLOSE lets the app prompt to save.
+                // Tier4-blocked patterns never run by voice. (Tier3 close
+                // via an exact spoken command in an assistant session is
+                // the user's own instruction; WM_CLOSE still lets the app
+                // prompt to save unsaved work.)
+                let (_tier, decision) = crate::computer_use::AutonomyPolicy::current()
+                    .evaluate_tool(
+                        "computer_use",
+                        &json!({ "primitive": "close_app", "app_name": app_name }),
+                    );
+                if matches!(
+                    decision,
+                    crate::computer_use::AutonomyDecision::Block { .. }
+                ) {
+                    return Ok(format!("I won't close '{app_name}' by voice — that request is blocked by policy."));
+                }
                 match crate::native::win32::close_window(&app_name) {
                     Ok(()) => Ok(format!("Closed {app_name}")),
                     Err(e) => Ok(format!("Could not close {app_name}: {e}")),
@@ -915,7 +944,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 Ok(res.summary)
             }
             DeterministicAction::ExecuteSkill { skill_id, skill_name } => {
-                let mgr = crate::skills::SkillManager::new();
+                let mgr = crate::skills::SkillManager::shared();
                 // Voice-path trust gate: spoken commands must not execute
                 // downloaded catalog packs (created_by="system", ingested
                 // from disk SKILL.md folders). Built-in presets, user-taught,
@@ -942,7 +971,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 }
             }
             DeterministicAction::SelfEngineerSkill { intent, instruction } => {
-                let mgr = crate::skills::SkillManager::new();
+                let mgr = crate::skills::SkillManager::shared();
                 let llm = crate::engine::llm::LlmClient::from_settings();
                 match mgr.self_engineer_and_test(&intent, &instruction, &llm).await {
                     Ok(learned) => Ok(format!("I've learned how to {}. New skill '{}' registered.", intent, learned.name)),

@@ -242,6 +242,21 @@ impl DevelopmentAgentAdapter for AntiGravityHandoffAdapter {
     }
 
     async fn dispatch_handoff(&self, handoff: &EngineeringHandoff) -> Result<HandoffDispatchResult, String> {
+        // The id becomes a filename (`{id}.json` / `{id}.md`): reject
+        // anything that is not a plain filename stem so a crafted id
+        // (`../x`) cannot write outside `.dex/handoffs/`.
+        if handoff.handoff_id.is_empty()
+            || handoff.handoff_id.len() > 128
+            || !handoff
+                .handoff_id
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        {
+            return Err(format!(
+                "Invalid handoff id '{}': must be 1-128 chars of [A-Za-z0-9_-]",
+                handoff.handoff_id
+            ));
+        }
         let repo_path = Path::new(&handoff.repository_location);
         let handoff_dir = repo_path.join(".dex").join("handoffs");
         std::fs::create_dir_all(&handoff_dir)
@@ -407,5 +422,50 @@ impl DevelopmentAgentAdapter for AntiGravityHandoffAdapter {
                 test_output_summary: "No verification command supplied; checked git status only.".to_string(),
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn handoff_with_id(id: &str, repo: &Path) -> EngineeringHandoff {
+        let mut h = AntiGravityHandoffAdapter::build_handoff(
+            repo,
+            "test-project",
+            "test objective",
+            Vec::new(),
+            Vec::new(),
+        );
+        h.handoff_id = id.to_string();
+        h
+    }
+
+    #[tokio::test]
+    async fn dispatch_rejects_traversal_handoff_ids() {
+        let adapter = AntiGravityHandoffAdapter::new();
+        let repo = std::env::temp_dir();
+        for bad in ["../evil", "..\\evil", "a/b", "a\\b", "", "has space", "semi;colon"] {
+            let h = handoff_with_id(bad, &repo);
+            let err = adapter
+                .dispatch_handoff(&h)
+                .await
+                .expect_err("traversal id must be rejected");
+            assert!(err.contains("Invalid handoff id"), "{bad}: {err}");
+        }
+    }
+
+    #[tokio::test]
+    async fn dispatch_accepts_uuid_shaped_ids() {
+        let dir = std::env::temp_dir().join(format!("dex-handoff-test-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let adapter = AntiGravityHandoffAdapter::new();
+        let h = handoff_with_id("handoff_0123456789abcdef0123456789abcdef", &dir);
+        let res = adapter
+            .dispatch_handoff(&h)
+            .await
+            .expect("valid id must dispatch");
+        assert!(res.artifact_path.exists(), "handoff artifact must exist");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

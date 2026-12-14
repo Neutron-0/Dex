@@ -81,44 +81,44 @@ impl Tool for VoiceTextEditTool {
             match op {
                 "select_all" => {
                     // Ctrl + A
-                    send_key_combo(&[VK_CONTROL, VK_A]);
+                    send_key_combo(&[VK_CONTROL, VK_A])?;
                 }
                 "select_line" => {
                     // Home -> Shift + End
-                    send_single_key(VK_HOME);
-                    send_key_combo(&[VK_SHIFT, VK_END]);
+                    send_single_key(VK_HOME)?;
+                    send_key_combo(&[VK_SHIFT, VK_END])?;
                 }
                 "select_word_left" => {
                     // Ctrl + Shift + Left
-                    send_key_combo(&[VK_CONTROL, VK_SHIFT, VK_LEFT]);
+                    send_key_combo(&[VK_CONTROL, VK_SHIFT, VK_LEFT])?;
                 }
                 "select_word_right" => {
                     // Ctrl + Shift + Right
-                    send_key_combo(&[VK_CONTROL, VK_SHIFT, VK_RIGHT]);
+                    send_key_combo(&[VK_CONTROL, VK_SHIFT, VK_RIGHT])?;
                 }
                 "delete_word_left" => {
                     // Ctrl + Backspace
-                    send_key_combo(&[VK_CONTROL, VK_BACK]);
+                    send_key_combo(&[VK_CONTROL, VK_BACK])?;
                 }
                 "delete_line" => {
                     // Home -> Shift + End -> Delete
-                    send_single_key(VK_HOME);
-                    send_key_combo(&[VK_SHIFT, VK_END]);
-                    send_single_key(VK_DELETE);
+                    send_single_key(VK_HOME)?;
+                    send_key_combo(&[VK_SHIFT, VK_END])?;
+                    send_single_key(VK_DELETE)?;
                 }
                 "go_to_start_of_line" => {
-                    send_single_key(VK_HOME);
+                    send_single_key(VK_HOME)?;
                 }
                 "go_to_end_of_line" => {
-                    send_single_key(VK_END);
+                    send_single_key(VK_END)?;
                 }
                 "indent" => {
                     // Tab at the caret (editors indent the line/selection).
-                    send_single_key(VK_TAB);
+                    send_single_key(VK_TAB)?;
                 }
                 "unindent" => {
                     // Shift+Tab dedents in editors.
-                    send_key_combo(&[VK_SHIFT, VK_TAB]);
+                    send_key_combo(&[VK_SHIFT, VK_TAB])?;
                 }
                 other => {
                     return Err(ToolError::InvalidArguments(format!("Unsupported text operation: {}", other)));
@@ -131,7 +131,9 @@ impl Tool for VoiceTextEditTool {
     }
 }
 
-unsafe fn send_single_key(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY) {
+unsafe fn send_single_key(
+    vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY,
+) -> Result<(), ToolError> {
     let inputs = [
         INPUT {
             r#type: INPUT_KEYBOARD,
@@ -158,11 +160,18 @@ unsafe fn send_single_key(vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTU
             },
         },
     ];
-    let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    let sent = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    if sent < 2 {
+        return Err(ToolError::ExecutionFailed(format!(
+            "SendInput inserted {sent}/2 key events (input blocked?)"
+        )));
+    }
+    Ok(())
 }
 
-
-unsafe fn send_key_combo(keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY]) {
+unsafe fn send_key_combo(
+    keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY],
+) -> Result<(), ToolError> {
     let mut inputs = Vec::with_capacity(keys.len() * 2);
 
     // Key downs
@@ -197,7 +206,14 @@ unsafe fn send_key_combo(keys: &[windows::Win32::UI::Input::KeyboardAndMouse::VI
         });
     }
 
-    let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    let sent = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+    let expected = inputs.len() as u32;
+    if sent < expected {
+        return Err(ToolError::ExecutionFailed(format!(
+            "SendInput inserted {sent}/{expected} key events (input blocked?)"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]

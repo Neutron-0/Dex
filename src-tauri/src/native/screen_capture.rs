@@ -182,8 +182,12 @@ pub fn capture_region_jpeg_base64_scaled(
         return Err("Invalid screenshot target dimensions".into());
     }
     // Cap total pixels so width*height*4 allocations stay bounded and
-    // i32-overlap-free even for absurd virtual-screen rects.
-    if (width as i64).saturating_mul(height as i64) > 64_000_000 {
+    // i32-overlap-free even for absurd virtual-screen rects. The target
+    // size drives the actual allocation, so it is capped separately:
+    // 16Mpx ≈ 64 MiB raw (callers downscale to ~4-8Mpx in practice).
+    if (width as i64).saturating_mul(height as i64) > 64_000_000
+        || (target_width as i64).saturating_mul(target_height as i64) > 16_000_000
+    {
         return Err("Screenshot dimensions too large".into());
     }
 
@@ -267,7 +271,9 @@ pub fn capture_region_jpeg_base64_scaled(
 }
 
 pub fn capture_active_window_jpeg_base64() -> Result<(String, usize, i32, i32, i32, i32), String> {
-    capture_active_window_jpeg_base64_limited(64_000_000)
+    // ~4K: perception observes on every turn, so the working set must stay
+    // modest (~32 MiB raw) even on huge virtual desktops.
+    capture_active_window_jpeg_base64_limited(8_000_000)
 }
 
 /// Capture the active window, downscaling so the decoded bitmap never
@@ -325,8 +331,10 @@ pub fn capture_region_base64(x: i32, y: i32, width: i32, height: i32) -> Result<
         return Err("Invalid screenshot dimensions".into());
     }
     // Cap total pixels so width*height*4 allocations stay bounded and
-    // i32-overlap-free even for absurd virtual-screen rects.
-    if (width as i64).saturating_mul(height as i64) > 64_000_000 {
+    // i32-overlap-free even for absurd virtual-screen rects. This PNG path
+    // always materializes the full region, so its cap is the tighter 16Mpx
+    // (~64 MiB raw); the scaled JPEG path above bounds the target instead.
+    if (width as i64).saturating_mul(height as i64) > 16_000_000 {
         return Err("Screenshot dimensions too large".into());
     }
 

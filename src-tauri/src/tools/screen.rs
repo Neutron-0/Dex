@@ -36,7 +36,7 @@ pub struct TakeRegionScreenshotTool;
 
 /// Hard pixel cap for region captures (matches screen_capture's internal
 /// allocation bound; duplicated here for argument validation messages).
-const MAX_REGION_PIXELS: i64 = 64_000_000;
+const MAX_REGION_PIXELS: i64 = 16_000_000;
 
 fn parse_region(args: &serde_json::Value) -> Result<(i32, i32, i32, i32), ToolError> {
     let get_i64 = |key: &str| -> Result<i64, ToolError> {

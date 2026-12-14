@@ -112,8 +112,12 @@ impl Default for LayaEngine {
 
 impl LayaEngine {
     pub fn new(endpoint: &str, enabled: bool, confidence_threshold: f32) -> Self {
+        // Redirects disabled: the egress gate approves the configured
+        // endpoint only — a 307 to a remote URL must not carry the
+        // goal/transcript state off-loopback past that gate.
         let client = reqwest::Client::builder()
             .timeout(Duration::from_millis(350))
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
 

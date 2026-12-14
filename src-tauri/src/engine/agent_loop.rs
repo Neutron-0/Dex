@@ -430,13 +430,26 @@ impl AgentTurnLoop {
                                 }
                             }
 
+                            let mut args_json = serde_json::to_string_pretty(&tool_args)
+                                .unwrap_or_else(|_| tool_args.to_string());
+                            if tool_name == "execute_skill" {
+                                if let Some(sid) =
+                                    tool_args.get("skill_id").and_then(|v| v.as_str())
+                                {
+                                    if let Some(preview) =
+                                        crate::skills::SkillManager::script_approval_preview(sid)
+                                    {
+                                        args_json =
+                                            format!("{args_json}\n\n--- script preview ---\n{preview}");
+                                    }
+                                }
+                            }
                             let _ = self.event_tx.send(ExecutionEvent::ApprovalRequested {
                                 execution_id: self.execution_id.clone(),
                                 step_id: step_id.clone(),
                                 tool_name: tool_name.clone(),
                                 description: format!("Agent requests permission to run '{}'", tool_name),
-                                args_json: serde_json::to_string_pretty(&tool_args)
-                                    .unwrap_or_else(|_| tool_args.to_string()),
+                                args_json,
                                 timestamp_ms: now_ms,
                             });
 
@@ -654,10 +667,12 @@ impl AgentTurnLoop {
         }
 
         if final_answer_str.is_empty() {
-            final_answer_str = format!(
+            // Max turns without a final answer is an incomplete run, not a
+            // success: returning Ok made the runtime mark it Completed.
+            return Err(format!(
                 "Reached maximum turn limit ({}) for goal: {}. Actions were performed, but no explicit final answer was synthesized.",
                 self.max_turns, self.goal
-            );
+            ));
         }
 
         // Update plan in execution state

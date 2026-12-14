@@ -137,9 +137,27 @@ pub async fn export_user_data(destination: Option<String>) -> Result<String, Str
     }
 
     let gate = crate::privacy::PrivacyGate::shared();
+    // Execution goals and remaining kv values are user text that may embed
+    // pasted secrets; sanitize them like memories (the export is meant to
+    // be shareable for support, per its README).
+    let executions: Vec<serde_json::Value> = snapshot
+        .executions
+        .iter()
+        .map(|e| {
+            let mut v = serde_json::to_value(e).unwrap_or(serde_json::Value::Null);
+            if let Some(goal) = v.get("goal").and_then(|g| g.as_str()).map(|g| g.to_string()) {
+                v["goal"] = serde_json::Value::String(gate.sanitize_text(&goal));
+            }
+            v
+        })
+        .collect();
+    let other_kv: Vec<(String, String)> = other_kv
+        .into_iter()
+        .map(|(k, v)| (k, gate.sanitize_text(&v)))
+        .collect();
     let history = serde_json::json!({
         "exported_at": snapshot.exported_at,
-        "executions": snapshot.executions,
+        "executions": executions,
         // Memory values are user facts that may contain pasted secrets;
         // run them through the redactor like every other egress path.
         "memories": snapshot.memories.iter().map(|(k, v)| serde_json::json!({ "key": k, "value": gate.sanitize_text(v) })).collect::<Vec<_>>(),
@@ -272,6 +290,14 @@ pub async fn delete_user_data(
     personalization: State<'_, Arc<crate::personalization::PersonalizationManager>>,
     skills: State<'_, crate::commands::skills::SkillManagerHandle>,
 ) -> Result<(), String> {
+    // Refuse mid-run: a live execution re-saves its history summary when
+    // it finalizes, resurrecting wiped data after the wipe reported success.
+    if runtime.has_live_execution().await {
+        return Err(
+            "An execution is currently running. Cancel or finish it first, then delete your data."
+                .to_string(),
+        );
+    }
     let db = crate::storage::Database::shared()
         .ok_or_else(|| "Local database is not available".to_string())?;
     db.clear_user_data(include_settings)?;

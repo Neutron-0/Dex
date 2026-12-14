@@ -110,7 +110,8 @@ impl Tool for BrowserDomInspectTool {
         let extract_text = arguments.get("extract_text").and_then(|v| v.as_bool()).unwrap_or(false);
 
         let cdp = CdpClient::default();
-        let _ = cdp.ensure_browser_running().await;
+        // Read-only inspection (Tier0) must never spawn a browser with a
+        // remote-debugging port as a side effect; fall back to UIA instead.
         if cdp.is_available().await {
             let tabs = cdp.get_tabs().await.map_err(ToolError::ExecutionFailed)?;
             let tab = match select_cdp_tab(tabs, tab_id)? {
@@ -515,7 +516,11 @@ impl Tool for BrowserTabsTool {
         }
 
         let cdp = CdpClient::default();
-        let _ = cdp.ensure_browser_running().await;
+        // Only an explicit "open new tab" justifies launching a browser;
+        // list/switch/close are read/navigation over what already runs.
+        if action == "new" {
+            let _ = cdp.ensure_browser_running().await;
+        }
         if cdp.is_available().await {
             match action {
                 "list" => {

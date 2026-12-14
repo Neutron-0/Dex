@@ -17,7 +17,12 @@ use std::time::Instant;
 
 #[tokio::test]
 async fn scenario_1_native_document_creation_and_verification() {
-    let temp_dir = std::env::temp_dir().join(format!("dex_s1_{}", std::process::id()));
+    // Verification (engine FileExists) is workspace-scoped like read_file:
+    // the fixture must live under the process cwd authorized workspace,
+    // not the global temp dir.
+    let temp_dir = std::env::current_dir()
+        .unwrap()
+        .join(format!("dex_s1_{}", std::process::id()));
     std::fs::create_dir_all(&temp_dir).unwrap();
     let doc_path = temp_dir.join("notes.txt");
     let doc_str = doc_path.to_string_lossy().to_string();

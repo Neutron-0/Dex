@@ -1079,9 +1079,24 @@ async fn handle_request(
             if app.trim().is_empty() {
                 ("400 Bad Request", json!({"error": "Missing 'app' in request body"}).to_string())
             } else {
-                match crate::native::win32::launch_app(app) {
-                    Ok(msg) => ("200 OK", json!({"success": true, "message": msg}).to_string()),
-                    Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+                // The bridge has no approval UI: only autonomy-AllowAutonomous
+                // launches (friendly aliases) may run here. Explicit
+                // programs/paths/shells (Tier3+) and blocked patterns are
+                // refused — launch those via an in-app execution instead.
+                let (_tier, decision) = crate::computer_use::AutonomyPolicy::current()
+                    .evaluate_tool("launch_app", &json!({ "app_name": app }));
+                match decision {
+                    crate::computer_use::AutonomyDecision::AllowAutonomous
+                    | crate::computer_use::AutonomyDecision::AllowWithCheckpoint => {
+                        match crate::native::win32::launch_app(app) {
+                            Ok(msg) => ("200 OK", json!({"success": true, "message": msg}).to_string()),
+                            Err(e) => ("500 Internal Server Error", json!({"error": e}).to_string()),
+                        }
+                    }
+                    _ => (
+                        "403 Forbidden",
+                        json!({"error": "Launching this program via the bridge is not permitted (only friendly app aliases are). Use an in-app execution for arbitrary programs."}).to_string(),
+                    ),
                 }
             }
         }

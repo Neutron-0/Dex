@@ -105,6 +105,40 @@ pub fn active_max_tier() -> AutonomyTier {
 }
 
 impl AutonomyPolicy {
+    /// Tier for launching an app by name.
+    ///
+    /// Allowlist, not blacklist: only the friendly aliases the launcher
+    /// itself maps (`native::win32::launch_app`) are Tier 1. Any explicit
+    /// path, protocol, quoted form, trailing dot/space trick, executable
+    /// extension (`.exe/.bat/.cmd/.ps1/.lnk/...`), arguments, or simply an
+    /// unlisted program name is Tier 3 (approval required) — a finite
+    /// dangerous-name list inevitably misses `regsvr32`, `msbuild`,
+    /// `evil.exe`, `powershell.` and friends.
+    fn launch_name_tier(raw: &str) -> AutonomyTier {
+        const FRIENDLY_ALIASES: &[&str] = &[
+            "spotify", "steam", "discord", "chrome", "google chrome", "edge",
+            "microsoft edge", "opera", "opera gx", "operagx", "opera-gx", "brave",
+            "brave browser", "firefox", "mozilla firefox", "vscode", "vs code",
+            "visual studio code", "code", "notepad", "calculator", "calc",
+            "terminal", "windows terminal", "explorer", "file explorer", "files",
+            "taskmgr", "task manager", "settings", "windows settings",
+        ];
+        let trimmed = raw.trim();
+        if trimmed.is_empty()
+            || trimmed.contains(['\\', '/', ':', '"', '\'', '\t', '\n', '\r'])
+        {
+            return AutonomyTier::Tier3ExternallyConsequential;
+        }
+        // Windows ignores trailing dots/spaces in names ("powershell.exe.").
+        let normalized = trimmed
+            .trim_end_matches(['.', ' '])
+            .to_ascii_lowercase();
+        if normalized.contains('.') || !FRIENDLY_ALIASES.contains(&normalized.as_str()) {
+            return AutonomyTier::Tier3ExternallyConsequential;
+        }
+        AutonomyTier::Tier1ReversibleInteraction
+    }
+
     pub fn with_workspaces(workspaces: Vec<String>) -> Self {
         Self {
             authorized_workspaces: workspaces,
@@ -188,8 +222,56 @@ impl AutonomyPolicy {
             | "browser_dom_inspect"
             | "recall"
             | "list_memories"
-            | "web_search"
-            | "fetch_url" => AutonomyTier::Tier0Observation,
+            | "web_search" => AutonomyTier::Tier0Observation,
+
+            // Public fetches are observation; loopback/LAN targets are the
+            // user's own dev servers and admin panels, and reading them
+            // autonomously is local-service probing (SSRF-by-goal). Those
+            // need approval like other host-local reads.
+            "fetch_url" => {
+                let url = args.get("url").and_then(|v| v.as_str()).unwrap_or("");
+                if crate::utils::is_local_url(url) {
+                    AutonomyTier::Tier3ExternallyConsequential
+                } else {
+                    let host = url
+                        .split("://")
+                        .nth(1)
+                        .unwrap_or(url)
+                        .split(['/', '?', '#'])
+                        .next()
+                        .unwrap_or("")
+                        .rsplit('@')
+                        .next()
+                        .unwrap_or("")
+                        .trim_start_matches('[')
+                        .split(']')
+                        .next()
+                        .unwrap_or("")
+                        .split(':')
+                        .next()
+                        .unwrap_or("")
+                        .to_ascii_lowercase();
+                    let local_suffix = [".local", ".lan", ".internal", ".home", ".corp", ".intranet"]
+                        .iter()
+                        .any(|s| host.ends_with(s));
+                    let private_ip = host
+                        .parse::<std::net::IpAddr>()
+                        .map(|ip| match ip {
+                            std::net::IpAddr::V4(v4) => {
+                                v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified()
+                            }
+                            std::net::IpAddr::V6(v6) => {
+                                v6.is_loopback() || v6.is_unspecified() || v6.is_unique_local()
+                            }
+                        })
+                        .unwrap_or(false);
+                    if local_suffix || private_ip {
+                        AutonomyTier::Tier3ExternallyConsequential
+                    } else {
+                        AutonomyTier::Tier0Observation
+                    }
+                }
+            }
 
             // Reading a file is observation only inside the authorized
             // workspace. Anywhere else (SSH keys, browser profiles, other
@@ -243,8 +325,18 @@ impl AutonomyPolicy {
             "focus_window"
             | "snap_window"
             | "scroll_mouse"
-            | "remember"
-            | "voice_text_edit" => AutonomyTier::Tier1ReversibleInteraction,
+            | "remember" => AutonomyTier::Tier1ReversibleInteraction,
+
+            // Deleting text in the foreground window is destructive and
+            // not undoable by the agent; navigation/selection stays Tier1.
+            "voice_text_edit" => {
+                let operation = args.get("operation").and_then(|v| v.as_str()).unwrap_or("");
+                if operation.starts_with("delete") {
+                    AutonomyTier::Tier3ExternallyConsequential
+                } else {
+                    AutonomyTier::Tier1ReversibleInteraction
+                }
+            }
 
             // Tab close can destroy unsaved form state -> Tier3; other tab
             // actions (list/switch/new) stay Tier1. SOM clicks are physical
@@ -259,33 +351,15 @@ impl AutonomyPolicy {
             }
             "click_som_number" => AutonomyTier::Tier1ReversibleInteraction,
 
-            // Launching by friendly alias is Tier1; launching an explicit
-            // path/protocol handler, or a bare shell/interpreter name
-            // (powershell/cmd/regedit/...), is arbitrary code execution -> Tier3.
+            // Launching by friendly alias is Tier1; everything else
+            // (explicit path/protocol, any executable form, unlisted name)
+            // is arbitrary code execution -> Tier3. See launch_name_tier.
             "launch_app" => {
                 let name = ["app_name", "app", "name", "application"]
                     .iter()
                     .find_map(|k| args.get(*k).and_then(|v| v.as_str()))
                     .unwrap_or("");
-                let bare = name
-                    .trim()
-                    .to_ascii_lowercase()
-                    .rsplit(['\\', '/'])
-                    .next()
-                    .unwrap_or("")
-                    .to_string();
-                let bare = bare.strip_suffix(".exe").unwrap_or(&bare).to_string();
-                const DANGEROUS_APPS: &[&str] = &[
-                    "powershell", "pwsh", "cmd", "wt", "regedit", "rundll32", "mshta",
-                    "wscript", "cscript", "forfiles", "certutil", "bitsadmin", "bash", "sh",
-                    "python", "pythonw", "node", "schtasks", "netsh", "reg", "taskkill",
-                    "format", "diskpart",
-                ];
-                if name.contains('\\') || name.contains('/') || name.contains(':') || DANGEROUS_APPS.contains(&bare.as_str()) {
-                    AutonomyTier::Tier3ExternallyConsequential
-                } else {
-                    AutonomyTier::Tier1ReversibleInteraction
-                }
+                Self::launch_name_tier(name)
             }
 
             "browser_actuate" => {
@@ -324,32 +398,20 @@ impl AutonomyPolicy {
                     "send_hotkey" | "key_press_release" | "type_text" | "paste_text" => {
                         AutonomyTier::Tier3ExternallyConsequential
                     }
-                    // Arbitrary process launch: bare shell/interpreter names
-                    // are code execution, not "friendly aliases".
+                    // Parity with standalone tools: drag-drop, select-all /
+                    // copy (clipboard overwrite) and window resize/move are
+                    // input actuation, not observation — the standalone
+                    // computer tool approval-gates its equivalents.
+                    "drag_drop" | "select_text" | "copy_selection"
+                    | "resize_move_window" => {
+                        AutonomyTier::Tier3ExternallyConsequential
+                    }
+                    // Arbitrary process launch: only friendly aliases are
+                    // Tier1 (see launch_name_tier); every explicit program
+                    // name/path/extension requires approval.
                     "open_app" => {
-                        let name = args
-                            .get("app_name")
-                            .and_then(|v| v.as_str())
-                            .unwrap_or("")
-                            .trim()
-                            .to_ascii_lowercase();
-                        let bare = name.rsplit(['\\', '/']).next().unwrap_or(&name);
-                        let bare = bare.strip_suffix(".exe").unwrap_or(bare);
-                        const DANGEROUS_APPS: &[&str] = &[
-                            "powershell", "pwsh", "cmd", "wt", "regedit", "rundll32",
-                            "mshta", "wscript", "cscript", "forfiles", "certutil",
-                            "bitsadmin", "bash", "sh", "python", "pythonw", "node",
-                            "schtasks", "netsh", "reg", "taskkill", "format", "diskpart",
-                        ];
-                        if name.contains('\\')
-                            || name.contains('/')
-                            || name.contains(':')
-                            || DANGEROUS_APPS.contains(&bare)
-                        {
-                            AutonomyTier::Tier3ExternallyConsequential
-                        } else {
-                            AutonomyTier::Tier1ReversibleInteraction
-                        }
+                        let name = args.get("app_name").and_then(|v| v.as_str()).unwrap_or("");
+                        Self::launch_name_tier(name)
                     }
                     // Clicks/drags aimed at destructive controls are
                     // externally consequential regardless of the alias used.
@@ -418,7 +480,7 @@ impl AutonomyPolicy {
 
     /// True when `path_str` resolves inside one of the authorized
     /// workspace roots.
-    fn path_is_within_workspace(&self, path_str: &str) -> bool {
+    pub(crate) fn path_is_within_workspace(&self, path_str: &str) -> bool {
         let target = std::path::Path::new(path_str);
         let abs_target = if target.is_absolute() {
             target.to_path_buf()
@@ -465,19 +527,65 @@ impl AutonomyPolicy {
     }
 
     fn contains_tier4_destructive_pattern(args: &Value) -> bool {
-        let serialized = args.to_string().to_ascii_lowercase();
+        // Normalize before matching: drop quoting/backticks (PowerShell
+        // treats them as grouping, not literals) and collapse whitespace,
+        // so `Remove-Item "C:\x"  -Recurse`, backtick-split tokens and
+        // extra spacing cannot slip past exact-substring patterns.
+        let raw = args.to_string().to_ascii_lowercase();
+        let mut normalized = String::with_capacity(raw.len());
+        let mut last_space = false;
+        for ch in raw.chars() {
+            if ch == '"' || ch == '\'' || ch == '`' {
+                continue;
+            }
+            if ch.is_whitespace() {
+                if !last_space {
+                    normalized.push(' ');
+                }
+                last_space = true;
+            } else {
+                normalized.push(ch);
+                last_space = false;
+            }
+        }
         const BLOCKED_PATTERNS: &[&str] = &[
             "format-volume",
             "format-partition",
-            "remove-item -recurse c:\\",
-            "rm -rf /",
-            "del /s /q c:\\",
+            "rm -rf",
+            "del /s /q",
+            "del /s",
             "bcdedit",
             "diskpart",
-            "cipher /w:c:",
+            "cipher /w:",
             "reg delete hklm\\",
+            "shutdown /s",
+            "shutdown -s",
+            "stop-computer",
         ];
-        BLOCKED_PATTERNS.iter().any(|p| serialized.contains(p))
+        // Short shell verbs need a token boundary, or benign content like
+        // JS `model / scale` ("del /s" inside "model /scale") Tier4-blocks.
+        let contains_bounded = |needle: &str| -> bool {
+            normalized.match_indices(needle).any(|(idx, _)| {
+                idx == 0
+                    || !normalized[..idx]
+                        .chars()
+                        .next_back()
+                        .map(|c| c.is_ascii_alphanumeric() || c == '_')
+                        .unwrap_or(false)
+            })
+        };
+        if BLOCKED_PATTERNS.iter().any(|p| {
+            if *p == "rm -rf" || p.starts_with("del ") {
+                contains_bounded(p)
+            } else {
+                normalized.contains(p)
+            }
+        }) {
+            return true;
+        }
+        // Order-independent combos: flag order in PowerShell/cmd is free.
+        (normalized.contains("remove-item") && normalized.contains("-recurse"))
+            || (contains_bounded("del ") && normalized.contains("/s"))
     }
 }
 
@@ -628,6 +736,138 @@ mod settings_ceiling_tests {
         // Restore the process default for other tests / later dispatches.
         set_active_max_tier(AutonomyTier::Tier2WorkspaceOperation);
         assert_eq!(active_max_tier(), AutonomyTier::Tier2WorkspaceOperation);
+    }
+
+    #[test]
+    fn launch_tier_is_allowlist_based() {
+        let policy = AutonomyPolicy::default();
+        // Friendly aliases the launcher maps stay Tier1.
+        for alias in ["spotify", "Google Chrome", "vs code", "notepad", "calculator"] {
+            let (tier, _) = policy.evaluate_tool(
+                "launch_app",
+                &serde_json::json!({ "app_name": alias }),
+            );
+            assert_eq!(
+                tier,
+                AutonomyTier::Tier1ReversibleInteraction,
+                "{alias} must stay Tier1"
+            );
+        }
+        // Everything executable-shaped or unlisted needs approval. A
+        // finite dangerous-name list missed most of these.
+        for dangerous in [
+            "powershell",
+            "powershell.exe",
+            "powershell.",
+            "powershell.exe.",
+            "\"powershell\"",
+            "regsvr32.exe",
+            "msbuild.exe",
+            "evil.exe",
+            "C:\\Tools\\run.bat",
+            "setup.ps1",
+            "shortcut.lnk",
+            "ms-settings:privacy",
+            "arbitrary-program",
+            "",
+        ] {
+            let (tier, decision) = policy.evaluate_tool(
+                "launch_app",
+                &serde_json::json!({ "app_name": dangerous }),
+            );
+            assert_eq!(
+                tier,
+                AutonomyTier::Tier3ExternallyConsequential,
+                "{dangerous:?} must be Tier3"
+            );
+            assert!(matches!(decision, AutonomyDecision::RequireApproval { .. }));
+            let (tier2, _) = policy.evaluate_tool(
+                "computer_use",
+                &serde_json::json!({ "primitive": "open_app", "app_name": dangerous }),
+            );
+            assert_eq!(
+                tier2,
+                AutonomyTier::Tier3ExternallyConsequential,
+                "open_app {dangerous:?} must be Tier3"
+            );
+        }
+    }
+
+    #[test]
+    fn computer_use_actuation_primitives_match_standalone_tiers() {
+        let policy = AutonomyPolicy::default();
+        for primitive in ["drag_drop", "select_text", "copy_selection", "resize_move_window"] {
+            let (tier, decision) = policy.evaluate_tool(
+                "computer_use",
+                &serde_json::json!({ "primitive": primitive }),
+            );
+            assert_eq!(
+                tier,
+                AutonomyTier::Tier3ExternallyConsequential,
+                "{primitive} must be Tier3 via the alias too"
+            );
+            assert!(matches!(decision, AutonomyDecision::RequireApproval { .. }));
+        }
+        // Observation and harmless navigation stay autonomous.
+        let (tier, _) = policy.evaluate_tool(
+            "computer_use",
+            &serde_json::json!({ "primitive": "focus_window" }),
+        );
+        assert_eq!(tier, AutonomyTier::Tier1ReversibleInteraction);
+    }
+
+    #[test]
+    fn voice_text_edit_deletes_need_approval() {
+        let policy = AutonomyPolicy::default();
+        for op in ["delete_line", "delete_word_left"] {
+            let (tier, _) = policy.evaluate_tool(
+                "voice_text_edit",
+                &serde_json::json!({ "operation": op }),
+            );
+            assert_eq!(
+                tier,
+                AutonomyTier::Tier3ExternallyConsequential,
+                "{op} deletes foreground text and must be Tier3"
+            );
+        }
+        let (tier, _) = policy.evaluate_tool(
+            "voice_text_edit",
+            &serde_json::json!({ "operation": "go_to_end_of_line" }),
+        );
+        assert_eq!(tier, AutonomyTier::Tier1ReversibleInteraction);
+    }
+
+    #[test]
+    fn tier4_patterns_survive_quoting_case_and_flag_order() {
+        let policy = AutonomyPolicy::default();
+        for command in [
+            "Remove-Item \"C:\\data\" -Recurse -Force",
+            "remove-item -force -recurse D:\\stuff",
+            "RM  -RF   C:\\Users",
+            "shutdown /s /t 0",
+        ] {
+            let (tier, _) = policy.evaluate_tool(
+                "execute_terminal_command",
+                &serde_json::json!({ "command": command }),
+            );
+            assert_eq!(
+                tier,
+                AutonomyTier::Tier4RestrictedBlocked,
+                "{command:?} must be Tier4"
+            );
+        }
+        let (tier, _) = policy.evaluate_tool(
+            "execute_terminal_command",
+            &serde_json::json!({ "command": "Get-ChildItem . | Select-Object -First 3" }),
+        );
+        assert_ne!(tier, AutonomyTier::Tier4RestrictedBlocked);
+
+        // Benign JS division must not trip the short-verb patterns.
+        let (tier, _) = policy.evaluate_tool(
+            "code_edit",
+            &serde_json::json!({ "path": "src/model.ts", "content": "const r = model / scaleFactor;" }),
+        );
+        assert_ne!(tier, AutonomyTier::Tier4RestrictedBlocked);
     }
 }
 

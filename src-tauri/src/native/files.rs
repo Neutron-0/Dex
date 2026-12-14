@@ -35,11 +35,32 @@ pub(crate) fn is_sensitive_path(p: &Path) -> bool {
         "id_ecdsa",
         "id_dsa",
         "login data",
+        "local state",
+        "web data",
         "cookies",
         "credentials",
         ".credentials.json",
+        "auth.json",
+        ".git-credentials",
     ];
     if DENY_NAMES.contains(&file_name) {
+        return true;
+    }
+    // Env files hold live credentials by design. Templates/examples are
+    // the documented-safe shapes and stay readable; every real variant
+    // (`.env`, `.env.local`, `production.env`) is blocked.
+    let is_env_example = ["example", "sample", "template", "dist"]
+        .iter()
+        .any(|suffix| file_name.ends_with(&format!(".{suffix}")));
+    if !is_env_example
+        && (file_name == ".env"
+            || file_name.starts_with(".env.")
+            || file_name.ends_with(".env"))
+    {
+        return true;
+    }
+    // Any *.token credential file (bridge tokens, OAuth dumps, …).
+    if file_name.ends_with(".token") {
         return true;
     }
     if file_name.ends_with(".pem")
@@ -421,9 +442,17 @@ mod tests {
         assert!(path_is_blocked(Path::new("C:/Dex/bridge.token::$DATA")));
         assert!(path_is_blocked(Path::new("C:/Dex/bridge.token:stream")));
 
-        // Ordinary paths stay usable.
+        // Env files and browser secret stores are credential files too.
+        assert!(path_is_blocked(Path::new("C:/Dex/.env")));
+        assert!(path_is_blocked(Path::new("C:/Dex/.env.local")));
+        assert!(path_is_blocked(Path::new("C:/Dex/production.env")));
+        assert!(path_is_blocked(Path::new("C:/Users/u/AppData/Local/Google/Chrome/User Data/Default/Local State")));
+        assert!(path_is_blocked(Path::new("C:/Dex/oauth.token")));
+
+        // Ordinary paths stay usable, including env templates.
         assert!(!path_is_blocked(Path::new("C:/Dex/src/main.rs")));
         assert!(!path_is_blocked(Path::new("C:/Dex/notes.txt")));
+        assert!(!path_is_blocked(Path::new("C:/Dex/.env.example")));
     }
 
     #[test]
