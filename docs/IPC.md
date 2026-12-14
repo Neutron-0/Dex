@@ -2,7 +2,7 @@
 
 > **Specification**: Revision 4.0 (Authoritative Release)  
 > **Total Registered Commands**: 95 Commands (core catalog below; bridge-token commands in Subsystem 11, memory commands in Subsystem 12)  
-> **Real-Time Event Streams**: 6 Streams  
+> **Real-Time Event Streams**: 11 Streams  
 > **Status**: `v0.3.0 Release`
 
 ---
@@ -138,6 +138,7 @@ flowchart LR
         PetSrc["ProactiveEngine"]
         ModelSrc["ModelManager"]
         HotkeySrc["GlobalShortcutHandler"]
+        SomSrc["Set-of-Mark Overlay"]
     end
 
     subgraph EventStreams ["Tauri Event Streams"]
@@ -148,6 +149,9 @@ flowchart LR
         E5["pet:state & proactive:suggestions"]
         E6["models:download_progress"]
         E7["hotkey:trigger"]
+        E8["overlay:badges"]
+        E9["overlay:highlight"]
+        E10["overlay:point"]
     end
 
     subgraph FrontendListeners ["React 19 Stores & Listeners"]
@@ -158,6 +162,7 @@ flowchart LR
         L5["usePetStore & useProactiveStore"]
         L6["useModelStore (Progress Bar)"]
         L7["App.tsx (Global Shortcut Router)"]
+        L8["SomOverlay (Set-of-Mark grid)"]
     end
 
     ExecSrc --> E1 --> L1
@@ -167,4 +172,5 @@ flowchart LR
     PetSrc --> E5 --> L5
     ModelSrc --> E6 --> L6
     HotkeySrc --> E7 --> L7
+    SomSrc --> E8 & E9 & E10 --> L8
 ```

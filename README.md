@@ -61,7 +61,7 @@
 - [14. Ambient Intelligence & Living Character](#14-ambient-intelligence--living-character)
 - [15. Neural TTS & Voice Readout](#15-neural-tts--voice-readout)
 - [16. Frontend Architecture & Reactive Projections](#16-frontend-architecture--reactive-projections)
-- [17. IPC Layer — 71 Commands & 10 Event Streams](#17-ipc-layer--71-commands--9-event-streams)
+- [17. IPC Layer — 95 Commands & 11 Event Streams](#17-ipc-layer--95-commands--11-event-streams)
 - [18. Storage Architecture](#18-storage-architecture)
 - [19. Security & Privacy Architecture](#19-security--privacy-architecture)
 - [20. Concurrency Model & Threading](#20-concurrency-model--threading)
@@ -102,8 +102,8 @@ graph LR
         WR["Web Research<br/><i>Deep Research</i>"]
     end
 
-    subgraph IPC ["Tauri IPC — 71 Commands · 10 Event Streams"]
-        Events["execution:event<br/>voice:event<br/>activity:event<br/>pet:state<br/>hotkey:trigger<br/>proactive:suggestions<br/>attention:decision<br/>models:download_progress<br/>voice:som_badges"]
+    subgraph IPC ["Tauri IPC — 95 Commands · 11 Event Streams"]
+        Events["execution:event<br/>voice:event<br/>activity:event<br/>pet:state<br/>hotkey:trigger<br/>proactive:suggestions<br/>attention:decision<br/>models:download_progress<br/>overlay:badges<br/>overlay:highlight<br/>overlay:point"]
     end
 
     subgraph FrontendProjections ["⚛️ React Frontend — 4 Reactive Projections + Widget"]
@@ -218,8 +218,8 @@ graph TB
     end
 
     subgraph TauriIPC ["Tauri IPC Bridge"]
-        Cmds["71 Typed Commands"]
-        Evts["10 Event Streams"]
+        Cmds["95 Typed Commands"]
+        Evts["11 Event Streams"]
     end
 
     subgraph ReactFrontend ["React 19 Frontend (WebView2)"]
@@ -1181,7 +1181,7 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 
 ---
 
-## 17. IPC Layer — 95 Commands & 10 Event Streams
+## 17. IPC Layer — 95 Commands & 11 Event Streams
 
 ### Command Catalog (95 Commands across 16 Modules)
 
@@ -1308,13 +1308,15 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 | `learn_new_skill` | `(name: String, desc: String, script: String, lang: String) → SkillDefinition` |
 | `self_engineer_skill` | `(description: String) → SkillExecutionResult` |
 
-### Event Streams (9)
+### Event Streams (11)
 
 | Event | Payload | Purpose |
 |:---|:---|:---|
 | `execution:event` | `ExecutionEvent` (18-variant discriminated union) | All execution state changes |
 | `voice:event` | `VoiceEvent` (transcription, state changes) | Voice pipeline state |
-| `voice:som_badges` | `Vec<SomBadge>` | SOM overlay badge data |
+| `overlay:badges` | `Vec<SomBadge>` | SOM overlay badge data for the badge grid |
+| `overlay:highlight` | `HighlightTarget` | SOM overlay region highlight (screen grounding) |
+| `overlay:point` | `PointTarget` | SOM overlay point marker (cursor grounding) |
 | `activity:event` | `ActivityItem` | Timeline milestone |
 | `attention:decision` | `AttentionDecision` | Attention policy evaluation |
 | `pet:state` | `PetState` | Null Wisp mood updates |
@@ -1841,7 +1843,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [ARCHITECTURE.md](docs/ARCHITECTURE.md) | System architecture, topology, execution state machine (rev 5.0) |
 | [BACKEND.md](docs/BACKEND.md) | Rust backend, Tokio threading, SQLite schema, module layout |
 | [FRONTEND.md](docs/FRONTEND.md) | React 19 architecture, Zustand stores, Dagre layout, UI hierarchy |
-| [IPC.md](docs/IPC.md) | Full IPC catalog — 95 commands & 10 event streams |
+| [IPC.md](docs/IPC.md) | Full IPC catalog — 95 commands & 11 event streams |
 | [TOOLS.md](docs/TOOLS.md) | 49-tool catalog, Tool trait, approval gating |
 | [VOICE.md](docs/VOICE.md) | Audio pipeline, WASAPI, multi-tier ASR, smart formatting |
 | [EXPANSION_PLAN.md](docs/EXPANSION_PLAN.md) | v1.0 roadmap — 6 pillars, phased delivery |
@@ -1897,5 +1899,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 282 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 282 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 11 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>
