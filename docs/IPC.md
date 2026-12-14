@@ -52,7 +52,7 @@ sequenceDiagram
 |---|---|---|---|
 | `get_bridge_token_status` | *None* | `Result<BridgeTokenStatus, String>` | Reports whether the goal/read scoped bridge tokens exist (values are never returned). |
 | `generate_bridge_token` | `scope: String` | `Result<String, String>` | Mints a least-privilege bridge token ("goal" or "read") and returns it once. |
-| `revoke_bridge_token` | `scope: String` | `Result<(), String>` | Revokes a scoped bridge token on disk and in memory. Idempotent. |
+| `revoke_bridge_token` | `scope: String` | `Result<(), String>` | Revokes a scoped bridge token on disk and in memory. Idempotent; if the file cannot be deleted it is emptied, so the token cannot be reused. |
 
 ### Subsystem 3: Semantic Memory (3 Commands)
 | Command Name | Arguments | Return Type | Description |
@@ -170,7 +170,7 @@ sequenceDiagram
 |---|---|---|---|
 | `get_proactive_suggestions` | *None* | `Result<Vec<ProactiveSuggestion>, String>` | Returns the active proactive suggestions with their cooldowns. |
 | `dismiss_suggestion` | `suggestion_id: String` | `Result<bool, String>` | Dismisses a suggestion from the feed. |
-| `accept_suggestion` | `suggestion_id: String` | `Result<Option<String>, String>` | Accepts a suggestion and returns the executable goal. |
+| `accept_suggestion` | `suggestion_id: String` | `Result<Option<String>, String>` | Returns the executable goal for a suggestion without dismissing it; the frontend dismisses it only after the run starts. |
 | `get_pet_state` | *None* | `Result<PetPresenceState, String>` | Returns the current pet mood and speech bubble. |
 | `set_pet_mood` | `mood: String` | `Result<(), String>` | Updates the pet expression (idle, working, happy, error). |
 | `set_pet_speech_bubble` | `bubble: Option<String>` | `Result<(), String>` | Sets or clears the contextual pet speech bubble. |

@@ -43,3 +43,37 @@ The `SecretRedactor` scans all outbound payloads against high-signal regex patte
 - Slack Tokens (`xoxb-...`, `xoxp-...`)
 - Private RSA/EC Key Headers (`-----BEGIN PRIVATE KEY-----`)
 - Bearer Tokens
+- Dex bridge tokens (`dex_` + 32 hex characters)
+
+---
+
+## 3. Local Bridge Authorization & Request Framing
+
+The local bridge (`src-tauri/src/native/local_bridge.rs`) is the only HTTP surface
+of Dex. It is bound to loopback and protected by least-privilege, per-install
+tokens (`goal` scope, `read` scope).
+
+| Rule | Enforcement |
+|------|-------------|
+| Every non-`/health` route needs a valid token | `Authorization: Bearer <token>` or `X-Dex-Auth: <token>`; the token is checked **per request**, never cached per connection |
+| Token scope is enforced per route | A `read` token cannot POST `/api/goal`; a `goal` token cannot read the screen |
+| Strict HTTP framing | Duplicate `Content-Length`, non-numeric lengths, `Transfer-Encoding` and truncated bodies are rejected before routing |
+| Bounded bodies | Request bodies are capped at 512 KB (`413`), responses at 16 MB |
+| Bounded screenshot capture | Captures run on `spawn_blocking`, at most 2 concurrent, at most 4M pixels |
+| Bounded dry runs | At most 4 concurrent dry-run executions (`409` when exceeded) |
+| Deadlines | 3 s for headers, 10 s for the full request, 15 s for writing a response |
+| Slow-loris defence | Unauthenticated requests are refused as soon as the headers arrive, so a client that never sends a body cannot hold a connection permit |
+| Goal endpoint validation | `/api/goal` rejects malformed goals (`400`) and oversized goals (`413`) without echoing another run's goal |
+| Token lifecycle | Generation and revocation hold the store lock across the disk and memory updates; a failed delete empties the token file so it cannot be reused |
+
+---
+
+## 4. Workspace-Scoped Enumeration & Sensitive Path Policy
+
+| Rule | Enforcement |
+|------|-------------|
+| Metadata enumeration is workspace-scoped | `list_directory`, `search_files` and `git_status` are Tier 0 inside the authorized workspace and Tier 3 (approval required) outside it |
+| Bounded enumeration | `list_directory` returns at most 2 000 entries after scanning at most 50 000; `search_files` walks at most 20 000 canonicalized directories |
+| Symlink/junction containment | Search roots are canonicalized before walking, so a link cannot escape the authorized workspace |
+| Sensitive paths | A single `path_is_blocked` policy (raw deny list, trailing dot/space aliases, `bridge.token`/`bridge.goal.token`/`bridge.read.token`, NTFS alternate data streams) guards `read_file`, `write_file`, `code_edit` and `apply_patch` |
+| Canonical re-check | The resolved path is re-checked after canonicalization, so an alias cannot bypass the deny list |

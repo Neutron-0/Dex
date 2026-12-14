@@ -1680,7 +1680,7 @@ Dex/
 │   │   ├── 📁 onboarding/         # OnboardingManager, diagnostics
 │   │   ├── 📁 personalization/    # Per-app casing
 │   │   └── 📁 terminal/           # ConPTY multiplexer
-│   └── 📁 tests/                   # 24 test files · 222 tests
+│   └── 📁 tests/                   # 24 integration test files · 295 tests total
 │
 ├── 📁 models/                       # Local ASR models (gitignored)
 ├── 📁 scripts/                      # 7 build & codegen scripts
@@ -1728,18 +1728,18 @@ npm run dev
 
 ```powershell
 cd src-tauri
-cargo test --jobs 2     # All 222 tests (24 test files)
+cargo test --jobs 2     # All 295 tests (155 unit + 140 integration)
 cargo check             # Zero compiler warnings
 cd ..
 npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (286 Tests across 25 Files)
+### Test Suite Breakdown (295 Tests across 25 Suites)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
-| `src-tauri/src/**` (lib unit tests) | 146 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, skill manifest atomicity, learned-skill purge, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, ConPTY caps |
+| `src-tauri/src/**` (lib unit tests) | 155 | Autonomy policy, workspace containment, SSRF guard, bridge token scopes, bridge HTTP framing/auth/deadlines, bounded directory listing & file search, sensitive-path policy, secret redaction (incl. Dex bridge tokens), payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, skill manifest atomicity, learned-skill purge, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, attention wire format, ConPTY caps |
 | `activity_tests` | 5 | Activity normalization, dedup, bounded timeline, attention modes |
 | `agent_tests` | 7 | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking |
 | `browser_bridge_tests` | 4 | Chrome native messaging, DOM lifecycle, tabs |
@@ -1765,7 +1765,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | `voice_tests` | 8 | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state (1 live-device test is `#[ignore]`d for headless CI) |
 | `wakeword_aec_tests` | 2 | AEC subtraction, wake word detection |
 
-Result on the current tree: **285 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
+Result on the current tree: **294 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
 
 ---
 
@@ -1832,7 +1832,7 @@ graph LR
 
 | Version | Date | Highlights |
 |:---|:---|:---|
-| **v0.3.0** | Current | Self-engineering skills engine (8 presets + custom), floating desktop widget (3-window architecture), multi-tier ASR (Groq Whisper → OpenAI → Vosk), 6 LLM providers (+ Grok/xAI, Gemini, DeepSeek), dual-model routing, neural TTS (Edge + Web Speech), autonomous web research, spoken hotkeys (scroll, hotkey injection), 222 tests across 24 suites, system tray with widget toggle |
+| **v0.3.0** | Current | Self-engineering skills engine (8 presets + custom), floating desktop widget (3-window architecture), multi-tier ASR (Groq Whisper → OpenAI → Vosk), 6 LLM providers (+ Grok/xAI, Gemini, DeepSeek), dual-model routing, neural TTS (Edge + Web Speech), autonomous web research, spoken hotkeys (scroll, hotkey injection), 295 tests across 25 suites, system tray with widget toggle |
 | **v0.2.0** | 2026-08-23 | Major architecture transformation: Tauri v2 + React 19 migration, ReAct execution engine, visual execution graph (React Flow + Dagre), unified Tool trait, typed IPC event bus, HTML5 Canvas Null Wisp |
 | **v0.1.3** | 2026-08-11 | Published to GitHub (Neutron-0/Dex) |
 | **v0.1.2** | 2026-08-11 | Null Wisp character with violet flame silhouette |
@@ -1855,7 +1855,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for full guidelines. Key architectural ru
 ### Quality Gates
 
 ```powershell
-cargo test          # All 222 tests must pass
+cargo test          # All 295 tests must pass
 cargo check         # Zero compiler warnings
 npm run build       # Clean TypeScript + Vite build
 scripts/check-secrets.ps1  # Zero credential leaks
@@ -1876,7 +1876,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [EXPANSION_PLAN.md](docs/EXPANSION_PLAN.md) | v1.0 roadmap — 6 pillars, phased delivery |
 | [SECURITY.md](docs/SECURITY.md) | PrivacyGate, SecretRedactor, DataEgressPolicy |
 | [ACTIVITY.md](docs/ACTIVITY.md) | Activity bus, 3000ms dedup, 500-item timeline |
-| [STATUS.md](docs/STATUS.md) | 19 subsystems verified, 222 tests, 0 failures |
+| [STATUS.md](docs/STATUS.md) | 19 subsystems verified, 295 tests, 0 failures |
 | [BASELINE.md](docs/BASELINE.md) | Performance benchmarks across operational phases |
 | [AGENT_INTEGRATIONS.md](docs/AGENT_INTEGRATIONS.md) | Cursor & Claude Code non-invasive monitoring |
 | [ATTENTION.md](docs/ATTENTION.md) | Attention policy state machine (4 modes) |
@@ -1926,5 +1926,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 286 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 11 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 295 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 11 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>

@@ -61,11 +61,11 @@ flowchart TD
 | `browser_tabs` | Web | Only for `close` | Lists open browser tabs, opens new tabs, switches tabs, or closes tabs. Closing can discard unsaved form state, so it is Tier 3. |
 | `read_file` | Files | Outside workspace | Reads text contents of a file on the local filesystem. Autonomous inside the authorized workspace; reads anywhere else (SSH keys, browser profiles, other users' projects) need explicit approval because a prompt-injected goal could exfiltrate them. |
 | `write_file` | Files | Yes | Safely writes text content to a destination file on disk. |
-| `list_directory` | Files | No | Lists files, directories, and sizes in a target path. |
-| `search_files` | Files | No | Recursively searches directory trees for regex or glob patterns. |
+| `list_directory` | Files | Outside workspace | Lists files, directories, and sizes in a target path (2 000 entries returned, 50 000 scanned). Autonomous inside the authorized workspace; listing another project's tree needs approval because directory metadata is still an exfiltration channel. |
+| `search_files` | Files | Outside workspace | Recursively searches directory trees for regex or glob patterns (20 000 directories visited, canonical root only — symlinks/junctions cannot escape it). Autonomous inside the authorized workspace; anything else needs approval. |
 | `code_edit` | Files | Yes | Replaces exact code targets with unique-match collision guards. |
 | `apply_patch` | Files | Yes | Appends, prepends, or replaces content blocks in files. |
-| `git_status` | Files | No | Inspects Git status, modified files, staged files, and branch name. |
+| `git_status` | Files | Outside workspace | Inspects Git status, modified files, staged files, and branch name. Autonomous for the authorized workspace's repository; another repository needs approval. |
 | `voice_text_edit` | Voice | No | Voice-driven text manipulation: delete lines, replace text, indent, transform case. |
 | `web_search` | Web | No | Performs real-time web searches via DuckDuckGo API. |
 | `fetch_url` | Web | No | Fetches remote web pages and converts HTML to clean Markdown. SSRF-hardened: WHATWG-normalized host checks (encoded IPs, userinfo tricks), DNS resolution must not land in private/link-local/CGNAT ranges, redirects are re-validated per hop (max 5), body capped at 2 MB. Loopback stays allowed for local dev servers. |
@@ -111,12 +111,24 @@ to redirect input silently.
 ### Sensitive-path policy (file tools)
 
 `read_file`, `write_file`, `code_edit` and `apply_patch` all refuse paths that
-name credential material: `bridge.token`, `dex.db`, `id_rsa`/`id_ed25519`/
-`id_ecdsa`/`id_dsa`, `*.pem`/`*.key`/`*.pfx`/`*.p12`/`*.keystore`, browser
-`Login Data`/`Cookies`/`Credentials`, and the `.ssh`, `.aws`, `.gnupg`,
-`.azure` and `.config\gcloud` directories. Reading a key is one leak;
-overwriting it (or Dex's own database) is just as destructive, so the write
-and edit paths enforce the same list.
+name credential material: `bridge.token`, `bridge.goal.token`,
+`bridge.read.token`, `dex.db`, `id_rsa`/`id_ed25519`/`id_ecdsa`/`id_dsa`,
+`*.pem`/`*.key`/`*.pfx`/`*.p12`/`*.keystore`, browser `Login Data`/`Cookies`/
+`Credentials`, and the `.ssh`, `.aws`, `.gnupg`, `.azure` and
+`.config\gcloud` directories. Reading a key is one leak; overwriting it (or
+Dex's own database) is just as destructive, so the write and edit paths
+enforce the same list.
+
+The check is deliberately harder to bypass than a name comparison:
+
+- Windows strips trailing dots and spaces from a file name, so
+  `bridge.token.` and `bridge.token ` are refused too.
+- NTFS alternate data streams (`bridge.token::$DATA`, `file.txt:stream`) are
+  rejected outright — Windows opens the default stream through them.
+- The path is canonicalized and re-checked, so symlinks, junctions and 8.3
+  short names that resolve to a protected file are caught.
+- Reads and writes use the resolved path, so the object the policy inspected
+  is the object that is actually opened.
 
 ---
 
