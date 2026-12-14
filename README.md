@@ -1703,11 +1703,11 @@ npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (262 Tests across 25 Files)
+### Test Suite Breakdown (265 Tests across 25 Files)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
-| `src-tauri/src/**` (lib unit tests) | 123 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, ConPTY caps |
+| `src-tauri/src/**` (lib unit tests) | 126 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, ConPTY caps |
 | `activity_tests` | 5 | Activity normalization, dedup, bounded timeline, attention modes |
 | `agent_tests` | 7 | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking |
 | `browser_bridge_tests` | 4 | Chrome native messaging, DOM lifecycle, tabs |
@@ -1733,7 +1733,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | `voice_tests` | 8 | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state (1 live-device test is `#[ignore]`d for headless CI) |
 | `wakeword_aec_tests` | 2 | AEC subtraction, wake word detection |
 
-Result on the current tree: **261 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
+Result on the current tree: **264 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
 
 ---
 
@@ -1894,5 +1894,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 262 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 265 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 10 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>
