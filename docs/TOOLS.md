@@ -50,14 +50,14 @@ flowchart TD
 | `take_screenshot` | Screen | No | Captures a high-resolution PNG screen buffer of the desktop. |
 | `take_region_screenshot` | Screen | No | Captures one virtual-screen region (`x/y/width/height`, negative origins allowed, 64M-pixel cap). Privacy-gated like `take_screenshot`; prefer it when only one window matters. |
 | `show_som_numbers` | Screen | No | Generates sequential Set-of-Mark numbered badges across all UI elements. |
-| `click_som_number` | Screen | No | Clicks a specific Set-of-Mark numbered badge with DPI-normalized coordinates. |
+| `click_som_number` | Screen | Yes | Clicks a specific Set-of-Mark numbered badge with DPI-normalized coordinates. A badge click is the same physical click as `computer` left_click, so it always needs approval. |
 | `find_ui_element` | Screen | No | Searches Windows UI Automation accessibility tree by name or class name. |
 | `ui_automation_actuator`| Screen | Yes | Directly triggers UIA patterns (Invoke, Toggle, Value, Selection). |
 | `dump_window_accessibility_tree` | Screen | No | Dumps full hierarchical accessibility tree for the active window. |
 | `vlm_visual_ground` | Screen | No | Locates visual UI targets via natural language using Dual-Path VLM perception. |
 | `vlm_describe_screen` | Screen | No | Generates high-level visual description and action inventory of current screen. |
 | `browser_dom_inspect` | Web | No | Inspects DOM tree and accessibility nodes of active browser tab via Native Messaging. |
-| `browser_actuate` | Web | Only for `evaluate` | Performs click, type, scroll, navigate, and JavaScript evaluation in browser. Arbitrary JS (`action_type: evaluate`) is Tier 3 and needs approval. |
+| `browser_actuate` | Web | Only for scroll | Performs click, type, scroll, navigate, and JavaScript evaluation in browser. Click, type, navigate and arbitrary JS (`action_type: evaluate`) can submit or exfiltrate data, so they always need approval; scrolling stays autonomous. |
 | `browser_tabs` | Web | Only for `close` | Lists open browser tabs, opens new tabs, switches tabs, or closes tabs. Closing can discard unsaved form state, so it is Tier 3. |
 | `read_file` | Files | Outside workspace | Reads text contents of a file on the local filesystem. Autonomous inside the authorized workspace; reads anywhere else (SSH keys, browser profiles, other users' projects) need explicit approval because a prompt-injected goal could exfiltrate them. |
 | `write_file` | Files | Yes | Safely writes text content to a destination file on disk. |
@@ -72,11 +72,18 @@ flowchart TD
 | `remember` | Memory | No | Stores a semantic key-value fact into SQLite memory store. |
 | `recall` | Memory | No | Retrieves stored facts from semantic memory by key. |
 | `list_memories` | Memory | No | Lists all semantic memories recorded across sessions. |
+| `launch_app` | Windows | Only for shell/protocol targets | Launches a Windows application by alias or executable name. Friendly aliases are reversible (Tier 1); explicit paths, protocol handlers and shell/interpreter names are arbitrary code execution (Tier 3) and always need approval. |
+| `send_hotkey` | System | Yes | Sends a keyboard shortcut combination (modifier + key). Tier 3: always needs approval. |
+| `scroll_mouse` | System | No | Scrolls the mouse wheel by a signed number of lines (Tier 1). |
+| `multi_app_orchestrator` | System | Yes | Coordinates multi-app workflows (switch app, copy/paste selection, browser tab handoff). Tier 3. |
+| `computer_use` | Screen | Policy (Tier 3 primitives always) | Desktop Computer-Use alias. Observation primitives run autonomously; typing, hotkeys, arbitrary app launches and clicks on destructive targets are Tier 3 and always need approval. |
+| `computer` | Screen | Only for observation actions | Direct desktop CUA: screenshot and wait are observation; clicks, typing, key presses, drags and scrolling require approval. |
+| `coding_agent` | Files | Yes | Prepares Git worktrees, reports status, spawns a background coding worker and cleans worktrees. Spawning a worker or deleting a worktree always needs approval. |
+| `deep_research` | Web | Yes | Runs a multi-source web research task (Tier 3). |
+| `execute_skill` | Skills | Yes | Executes a registered native script skill (Tier 3). |
+| `self_engineer_skill` | Skills | Yes | Synthesizes, test-runs and registers a new script skill (Tier 3). |
 
-The remaining registered tools (covered in README §11) are `launch_app`,
-`send_hotkey`, `scroll_mouse`, `multi_app_orchestrator`, `computer_use`,
-`computer`, `coding_agent`, `deep_research`, `execute_skill` and
-`self_engineer_skill`.
+The table above is the complete catalog: all 49 registered tools, with the approval behavior each one enforces.
 
 ---
 

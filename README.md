@@ -767,11 +767,14 @@ Every tool implements the `Tool` trait:
 ```rust
 #[async_trait]
 pub trait Tool: Send + Sync {
-    fn name(&self) -> &str;
-    fn description(&self) -> &str;
-    fn parameters_schema(&self) -> serde_json::Value;
+    fn id(&self) -> &'static str;
+    fn name(&self) -> &'static str;
+    fn description(&self) -> &'static str;
     fn category(&self) -> ToolCategory;
-    fn requires_approval(&self) -> bool;
+    fn input_schema(&self) -> serde_json::Value;
+    // Effect-based: the tool decides from its own arguments whether the
+    // call needs a user decision (defaults to false).
+    fn requires_approval(&self, _args: &serde_json::Value) -> bool { false }
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError>;
 }
 ```
@@ -788,49 +791,49 @@ pub trait Tool: Send + Sync {
 | 6 | `ActiveContextTool` | System | No | Get foreground window + Git context |
 | 7 | `ExecuteTerminalTool` | System | **Yes** | Run PowerShell/shell commands |
 | 8 | `SnapWindowTool` | Windows | No | Position windows (left/right/maximize/minimize) |
-| 9 | `ControlHardwareSettingTool` | Windows | No | Volume, media playback, brightness |
-| 10 | `LaunchAppTool` | Windows | No | Universal app launcher (ShellExecuteW + Start Menu) |
-| 11 | `SendHotkeyTool` | Windows | No | Inject keyboard shortcuts |
+| 9 | `ControlHardwareSettingTool` | Windows | **Yes** | Volume, media playback, brightness |
+| 10 | `LaunchAppTool` | Windows | Only for shell/protocol targets | Universal app launcher (ShellExecuteW + Start Menu) |
+| 11 | `SendHotkeyTool` | Windows | **Yes** | Inject keyboard shortcuts |
 | 12 | `ScrollMouseTool` | Windows | No | Mouse wheel scroll events |
-| 13 | `MultiAppOrchestratorTool` | Windows | No | Multi-app coordination sequences |
-| 14 | `TerminalSessionCreateTool` | Terminal | No | Create ConPTY interactive session |
-| 15 | `TerminalSessionSendTool` | Terminal | No | Send input to session |
-| 16 | `TerminalSessionReadTool` | Terminal | No | Read session output |
-| 17 | `TerminalSessionCloseTool` | Terminal | No | Close session |
-| 18 | `ComputerUseTool` | Screen | No | Closed-loop CUA engine (observe/act/verify/recover) |
-| 19 | `ComputerTool` | Screen | No | CUA-style screenshot + click/type/scroll |
+| 13 | `MultiAppOrchestratorTool` | Windows | **Yes** | Multi-app coordination sequences |
+| 14 | `TerminalSessionCreateTool` | Terminal | **Yes** | Create ConPTY interactive session |
+| 15 | `TerminalSessionSendTool` | Terminal | **Yes** | Send input to session |
+| 16 | `TerminalSessionReadTool` | Terminal | **Yes** | Read session output |
+| 17 | `TerminalSessionCloseTool` | Terminal | **Yes** | Close session |
+| 18 | `ComputerUseTool` | Screen | Policy (actuation always asks) | Closed-loop CUA engine (observe/act/verify/recover) |
+| 19 | `ComputerTool` | Screen | Only for observation actions | CUA-style screenshot + click/type/scroll |
 | 20 | `TakeScreenshotTool` | Screen | No | Capture current screen |
 | 21 | `TakeRegionScreenshotTool` | Screen | No | Capture one screen region (x/y/width/height, privacy-gated) |
 | 22 | `WaitForScreenChangeTool` | Screen | No | Wait for the screen to settle/change instead of a fixed sleep (read-only) |
 | 23 | `ShowSomNumbersTool` | Screen | No | Show numbered SOM overlay |
-| 24 | `ClickSomNumberTool` | Screen | No | Click SOM badge by number |
+| 24 | `ClickSomNumberTool` | Screen | **Yes** | Click SOM badge by number |
 | 25 | `FindUiElementTool` | UIA | No | Search UIA accessibility tree |
-| 26 | `UiAutomationActuatorTool` | UIA | No | Interact with UIA elements |
+| 26 | `UiAutomationActuatorTool` | UIA | **Yes** | Interact with UIA elements |
 | 27 | `DumpWindowAccessibilityTreeTool` | UIA | No | Full tree dump |
 | 28 | `VlmVisualGroundTool` | VLM | No | Locate element by visual description |
 | 29 | `VlmDescribeScreenTool` | VLM | No | Describe screen contents |
 | 30 | `BrowserDomInspectTool` | Browser | No | Chrome DOM accessibility tree |
-| 31 | `BrowserActuateTool` | Browser | No | Click/type/navigate in Chrome |
-| 32 | `BrowserTabsTool` | Browser | No | Manage Chrome tabs |
-| 33 | `ReadFileTool` | Files | No | Read file contents |
+| 31 | `BrowserActuateTool` | Browser | Only for scroll | Click/type/navigate in Chrome |
+| 32 | `BrowserTabsTool` | Browser | Only for `close` | Manage Chrome tabs |
+| 33 | `ReadFileTool` | Files | Outside workspace | Read file contents |
 | 34 | `WriteFileTool` | Files | **Yes** | Write/create files |
 | 35 | `ListDirectoryTool` | Files | No | List directory contents |
 | 36 | `SearchFilesTool` | Files | No | Search for files by pattern |
 | 37 | `CodeEditTool` | Code | **Yes** | Exact string replacement in code |
 | 38 | `ApplyPatchTool` | Code | **Yes** | Append/prepend code patches |
 | 39 | `GitStatusTool` | Code | No | Git status + recent log |
-| 40 | `CodingAgentTool` | Code | No | Agentic coding loop |
+| 40 | `CodingAgentTool` | Code | **Yes** | Agentic coding loop |
 | 41 | `VoiceTextEditTool` | Voice | No | Select/delete/navigate text via voice |
 | 42 | `WebSearchTool` | Web | No | Multi-engine web search |
 | 43 | `FetchUrlTool` | Web | No | Fetch and extract web page content |
-| 44 | `DeepResearchTool` | Web | No | Autonomous multi-page research synthesis |
+| 44 | `DeepResearchTool` | Web | **Yes** | Autonomous multi-page research synthesis |
 | 45 | `RememberTool` | Memory | No | Store semantic memory |
 | 46 | `RecallTool` | Memory | No | Retrieve memories by query |
 | 47 | `ListMemoriesTool` | Memory | No | List all stored memories |
-| 48 | `ExecuteSkillTool` | Skills | No | Run a registered skill script |
-| 49 | `SelfEngineerSkillTool` | Skills | No | LLM generates + tests + persists a skill |
+| 48 | `ExecuteSkillTool` | Skills | **Yes** | Run a registered skill script |
+| 49 | `SelfEngineerSkillTool` | Skills | **Yes** | LLM generates + tests + persists a skill |
 
-> **Note**: 49 tools are registered. Approval is decided per tool *and* by the effect-based autonomy policy: `type_text`, terminal exec, file writes and code edits/patches always prompt, while Tier-3 classified actions (explicit-path launches, destructive clicks/tab closes, `close_app`) prompt at dispatch time regardless of which tool name carries them.
+> **Note**: 49 tools are registered. Approval is decided per tool *and* by the effect-based autonomy policy: `type_text`, hotkeys, terminal exec, file writes, code edits/patches, SOM badge clicks, UIA actuation, browser click/type/navigate, skills and research always prompt, while Tier-3 classified actions (explicit-path launches, destructive clicks/tab closes, `close_app`) prompt at dispatch time regardless of which tool name carries them.
 
 ---
 
