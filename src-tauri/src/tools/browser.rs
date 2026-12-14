@@ -10,6 +10,60 @@ use crate::tools::registry::{Tool, ToolCategory, ToolError, ToolOutput};
 use async_trait::async_trait;
 use serde_json::json;
 
+/// Validate a browser navigation target.
+///
+/// Only `http(s)` and `about:blank` are permitted. `file://`, `javascript:`
+/// and `data:` URLs would let a prompt-injected plan read local files or run
+/// code inside the page origin. The same rule applies to the live-CDP path
+/// and the fallback bridge path — a validation gap in either one is a
+/// bypass of the other.
+fn validate_browser_url(url: &str) -> Result<String, String> {
+    let trimmed = url.trim();
+    if trimmed.is_empty() {
+        return Err("Browser URL must not be empty".to_string());
+    }
+    if trimmed.eq_ignore_ascii_case("about:blank") {
+        return Ok("about:blank".to_string());
+    }
+    let parsed = reqwest::Url::parse(trimmed)
+        .map_err(|e| format!("Invalid browser navigation URL '{url}': {e}"))?;
+    if parsed.scheme() != "http" && parsed.scheme() != "https" {
+        return Err(format!(
+            "Invalid browser navigation URL '{url}': only http://, https://, and about:blank URLs are permitted"
+        ));
+    }
+    if trimmed.chars().any(|c| c.is_control()) {
+        return Err(format!(
+            "Invalid browser navigation URL '{url}': control characters are not permitted"
+        ));
+    }
+    Ok(trimmed.to_string())
+}
+
+/// Pick the CDP tab to act on.
+///
+/// An explicitly requested tab that does not exist is an error: silently
+/// falling through to the UIA/bridge fallback would act on a *different*
+/// window than the caller asked for. With no explicit tab id, `None` means
+/// "no page tab is open" and the caller may fall back.
+fn select_cdp_tab(
+    tabs: Vec<crate::native::cdp_client::CdpTab>,
+    tab_id: Option<&str>,
+) -> Result<Option<crate::native::cdp_client::CdpTab>, ToolError> {
+    match tab_id {
+        Some(tid) => tabs
+            .into_iter()
+            .find(|t| t.id == tid)
+            .map(Some)
+            .ok_or_else(|| {
+                ToolError::NotFound(format!(
+                    "Browser tab '{tid}' was not found among the open CDP tabs"
+                ))
+            }),
+        None => Ok(tabs.into_iter().next()),
+    }
+}
+
 pub struct BrowserDomInspectTool;
 
 #[async_trait]
@@ -59,74 +113,86 @@ impl Tool for BrowserDomInspectTool {
         let _ = cdp.ensure_browser_running().await;
         if cdp.is_available().await {
             let tabs = cdp.get_tabs().await.map_err(ToolError::ExecutionFailed)?;
-            let target_tab = if let Some(tid) = tab_id {
-                tabs.into_iter().find(|t| t.id == tid)
-            } else {
-                tabs.into_iter().next()
-            };
-
-            if let Some(tab) = target_tab {
-                if let Some(ws_url) = tab.ws_debugger_url {
-                    if extract_text {
-                        let text_data = cdp.extract_page_text(&ws_url).await.map_err(ToolError::ExecutionFailed)?;
-                        let title = text_data.get("title").and_then(|v| v.as_str()).unwrap_or(&tab.title);
-                        return Ok(ToolOutput::with_data(
-                            format!("Extracted live page content from '{title}'"),
-                            json!({
-                                "tab_id": tab.id,
-                                "url": tab.url,
-                                "content": text_data
-                            }),
-                        ));
-                    }
-
-                    let dom_data = cdp.inspect_dom(&ws_url, query).await.map_err(ToolError::ExecutionFailed)?;
-                    let total = dom_data.get("total_interactive").and_then(|v| v.as_i64()).unwrap_or(0);
-                    return Ok(ToolOutput::with_data(
-                        format!("Retrieved {} interactive DOM elements from live tab '{}'", total, tab.title),
-                        json!({
-                            "tab_id": tab.id,
-                            "tab_title": tab.title,
-                            "tab_url": tab.url,
-                            "dom": dom_data
-                        }),
-                    ));
+            let tab = match select_cdp_tab(tabs, tab_id)? {
+                Some(tab) => tab,
+                // No page tab is open and none was requested: the caller
+                // falls through to the native UIA inspection below.
+                None => {
+                    return fallback_dom_inspect(query);
                 }
-            }
-        }
-
-        // Fallback to local UIA inspection if CDP is not currently running
-        if let Ok(elements) = crate::native::uia::UiAutomationEngine::get_active_window_elements() {
-            let filtered: Vec<_> = if let Some(q) = query {
-                let lower_q = q.to_lowercase();
-                elements.into_iter().filter(|e| e.name.to_lowercase().contains(&lower_q) || e.class_name.to_lowercase().contains(&lower_q)).collect()
-            } else {
-                elements
             };
 
+            let ws_url = tab.ws_debugger_url.clone().ok_or_else(|| {
+                ToolError::ExecutionFailed(format!(
+                    "Browser tab '{}' exposes no DevTools WebSocket URL",
+                    tab.id
+                ))
+            })?;
+
+            if extract_text {
+                let text_data = cdp.extract_page_text(&ws_url).await.map_err(ToolError::ExecutionFailed)?;
+                let title = text_data.get("title").and_then(|v| v.as_str()).unwrap_or(&tab.title);
+                return Ok(ToolOutput::with_data(
+                    format!("Extracted live page content from '{title}'"),
+                    json!({
+                        "tab_id": tab.id,
+                        "url": tab.url,
+                        "content": text_data
+                    }),
+                ));
+            }
+
+            let dom_data = cdp.inspect_dom(&ws_url, query).await.map_err(ToolError::ExecutionFailed)?;
+            let total = dom_data.get("total_interactive").and_then(|v| v.as_i64()).unwrap_or(0);
             return Ok(ToolOutput::with_data(
-                format!("Retrieved {} interactive window elements via UI Automation (native fallback mode)", filtered.len()),
+                format!("Retrieved {} interactive DOM elements from live tab '{}'", total, tab.title),
                 json!({
-                    "mode": "native_uia",
-                    "element_count": filtered.len(),
-                    "elements": filtered,
-                    "note": "CDP not connected on port 9222. Operating in native Windows UIA fallback mode."
+                    "tab_id": tab.id,
+                    "tab_title": tab.title,
+                    "tab_url": tab.url,
+                    "dom": dom_data
                 }),
             ));
         }
 
-        let bridge = BrowserBridge::new();
-        let dom_nodes = bridge.get_active_dom_tree(query);
-
-        Ok(ToolOutput::with_data(
-            format!("Retrieved {} DOM elements (fallback bridge mode)", dom_nodes.len()),
-            json!({
-                "note": "CDP not connected on port 9222. Launch your browser with '--remote-debugging-port=9222' for live CDP DOM inspection.",
-                "node_count": dom_nodes.len(),
-                "nodes": dom_nodes
-            }),
-        ))
+        // Fallback to local UIA inspection if CDP is not currently running
+        fallback_dom_inspect(query)
     }
+}
+
+/// Inspect the foreground window through Windows UI Automation when the
+/// live DevTools path is unavailable.
+fn fallback_dom_inspect(query: Option<&str>) -> Result<ToolOutput, ToolError> {
+    if let Ok(elements) = crate::native::uia::UiAutomationEngine::get_active_window_elements() {
+        let filtered: Vec<_> = if let Some(q) = query {
+            let lower_q = q.to_lowercase();
+            elements.into_iter().filter(|e| e.name.to_lowercase().contains(&lower_q) || e.class_name.to_lowercase().contains(&lower_q)).collect()
+        } else {
+            elements
+        };
+
+        return Ok(ToolOutput::with_data(
+            format!("Retrieved {} interactive window elements via UI Automation (native fallback mode)", filtered.len()),
+            json!({
+                "mode": "native_uia",
+                "element_count": filtered.len(),
+                "elements": filtered,
+                "note": "CDP not connected on port 9222. Operating in native Windows UIA fallback mode."
+            }),
+        ));
+    }
+
+    let bridge = BrowserBridge::new();
+    let dom_nodes = bridge.get_active_dom_tree(query);
+
+    Ok(ToolOutput::with_data(
+        format!("Retrieved {} DOM elements (fallback bridge mode)", dom_nodes.len()),
+        json!({
+            "note": "CDP not connected on port 9222. Launch your browser with '--remote-debugging-port=9222' for live CDP DOM inspection.",
+            "node_count": dom_nodes.len(),
+            "nodes": dom_nodes
+        }),
+    ))
 }
 
 pub struct BrowserActuateTool;
@@ -201,111 +267,172 @@ impl Tool for BrowserActuateTool {
         })?;
         let tab_id = arguments.get("tab_id").and_then(|v| v.as_str());
 
-        let cdp = CdpClient::default();
-        let _ = cdp.ensure_browser_running().await;
-        if cdp.is_available().await {
-            let tabs = cdp.get_tabs().await.map_err(ToolError::ExecutionFailed)?;
-            let target_tab = if let Some(tid) = tab_id {
-                tabs.into_iter().find(|t| t.id == tid)
-            } else {
-                tabs.into_iter().next()
-            };
-
-            if let Some(tab) = target_tab {
-                if let Some(ws_url) = tab.ws_debugger_url {
-                    match action_type {
-                        "click" => {
-                            let selector = arguments.get("selector").and_then(|v| v.as_str()).ok_or_else(|| {
-                                ToolError::InvalidArguments("Missing 'selector' for click action".to_string())
-                            })?;
-                            let msg = cdp.click_element(&ws_url, selector).await.map_err(ToolError::ExecutionFailed)?;
-                            return Ok(ToolOutput::text(msg));
-                        }
-                        "type" => {
-                            let selector = arguments.get("selector").and_then(|v| v.as_str()).ok_or_else(|| {
-                                ToolError::InvalidArguments("Missing 'selector' for type action".to_string())
-                            })?;
-                            let text = arguments.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                            let msg = cdp.fill_element(&ws_url, selector, text).await.map_err(ToolError::ExecutionFailed)?;
-                            return Ok(ToolOutput::text(msg));
-                        }
-                        "evaluate" => {
-                            let script = arguments.get("script").and_then(|v| v.as_str()).ok_or_else(|| {
-                                ToolError::InvalidArguments("Missing 'script' for evaluate action".to_string())
-                            })?;
-                            let val = cdp.evaluate(&ws_url, script).await.map_err(ToolError::ExecutionFailed)?;
-                            return Ok(ToolOutput::with_data("Evaluated JavaScript in tab", val));
-                        }
-                        "navigate" => {
-                            let url = arguments.get("url").and_then(|v| v.as_str()).ok_or_else(|| {
-                                ToolError::InvalidArguments("Missing 'url' for navigate action".to_string())
-                            })?;
-                            let trimmed = url.trim();
-                            if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") && trimmed != "about:blank" {
-                                return Err(ToolError::InvalidArguments(format!("Invalid browser navigation URL '{url}': only http://, https://, and about:blank URLs are permitted")));
-                            }
-                            let script = format!("window.location.href = {:?};", trimmed);
-                            cdp.evaluate(&ws_url, &script).await.map_err(ToolError::ExecutionFailed)?;
-                            return Ok(ToolOutput::text(format!("Navigated tab to {trimmed}")));
-                        }
-                        "scroll" => {
-                            let delta_y = arguments.get("delta_y").and_then(|v| v.as_f64()).unwrap_or(300.0);
-                            let script = format!("window.scrollBy({{ top: {}, behavior: 'smooth' }});", delta_y);
-                            cdp.evaluate(&ws_url, &script).await.map_err(ToolError::ExecutionFailed)?;
-                            return Ok(ToolOutput::text(format!("Scrolled page by {}px", delta_y)));
-                        }
-                        _ => {}
-                    }
+        // Validate the action shape before touching the browser so an
+        // unsupported action never half-executes through another path.
+        match action_type {
+            "click" | "type" => {
+                if arguments.get("selector").and_then(|v| v.as_str()).is_none() {
+                    return Err(ToolError::InvalidArguments(format!(
+                        "Missing 'selector' for {action_type} action"
+                    )));
                 }
-            }
-        }
-
-        // Fallback to bridge actuation
-        let bridge = BrowserBridge::new();
-        let action = match action_type {
-            "click" => {
-                let selector = arguments.get("selector").and_then(|v| v.as_str()).ok_or_else(|| {
-                    ToolError::InvalidArguments("Missing 'selector' for click action".to_string())
-                })?;
-                BrowserAction::Click { selector: selector.to_string() }
-            }
-            "type" => {
-                let selector = arguments.get("selector").and_then(|v| v.as_str()).ok_or_else(|| {
-                    ToolError::InvalidArguments("Missing 'selector' for type action".to_string())
-                })?;
-                let text = arguments.get("text").and_then(|v| v.as_str()).unwrap_or("");
-                BrowserAction::Type { selector: selector.to_string(), text: text.to_string(), clear_first: true }
-            }
-            "scroll" => {
-                let delta_y = arguments.get("delta_y").and_then(|v| v.as_f64()).unwrap_or(300.0);
-                BrowserAction::Scroll { delta_x: 0.0, delta_y }
             }
             "navigate" => {
                 let url = arguments.get("url").and_then(|v| v.as_str()).ok_or_else(|| {
                     ToolError::InvalidArguments("Missing 'url' for navigate action".to_string())
                 })?;
-                BrowserAction::Navigate { url: url.to_string() }
+                validate_browser_url(url).map_err(ToolError::InvalidArguments)?;
             }
             "evaluate" => {
-                let script = arguments.get("script").and_then(|v| v.as_str()).ok_or_else(|| {
-                    ToolError::InvalidArguments("Missing 'script' for evaluate action".to_string())
-                })?;
-                BrowserAction::EvaluateScript { script: script.to_string() }
+                if arguments.get("script").and_then(|v| v.as_str()).is_none() {
+                    return Err(ToolError::InvalidArguments(
+                        "Missing 'script' for evaluate action".to_string(),
+                    ));
+                }
             }
-            other => return Err(ToolError::InvalidArguments(format!("Unsupported browser action '{other}'"))),
-        };
-
-        match bridge.actuate(action) {
-            Ok(res) => Ok(ToolOutput::with_data(
-                res.message.clone(),
-                json!({
-                    "success": res.success,
-                    "message": res.message,
-                    "data": res.output_data
-                }),
-            )),
-            Err(e) => Err(ToolError::ExecutionFailed(e)),
+            "scroll" => {}
+            other => {
+                return Err(ToolError::InvalidArguments(format!(
+                    "Unsupported browser action '{other}'"
+                )))
+            }
         }
+
+        let cdp = CdpClient::default();
+        let _ = cdp.ensure_browser_running().await;
+        if cdp.is_available().await {
+            let tabs = cdp.get_tabs().await.map_err(ToolError::ExecutionFailed)?;
+            let tab = match select_cdp_tab(tabs, tab_id)? {
+                Some(tab) => tab,
+                // No page tab open and none requested: fall through to the
+                // native bridge path below.
+                None => {
+                    return fallback_browser_actuation(action_type, &arguments);
+                }
+            };
+            let ws_url = tab.ws_debugger_url.clone().ok_or_else(|| {
+                ToolError::ExecutionFailed(format!(
+                    "Browser tab '{}' exposes no DevTools WebSocket URL",
+                    tab.id
+                ))
+            })?;
+
+            match action_type {
+                "click" => {
+                    let selector = arguments.get("selector").and_then(|v| v.as_str()).ok_or_else(|| {
+                        ToolError::InvalidArguments("Missing 'selector' for click action".to_string())
+                    })?;
+                    let msg = cdp.click_element(&ws_url, selector).await.map_err(ToolError::ExecutionFailed)?;
+                    return Ok(ToolOutput::text(msg));
+                }
+                "type" => {
+                    let selector = arguments.get("selector").and_then(|v| v.as_str()).ok_or_else(|| {
+                        ToolError::InvalidArguments("Missing 'selector' for type action".to_string())
+                    })?;
+                    let text = arguments.get("text").and_then(|v| v.as_str()).unwrap_or("");
+                    let msg = cdp.fill_element(&ws_url, selector, text).await.map_err(ToolError::ExecutionFailed)?;
+                    return Ok(ToolOutput::text(msg));
+                }
+                "evaluate" => {
+                    let script = arguments.get("script").and_then(|v| v.as_str()).ok_or_else(|| {
+                        ToolError::InvalidArguments("Missing 'script' for evaluate action".to_string())
+                    })?;
+                    let val = cdp.evaluate(&ws_url, script).await.map_err(ToolError::ExecutionFailed)?;
+                    return Ok(ToolOutput::with_data("Evaluated JavaScript in tab", val));
+                }
+                "navigate" => {
+                    let url = arguments.get("url").and_then(|v| v.as_str()).ok_or_else(|| {
+                        ToolError::InvalidArguments("Missing 'url' for navigate action".to_string())
+                    })?;
+                    let trimmed = validate_browser_url(url).map_err(ToolError::InvalidArguments)?;
+                    // `serde_json` produces a valid JavaScript string literal;
+                    // Rust's debug formatting does not (control characters).
+                    let literal = serde_json::to_string(&trimmed)
+                        .map_err(|e| ToolError::InvalidArguments(format!("Invalid URL: {e}")))?;
+                    let script = format!("window.location.href = {literal};");
+                    cdp.evaluate(&ws_url, &script).await.map_err(ToolError::ExecutionFailed)?;
+                    return Ok(ToolOutput::text(format!("Navigated tab to {trimmed}")));
+                }
+                "scroll" => {
+                    let delta_y = arguments.get("delta_y").and_then(|v| v.as_f64()).unwrap_or(300.0);
+                    // Bound the scroll so a runaway value cannot lock the
+                    // renderer or scroll to an absurd offset.
+                    let delta_y = if delta_y.is_finite() {
+                        delta_y.clamp(-10_000.0, 10_000.0)
+                    } else {
+                        300.0
+                    };
+                    let script = format!("window.scrollBy({{ top: {delta_y}, behavior: 'smooth' }});");
+                    cdp.evaluate(&ws_url, &script).await.map_err(ToolError::ExecutionFailed)?;
+                    return Ok(ToolOutput::text(format!("Scrolled page by {}px", delta_y)));
+                }
+                _ => unreachable!("action shape validated above"),
+            }
+        }
+
+        fallback_browser_actuation(action_type, &arguments)
+    }
+}
+
+/// Actuate the browser through the native fallback bridge (Windows UI
+/// Automation) when live CDP is unavailable.
+///
+/// The URL policy is enforced here too: the fallback path must not be a
+/// way around the http(s)-only rule enforced on the CDP path.
+fn fallback_browser_actuation(
+    action_type: &str,
+    arguments: &serde_json::Value,
+) -> Result<ToolOutput, ToolError> {
+    let bridge = BrowserBridge::new();
+    let action = match action_type {
+        "click" => {
+            let selector = arguments.get("selector").and_then(|v| v.as_str()).ok_or_else(|| {
+                ToolError::InvalidArguments("Missing 'selector' for click action".to_string())
+            })?;
+            BrowserAction::Click { selector: selector.to_string() }
+        }
+        "type" => {
+            let selector = arguments.get("selector").and_then(|v| v.as_str()).ok_or_else(|| {
+                ToolError::InvalidArguments("Missing 'selector' for type action".to_string())
+            })?;
+            let text = arguments.get("text").and_then(|v| v.as_str()).unwrap_or("");
+            BrowserAction::Type { selector: selector.to_string(), text: text.to_string(), clear_first: true }
+        }
+        "scroll" => {
+            let delta_y = arguments.get("delta_y").and_then(|v| v.as_f64()).unwrap_or(300.0);
+            let delta_y = if delta_y.is_finite() {
+                delta_y.clamp(-10_000.0, 10_000.0)
+            } else {
+                300.0
+            };
+            BrowserAction::Scroll { delta_x: 0.0, delta_y }
+        }
+        "navigate" => {
+            let url = arguments.get("url").and_then(|v| v.as_str()).ok_or_else(|| {
+                ToolError::InvalidArguments("Missing 'url' for navigate action".to_string())
+            })?;
+            let trimmed = validate_browser_url(url).map_err(ToolError::InvalidArguments)?;
+            BrowserAction::Navigate { url: trimmed }
+        }
+        "evaluate" => {
+            let script = arguments.get("script").and_then(|v| v.as_str()).ok_or_else(|| {
+                ToolError::InvalidArguments("Missing 'script' for evaluate action".to_string())
+            })?;
+            BrowserAction::EvaluateScript { script: script.to_string() }
+        }
+        other => return Err(ToolError::InvalidArguments(format!("Unsupported browser action '{other}'"))),
+    };
+
+    match bridge.actuate(action) {
+        Ok(res) => Ok(ToolOutput::with_data(
+            res.message.clone(),
+            json!({
+                "success": res.success,
+                "message": res.message,
+                "data": res.output_data
+            }),
+        )),
+        Err(e) => Err(ToolError::ExecutionFailed(e)),
     }
 }
 
@@ -366,6 +493,27 @@ impl Tool for BrowserTabsTool {
             ToolError::InvalidArguments("Missing required 'action'".to_string())
         })?;
 
+        // Validate the requested action before touching the browser.
+        match action {
+            "list" => {}
+            "switch" | "close" => {
+                if arguments.get("tab_id").and_then(|v| v.as_str()).is_none() {
+                    return Err(ToolError::InvalidArguments(format!(
+                        "Missing 'tab_id' for {action} action"
+                    )));
+                }
+            }
+            "new" => {
+                let url = arguments.get("url").and_then(|v| v.as_str()).unwrap_or("about:blank");
+                validate_browser_url(url).map_err(ToolError::InvalidArguments)?;
+            }
+            other => {
+                return Err(ToolError::InvalidArguments(format!(
+                    "Unsupported tabs action '{other}'"
+                )))
+            }
+        }
+
         let cdp = CdpClient::default();
         let _ = cdp.ensure_browser_running().await;
         if cdp.is_available().await {
@@ -390,11 +538,8 @@ impl Tool for BrowserTabsTool {
                 }
                 "new" => {
                     let url = arguments.get("url").and_then(|v| v.as_str()).unwrap_or("about:blank");
-                    let trimmed = url.trim();
-                    if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") && trimmed != "about:blank" {
-                        return Err(ToolError::InvalidArguments(format!("Invalid browser navigation URL '{url}': only http://, https://, and about:blank URLs are permitted")));
-                    }
-                    let tab = cdp.create_tab(trimmed).await.map_err(ToolError::ExecutionFailed)?;
+                    let trimmed = validate_browser_url(url).map_err(ToolError::InvalidArguments)?;
+                    let tab = cdp.create_tab(&trimmed).await.map_err(ToolError::ExecutionFailed)?;
                     return Ok(ToolOutput::with_data(
                         format!("Opened new browser tab to {}", tab.url),
                         json!(tab),
@@ -407,11 +552,11 @@ impl Tool for BrowserTabsTool {
                     cdp.close_tab(tab_id).await.map_err(ToolError::ExecutionFailed)?;
                     return Ok(ToolOutput::text(format!("Closed browser tab {tab_id}")));
                 }
-                _ => {}
+                _ => unreachable!("action validated above"),
             }
         }
 
-        // Fallback to local mock bridge if CDP is not available
+        // Fallback to the native bridge if CDP is not available
         let bridge = BrowserBridge::new();
         match action {
             "list" => {
@@ -435,7 +580,8 @@ impl Tool for BrowserTabsTool {
             }
             "new" => {
                 let url = arguments.get("url").and_then(|v| v.as_str()).unwrap_or("about:blank");
-                let res = bridge.actuate(BrowserAction::NewTab { url: url.to_string() }).map_err(ToolError::ExecutionFailed)?;
+                let trimmed = validate_browser_url(url).map_err(ToolError::InvalidArguments)?;
+                let res = bridge.actuate(BrowserAction::NewTab { url: trimmed }).map_err(ToolError::ExecutionFailed)?;
                 Ok(ToolOutput::text(res.message))
             }
             "close" => {
@@ -447,5 +593,79 @@ impl Tool for BrowserTabsTool {
             }
             other => Err(ToolError::InvalidArguments(format!("Unsupported tabs action '{other}'"))),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::native::cdp_client::CdpTab;
+
+    fn tab(id: &str) -> CdpTab {
+        CdpTab {
+            id: id.to_string(),
+            title: format!("Tab {id}"),
+            url: "https://example.com".to_string(),
+            target_type: "page".to_string(),
+            ws_debugger_url: Some("ws://127.0.0.1:9222/devtools/page/x".to_string()),
+        }
+    }
+
+    #[test]
+    fn browser_url_policy_allows_only_http_and_about_blank() {
+        assert!(validate_browser_url("https://example.com").is_ok());
+        assert!(validate_browser_url("http://example.com/path?q=1").is_ok());
+        assert_eq!(
+            validate_browser_url("about:blank").expect("about:blank is allowed"),
+            "about:blank"
+        );
+
+        for bad in [
+            "file:///C:/Windows/win.ini",
+            "javascript:alert(document.cookie)",
+            "data:text/html,<script>alert(1)</script>",
+            "chrome://settings",
+            "vbscript:msgbox(1)",
+            "",
+            "   ",
+        ] {
+            assert!(
+                validate_browser_url(bad).is_err(),
+                "must reject '{bad}'"
+            );
+        }
+    }
+
+    #[test]
+    fn control_characters_in_browser_urls_are_rejected() {
+        assert!(validate_browser_url("https://example.com/\r\nSet-Cookie: x").is_err());
+        assert!(validate_browser_url("https://example.com/\u{0}").is_err());
+    }
+
+    #[test]
+    fn explicit_tab_id_must_exist() {
+        let tabs = vec![tab("a"), tab("b")];
+
+        let picked = select_cdp_tab(tabs.clone(), Some("b"))
+            .expect("existing tab must be selectable")
+            .expect("tab must be returned");
+        assert_eq!(picked.id, "b");
+
+        let err = select_cdp_tab(tabs.clone(), Some("missing"))
+            .expect_err("an unknown explicit tab id must be an error");
+        assert!(
+            matches!(&err, ToolError::NotFound(m) if m.contains("missing")),
+            "unexpected error: {err:?}"
+        );
+
+        // Without an explicit id the first tab is used, and "no tabs" is
+        // reported as "nothing to pick" rather than an error.
+        let first = select_cdp_tab(tabs, None)
+            .expect("no error without an explicit tab id")
+            .expect("first tab must be returned");
+        assert_eq!(first.id, "a");
+        assert!(select_cdp_tab(Vec::new(), None)
+            .expect("no error without an explicit tab id")
+            .is_none());
     }
 }

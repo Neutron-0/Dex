@@ -71,6 +71,57 @@ fn validate_cdp_ws_url(ws_url: &str) -> Result<(), String> {
     Ok(())
 }
 
+/// Read a DevTools HTTP response and turn a non-2xx status into an error.
+///
+/// Chrome's DevTools HTTP handler answers failures (unknown tab id, bad
+/// request, browser shutting down) with 4xx/5xx plus a short plain-text
+/// body. Ignoring the status would report success for an action that never
+/// happened — the worst kind of failure for an automation agent.
+async fn read_cdp_response(
+    res: reqwest::Response,
+    what: &str,
+    cap: usize,
+) -> Result<Vec<u8>, String> {
+    let status = res.status();
+    let bytes = crate::native::web::read_bytes_capped(res, cap).await?;
+    if !status.is_success() {
+        let snippet: String = String::from_utf8_lossy(&bytes).chars().take(200).collect();
+        let snippet = snippet.trim();
+        return Err(if snippet.is_empty() {
+            format!("CDP {what} failed with HTTP {status}")
+        } else {
+            format!("CDP {what} failed with HTTP {status}: {snippet}")
+        });
+    }
+    Ok(bytes)
+}
+
+/// Render a Rust string as a JavaScript string literal.
+///
+/// `{:?}` (Rust debug formatting) is not valid JavaScript for control
+/// characters — Rust emits `\u{1}`, JavaScript expects `\u0001` — so a
+/// selector or input text containing one would break the injected script.
+fn js_string_literal(value: &str) -> String {
+    serde_json::to_string(value).unwrap_or_else(|_| "\"\"".to_string())
+}
+
+/// Extract a page-side exception message from a `Runtime.evaluate` result.
+///
+/// CDP reports JavaScript failures in `exceptionDetails` while still
+/// returning a result object, so a caller that only looks at `result`
+/// would treat a thrown exception as success.
+fn cdp_exception_message(result: &Value) -> Option<String> {
+    let details = result.get("exceptionDetails")?;
+    let message = details
+        .get("exception")
+        .and_then(|e| e.get("description"))
+        .and_then(|d| d.as_str())
+        .or_else(|| details.get("text").and_then(|t| t.as_str()))
+        .unwrap_or("unknown page-side exception")
+        .to_string();
+    Some(message)
+}
+
 /// Percent-encode a path segment (tab ids come from the debugging server;
 /// an unescaped value must not be able to alter the request path).
 fn encode_path_segment(segment: &str) -> String {
@@ -104,7 +155,23 @@ impl CdpClient {
     /// Check if a Chrome/Edge instance is running with remote debugging enabled
     pub async fn is_available(&self) -> bool {
         let url = format!("{}/json/version", self.base_url());
-        self.client.get(&url).send().await.is_ok()
+        let res = match self.client.get(&url).send().await {
+            Ok(res) => res,
+            Err(_) => return false,
+        };
+        if !res.status().is_success() {
+            return false;
+        }
+        // Any HTTP server can occupy port 9222. Require the DevTools
+        // version payload so an unrelated service is never mistaken for a
+        // live browser (which would silently route actions to it).
+        match crate::native::web::read_bytes_capped(res, 64 * 1024).await {
+            Ok(bytes) => {
+                let text = String::from_utf8_lossy(&bytes);
+                text.contains("\"Browser\"") || text.contains("\"webSocketDebuggerUrl\"")
+            }
+            Err(_) => false,
+        }
     }
 
     /// Automatically spawn Opera GX, Chrome, Edge, or Brave with remote debugging if not currently running
@@ -194,7 +261,7 @@ impl CdpClient {
             .await
             .map_err(|e| format!("CDP connection failed: {e}"))?;
 
-        let bytes = crate::native::web::read_bytes_capped(res, 512 * 1024).await?;
+        let bytes = read_cdp_response(res, "version request", 512 * 1024).await?;
         serde_json::from_slice(&bytes)
             .map_err(|e| format!("Failed to parse CDP version: {e}"))
     }
@@ -209,7 +276,7 @@ impl CdpClient {
             .await
             .map_err(|e| format!("Failed to query CDP tabs: {e}"))?;
 
-        let bytes = crate::native::web::read_bytes_capped(res, 512 * 1024).await?;
+        let bytes = read_cdp_response(res, "tab list request", 512 * 1024).await?;
         let tabs: Vec<CdpTab> = serde_json::from_slice(&bytes)
             .map_err(|e| format!("Failed to parse CDP tabs list: {e}"))?;
 
@@ -241,7 +308,9 @@ impl CdpClient {
                 ));
             }
         }
-        let endpoint = format!("{}/json/new?{}", self.base_url(), url);
+        // Send the *validated* value: the old code checked the trimmed URL
+        // but requested the raw one, so untrimmed input bypassed the check.
+        let endpoint = format!("{}/json/new?{}", self.base_url(), trimmed);
         let res = self
             .client
             .put(&endpoint)
@@ -249,7 +318,7 @@ impl CdpClient {
             .await
             .map_err(|e| format!("Failed to create new CDP tab: {e}"))?;
 
-        let bytes = crate::native::web::read_bytes_capped(res, 512 * 1024).await?;
+        let bytes = read_cdp_response(res, "new tab request", 512 * 1024).await?;
         serde_json::from_slice(&bytes)
             .map_err(|e| format!("Failed to parse new tab result: {e}"))
     }
@@ -261,11 +330,15 @@ impl CdpClient {
             self.base_url(),
             encode_path_segment(tab_id)
         );
-        self.client
+        let res = self
+            .client
             .get(&endpoint)
             .send()
             .await
             .map_err(|e| format!("Failed to activate tab {tab_id}: {e}"))?;
+        // A missing/unknown tab answers 404 — report it instead of
+        // pretending the switch worked.
+        read_cdp_response(res, "activate tab request", 8 * 1024).await?;
         Ok(())
     }
 
@@ -276,11 +349,13 @@ impl CdpClient {
             self.base_url(),
             encode_path_segment(tab_id)
         );
-        self.client
+        let res = self
+            .client
             .get(&endpoint)
             .send()
             .await
             .map_err(|e| format!("Failed to close tab {tab_id}: {e}"))?;
+        read_cdp_response(res, "close tab request", 8 * 1024).await?;
         Ok(())
     }
 
@@ -348,6 +423,12 @@ impl CdpClient {
         });
 
         let result = Self::send_cdp_command(ws_url, "Runtime.evaluate", params).await?;
+        // Runtime.evaluate reports page-side exceptions in `exceptionDetails`
+        // while still returning a result object. Treating that as success
+        // would hide a failed script behind an empty payload.
+        if let Some(message) = cdp_exception_message(&result) {
+            return Err(format!("JavaScript evaluation failed in the page: {message}"));
+        }
         if let Some(val) = result.get("result").and_then(|r| r.get("value")) {
             Ok(val.clone())
         } else {
@@ -357,15 +438,15 @@ impl CdpClient {
 
     /// Click an element in the active tab by CSS selector
     pub async fn click_element(&self, ws_url: &str, selector: &str) -> Result<String, String> {
+        let selector_lit = js_string_literal(selector);
         let script = format!(
             r#"(function() {{
-                const el = document.querySelector({:?});
-                if (!el) return {{ success: false, error: 'Element not found: ' + {:?} }};
+                const el = document.querySelector({selector_lit});
+                if (!el) return {{ success: false, error: 'Element not found: ' + {selector_lit} }};
                 el.scrollIntoView({{ block: 'center', inline: 'center' }});
                 el.click();
                 return {{ success: true, tag: el.tagName, text: (el.innerText || el.value || '').slice(0, 80) }};
-            }})()"#,
-            selector, selector
+            }})()"#
         );
 
         let res = self.evaluate(ws_url, &script).await?;
@@ -387,18 +468,19 @@ impl CdpClient {
         selector: &str,
         text: &str,
     ) -> Result<String, String> {
+        let selector_lit = js_string_literal(selector);
+        let text_lit = js_string_literal(text);
         let script = format!(
             r#"(function() {{
-                const el = document.querySelector({:?});
-                if (!el) return {{ success: false, error: 'Element not found: ' + {:?} }};
+                const el = document.querySelector({selector_lit});
+                if (!el) return {{ success: false, error: 'Element not found: ' + {selector_lit} }};
                 el.scrollIntoView({{ block: 'center', inline: 'center' }});
                 el.focus();
-                el.value = {:?};
+                el.value = {text_lit};
                 el.dispatchEvent(new Event('input', {{ bubbles: true }}));
                 el.dispatchEvent(new Event('change', {{ bubbles: true }}));
-                return {{ success: true, length: {:?}.length }};
-            }})()"#,
-            selector, selector, text, text
+                return {{ success: true, length: {text_lit}.length }};
+            }})()"#
         );
 
         let res = self.evaluate(ws_url, &script).await?;
@@ -497,5 +579,75 @@ mod tests {
         assert_eq!(encode_path_segment("../version"), "..%2Fversion");
         assert_eq!(encode_path_segment("a?b#c"), "a%3Fb%23c");
         assert_eq!(encode_path_segment("a b"), "a%20b");
+    }
+
+    #[test]
+    fn js_string_literals_are_valid_javascript() {
+        assert_eq!(js_string_literal("plain"), "\"plain\"");
+        assert_eq!(js_string_literal("a\"b"), "\"a\\\"b\"");
+        // Rust debug formatting would emit `\u{7}`, which is not valid
+        // JavaScript — the injected script would fail to parse.
+        let lit = js_string_literal("bell\u{7}");
+        assert!(!lit.contains("\\u{"), "invalid JS escape in {lit}");
+        assert_eq!(lit, "\"bell\\u0007\"");
+    }
+
+    #[test]
+    fn page_side_exceptions_are_detected() {
+        let ok = serde_json::json!({"result": {"type": "string", "value": "hi"}});
+        assert!(cdp_exception_message(&ok).is_none());
+
+        let failed = serde_json::json!({
+            "result": {"type": "object", "subtype": "error"},
+            "exceptionDetails": {
+                "text": "Uncaught",
+                "exception": {"description": "ReferenceError: nope is not defined"}
+            }
+        });
+        let msg = cdp_exception_message(&failed).expect("exception must be reported");
+        assert!(msg.contains("ReferenceError"), "unexpected message: {msg}");
+    }
+
+    #[tokio::test]
+    async fn cdp_http_errors_are_not_reported_as_success() {
+        let raw = "HTTP/1.1 404 Not Found\r\nContent-Type: text/plain\r\nContent-Length: 9\r\n\r\nnot found";
+        let port = crate::utils::spawn_test_http_server(raw.to_string());
+        let cdp = CdpClient::new(port);
+
+        let err = cdp
+            .activate_tab("missing-tab")
+            .await
+            .expect_err("a 404 must not be reported as a successful activation");
+        assert!(err.contains("404"), "unexpected error: {err}");
+
+        let err = cdp
+            .close_tab("missing-tab")
+            .await
+            .expect_err("a 404 must not be reported as a successful close");
+        assert!(err.contains("404"), "unexpected error: {err}");
+    }
+
+    #[tokio::test]
+    async fn non_devtools_service_on_the_port_is_not_a_browser() {
+        let raw = "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: 11\r\n\r\nhello world";
+        let port = crate::utils::spawn_test_http_server(raw.to_string());
+        let cdp = CdpClient::new(port);
+        assert!(
+            !cdp.is_available().await,
+            "an unrelated HTTP service must not be mistaken for a live browser"
+        );
+    }
+
+    #[tokio::test]
+    async fn devtools_version_payload_is_recognized() {
+        let payload = r#"{"Browser":"Chrome/131.0","Protocol-Version":"1.3","webSocketDebuggerUrl":"ws://127.0.0.1:9222/devtools/browser/x"}"#;
+        let raw = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{}",
+            payload.len(),
+            payload
+        );
+        let port = crate::utils::spawn_test_http_server(raw);
+        let cdp = CdpClient::new(port);
+        assert!(cdp.is_available().await, "a DevTools endpoint must be detected");
     }
 }

@@ -185,6 +185,17 @@ impl ToolRegistry {
             }
             _ => {}
         }
+        // The tool's own `requires_approval(args)` declaration is a second,
+        // stricter gate (e.g. browser actuation and desktop input). The
+        // autonomy tier alone can rate an effect as reversible, but the
+        // tool author knows that untrusted observations must not drive it.
+        // Honour it here so an unvetted caller cannot reach an
+        // approval-gated tool by picking a low tier.
+        if !pre_approved && tool.requires_approval(&args) {
+            return Err(ToolError::PermissionDenied(format!(
+                "Approval required for tool '{id}'; route through the execution approval flow"
+            )));
+        }
         // Panic isolation: a panicking tool must fail its step, not unwind
         // through the executor/agent loop (which would abort the whole run
         // — and wedged it pre-recovery). Convert to ExecutionFailed here,
@@ -207,6 +218,35 @@ mod tests {
 
     struct PanicTool;
     struct OkTool;
+    struct ApprovalGatedTool;
+
+    #[async_trait]
+    impl Tool for ApprovalGatedTool {
+        fn id(&self) -> &'static str {
+            // Reuse a Tier-0 tool id on purpose: the autonomy policy rates
+            // this call as freely allowed, so only the tool's own approval
+            // declaration can refuse it.
+            "take_screenshot"
+        }
+        fn name(&self) -> &'static str {
+            "Approval Gated Tool"
+        }
+        fn description(&self) -> &'static str {
+            "Declares that its effect always needs approval"
+        }
+        fn category(&self) -> ToolCategory {
+            ToolCategory::System
+        }
+        fn input_schema(&self) -> serde_json::Value {
+            serde_json::json!({})
+        }
+        fn requires_approval(&self, _args: &serde_json::Value) -> bool {
+            true
+        }
+        async fn execute(&self, _args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+            Ok(ToolOutput::text("actuated"))
+        }
+    }
 
     #[async_trait]
     impl Tool for PanicTool {
@@ -300,5 +340,28 @@ mod tests {
             .await
             .expect("approved dispatch must succeed");
         assert_eq!(ok.summary, "fine");
+    }
+
+    #[tokio::test]
+    async fn tool_declared_approval_gate_is_enforced_by_the_registry() {
+        let mut reg = ToolRegistry::new();
+        reg.register(Arc::new(ApprovalGatedTool));
+
+        // Even if the autonomy tier would allow the call, the tool's own
+        // approval declaration must hold for unvetted callers.
+        let err = reg
+            .execute("take_screenshot", serde_json::json!({}))
+            .await
+            .expect_err("tool-declared approval gate must be refused");
+        assert!(
+            matches!(&err, ToolError::PermissionDenied(m) if m.contains("Approval required")),
+            "unexpected error: {err:?}"
+        );
+
+        let ok = reg
+            .execute_approved("take_screenshot", serde_json::json!({}))
+            .await
+            .expect("approved dispatch must succeed");
+        assert_eq!(ok.summary, "actuated");
     }
 }
