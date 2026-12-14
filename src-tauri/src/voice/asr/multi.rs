@@ -113,14 +113,26 @@ impl AsrEngine for MultiAsrEngine {
 
     fn transcribe(&self, audio: &[f32], options: &AsrOptions) -> Result<Transcript, String> {
         let settings = load_settings();
+        let active_provider = settings.provider.to_lowercase();
+        let top_key = settings.api_key.trim().to_string();
 
         // 1. Check for Groq API Key. The top-level key is the active Settings
-        // field and wins when it is a Groq key; the per-provider snapshot can
-        // hold a stale duplicate (verified live 2026-12-09).
+        // field and wins when the ACTIVE provider is Groq (or an xAI/Grok
+        // provider holding a `gsk_…` key, which the rest of the app routes
+        // to Groq as well).
+        //
+        // Key-prefix sniffing alone is unsafe: a custom/local provider that
+        // proxies to Groq (or any other endpoint) holds the user's own key,
+        // and sending it to api.groq.com would leak it to a provider the
+        // user never selected. The per-provider snapshot is looked up by
+        // provider id, so it stays trustworthy.
         let groq_key = {
-            let top = settings.api_key.trim().to_string();
-            let from_top = if settings.provider.to_lowercase() == "groq" || top.starts_with("gsk_") {
-                if !top.is_empty() { Some(top) } else { None }
+            let from_top = if !top_key.is_empty()
+                && (active_provider == "groq"
+                    || ((active_provider == "grok" || active_provider == "xai")
+                        && top_key.starts_with("gsk_")))
+            {
+                Some(top_key.clone())
             } else {
                 None
             };
@@ -135,15 +147,18 @@ impl AsrEngine for MultiAsrEngine {
                 .or_else(|| std::env::var("GROQ_API_KEY").ok().filter(|k| !k.trim().is_empty()))
         };
 
-        // 2. Check for OpenAI API Key (whisper-1)
+        // 2. Check for OpenAI API Key (whisper-1). Only the active OpenAI
+        // provider's own key may be used here: an `sk-…` key that belongs to
+        // another provider (OpenRouter, DeepSeek, a custom proxy, …) must
+        // never be forwarded to api.openai.com.
         let openai_key = settings
             .providers
             .get("openai")
             .map(|p| p.api_key.trim().to_string())
             .filter(|k| !k.is_empty())
             .or_else(|| {
-                if settings.provider.to_lowercase() == "openai" || settings.api_key.trim().starts_with("sk-") {
-                    let k = settings.api_key.trim().to_string();
+                if active_provider == "openai" {
+                    let k = top_key.clone();
                     if !k.is_empty() { Some(k) } else { None }
                 } else {
                     None
