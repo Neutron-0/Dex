@@ -231,3 +231,80 @@ The prior round's known residuals were fixed or formally dispositioned:
   no sensor exists (no utilization-derived estimate presented as
   measured), unknown processes report `unknown` (not `explorer.exe`),
   and the VLM summary uses the real foreground window title.
+
+## Deep-Dive Round — Agents, Voice Internals, Remaining Frontend
+
+A further parallel audit covered the subsystems the earlier rounds had
+only skimmed (external-agent adapters/monitor, onboarding diagnostics,
+context collector, activity timeline/dedup, pet window + tray, voice
+capture/ASR/formatter/router/TTS, remaining frontend stores and the
+updater flow). Notable closures:
+
+- **Agent awareness truthfulness**: the log tailer holds partial lines
+  across polls/chunk boundaries and advances only by bytes consumed;
+  adapters re-resolve their log target each poll (session rotation),
+  drain exit backlogs before returning, dedupe marker kinds per poll,
+  and Claude no longer scans `history.jsonl` prompt text for state
+  keywords (nor matches any process whose cmdline merely mentions
+  claude). The resolver is recency-first (newest marker wins ties by
+  batch order) and process-only presence resolves to Idle, not Working;
+  the monitor retains evidence until expiry, updates sessions every
+  poll, and emits on entering Completed/Waiting/Failed/Idle-from-Working.
+  Installation detection no longer treats a config directory as proof
+  of install.
+- **Onboarding/diagnostics honesty**: STT capability requires a real
+  per-provider key plus egress permission; provider health uses
+  per-provider keys (case-insensitive); Ollama health is probed;
+  hotkey registration outcome is recorded from the real registration
+  results; unknown free-disk is a warning; persistence is atomic
+  (temp+rename) with rollback across the DB/file pair under an op lock,
+  corrupt DB rows fall through to the file, and poisoned locks recover.
+- **Context**: snapshots are stamped after collection, future timestamps
+  are stale (never fresh-forever), cache hits re-check current privacy
+  consent before serving, collection is single-flight, process names use
+  a direct WinAPI query, and git worktrees/submodules/detached HEAD
+  resolve correctly. Workspace semantics are documented as Dex's launch
+  workspace, not the foreground app's project.
+- **Activity**: timeline load is size-capped, saves are atomic with
+  counters reset only after success, poisoned locks recover everywhere,
+  clears propagate failures, and the deduplicator reports cumulative
+  occurrence totals with a collision-safe key and bounded entries.
+- **Pet/windows**: dashboard creation is serialized and built hidden so
+  the first toggle press shows instead of create-then-hide; visibility
+  results are verified; the drag thread is joinable, revalidates its
+  HWND and mouse button, and saves the final position on every exit
+  path; reclamp persists only after a successful move. Release builds
+  use `panic = "unwind"` so the runtime/watchdog panic supervision
+  actually functions in release (it was inert under `panic = "abort"`).
+- **Voice**: toggle capture no longer replays the whole recording to the
+  silence detector every poll (peek semantics) and recordings hard-cap
+  at 10 minutes with auto-finalize in every mode; cancel during
+  processing only signals (the in-flight context unwinds and cancels
+  any started execution) instead of resetting state out from under it;
+  processing panics are recovered with an ownership-checked reset;
+  dictation injection is bound to the session-start foreground window;
+  paste injection refuses non-text clipboards and propagates restore
+  failures; scratch/undo/clear verify their keystrokes (clear-all is
+  really Ctrl+A+Delete now, trailing "scratch that" discards only the
+  current utterance); the formatter preserves paragraph breaks,
+  dedupes punctuation, skips decimals/abbreviations when capitalizing,
+  and dev-case no longer skips the dictionary; Laya volume/media routing
+  uses canonical tool actions with unmute checked before mute, real
+  server confidences only in confirmation text, and per-endpoint
+  cooldowns; ASR cancel reaches cloud engines (shared flag, plaintext
+  HTTP refused for remote endpoints), Vosk decodes in cancel-checked
+  chunks with honest metadata, multi-engine re-probes downloaded models
+  and logs cloud fallthroughs with causes retained; TTS speaks are
+  serialized with a generation guard so barge-in cannot resurrect
+  synthesis; the hardware tool honors volume `value` presses and
+  verifies SendInput.
+- **Frontend**: timeline loading clears on invalidation; graph tool/step
+  completion merges payload fields without nulling them and parked or
+  paused steps stop spinning; updater install/relaunch failures are
+  distinguished (an installed update is never reported as an install
+  failure or offered for reinstall) with a synchronous double-click
+  guard; agent/proactive stores keep per-action errors and sequence
+  pet-state against push events; widget bubbles clear on
+  failed/cancelled runs; the pet boot stand-in dismisses on image error
+  or timeout; graph refits per execution; layout subscribes per-field
+  and whitelists tab navigation payloads.
