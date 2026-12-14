@@ -325,13 +325,15 @@ Settings → System Health → **Your data** exposes the privacy surface:
 
 - **Export data** writes a readable folder (`Documents\Dex-export-<stamp>`)
   with `settings.json` (API keys replaced by `<redacted>`), `history.json`
-  (executions, memories, remaining state), and copies of the loose
-  dictionary/privacy/timeline files, plus `README.txt`.
+  (executions, memories, remaining state), copies of the loose
+  dictionary/privacy/timeline files, the learned-skill catalog
+  (`skills.json`) with its scripts (`skills/`), plus `README.txt`.
 - **Delete history** clears executions, semantic memory, dictionary and
   timeline while keeping provider settings.
 - **Delete everything** additionally clears the whole key-value store,
-  including the DPAPI-encrypted provider key, and privacy preferences. Two
-  confirmations are required.
+  including the DPAPI-encrypted provider key, privacy preferences and every
+  user-learned skill (the learned scripts are deleted from disk too, so they
+  cannot come back on the next start). Two confirmations are required.
 
 The UI tells the user to restart so in-memory managers reload from the now
 empty database.

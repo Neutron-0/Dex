@@ -1183,131 +1183,158 @@ This means the entire frontend can be developed, tested, and iterated in a brows
 
 ## 17. IPC Layer — 95 Commands & 11 Event Streams
 
-### Command Catalog (95 Commands across 16 Modules)
+### Command Catalog (95 Commands across 14 Modules)
 
-#### Execution (9)
+#### Execution Engine (9)
 | Command | Signature |
 |:---|:---|
-| `start_execution` | `(goal: String) → execution_id: String` |
-| `cancel_execution` | `(execution_id: String) → ()` |
-| `pause_execution` | `(execution_id: String) → ()` |
-| `resume_execution` | `(execution_id: String) → ()` |
-| `approve_step` | `(execution_id: String, step_id: String, approved: bool) → ()` |
-| `get_execution` | `(execution_id: String) → ExecutionState` |
-| `get_execution_history` | `(limit?: usize) → Vec<ExecutionSummary>` |
-| `get_payload` | `(execution_id: String, payload_key: String) → StepPayload` |
+| `start_execution` | `(goal: String) → Result<String, String>` |
+| `start_execution_dry_run` | `(goal: String) → Result<String, String>` |
+| `cancel_execution` | `(execution_id: String) → Result<(), String>` |
+| `pause_execution` | `(execution_id: String) → Result<(), String>` |
+| `resume_execution` | `(execution_id: String) → Result<(), String>` |
+| `approve_step` | `(execution_id: String, step_id: String, approved: bool) → Result<(), String>` |
+| `get_execution` | `(execution_id: String) → Result<Option<Execution>, String>` |
+| `get_execution_history` | `(limit: Option<usize>) → Result<Vec<ExecutionSummary>, String>` |
+| `get_payload` | `(execution_id: String, payload_key: String) → Result<Option<Value>, String>` |
 
-#### Settings (3)
+#### Local Bridge Tokens (3)
 | Command | Signature |
 |:---|:---|
-| `get_app_settings` | `() → AppSettings` |
-| `save_app_settings` | `(settings: AppSettings) → ()` |
-| `test_llm_connection` | `(provider: String, key: String, model: String) → HealthResult` |
+| `get_bridge_token_status` | `() → Result<BridgeTokenStatus, String>` |
+| `generate_bridge_token` | `(scope: String) → Result<String, String>` |
+| `revoke_bridge_token` | `(scope: String) → Result<(), String>` |
 
-#### System (5)
+#### Semantic Memory (3)
+| Command | Signature |
+|:---|:---|
+| `get_memories` | `() → Result<Vec<MemoryEntry>, String>` |
+| `remember_memory` | `(key: String, value: String) → Result<(), String>` |
+| `forget_memory` | `(key: String) → Result<(), String>` |
+
+#### Settings & Provider Diagnostics (5)
+| Command | Signature |
+|:---|:---|
+| `get_app_settings` | `() → Result<AppSettings, String>` |
+| `save_app_settings` | `(settings: AppSettings) → Result<(), String>` |
+| `test_llm_connection` | `(settings: Option<AppSettings>) → Result<String, String>` |
+| `test_laya_connection` | `(endpoint: Option<String>) → Result<String, String>` |
+| `evaluate_laya_decision` | `(transcript: String, endpoint: Option<String>) → Result<Value, String>` |
+
+#### System Telemetry & Window Control (13)
 | Command | Signature |
 |:---|:---|
 | `get_system_stats` | `() → SystemStats` |
 | `list_desktop_windows` | `() → Vec<WindowInfo>` |
-| `show_main_window` | `() → ()` |
-| `hide_main_window` | `() → ()` |
-| `toggle_main_window` | `() → ()` |
+| `show_main_window` | `() → Result<(), String>` |
+| `hide_main_window` | `() → Result<(), String>` |
+| `toggle_main_window` | `() → Result<bool, String>` |
+| `show_pet_window` | `() → Result<(), String>` |
+| `hide_pet_window` | `() → Result<(), String>` |
+| `toggle_pet_window` | `() → Result<bool, String>` |
+| `get_pet_window_info` | `() → Result<PetWindowInfo, String>` |
+| `save_pet_window_position` | `(x: i32, y: i32) → Result<(), String>` |
+| `pet_drag_start` | `() → Result<(), String>` |
+| `pet_drag_end` | `() → ()` |
+| `pet_window_geometry` | `() → Result<PetGeometry, String>` |
 
-#### Voice & Dictation (14)
+#### Voice, Smart Dictation & Native TTS (16)
 | Command | Signature |
 |:---|:---|
-| `start_dictation` | `() → ()` |
-| `start_assistant` | `() → ()` |
-| `start_continuous_listening` | `() → ()` |
-| `stop_continuous_listening` | `() → ()` |
-| `stop_dictation` | `() → ()` |
-| `cancel_dictation` | `() → ()` |
-| `get_voice_state` | `() → VoiceState` |
-| `get_dictionary` | `() → Vec<DictionaryEntry>` |
-| `add_dictionary_term` | `(term: String, replacement: String) → ()` |
-| `remove_dictionary_term` | `(term: String) → ()` |
-| `get_language_profile` | `() → LanguageProfile` |
-| `update_language_profile` | `(profile: LanguageProfile) → ()` |
-| `speak_native_tts` | `(text: String) → ()` |
-| `stop_native_tts` | `() → ()` |
-| `list_native_voices` | `() → Vec<VoiceInfo>` |
+| `start_dictation` | `(mode: String) → Result<String, String>` |
+| `start_assistant` | `(mode: String) → Result<String, String>` |
+| `start_continuous_listening` | `(session_type: Option<String>) → Result<String, String>` |
+| `stop_continuous_listening` | `() → Result<Option<String>, String>` |
+| `stop_dictation` | `() → Result<Option<String>, String>` |
+| `cancel_dictation` | `() → Result<(), String>` |
+| `get_voice_state` | `() → Result<VoiceState, String>` |
+| `get_dictionary` | `() → Result<Vec<String>, String>` |
+| `add_dictionary_term` | `(term: String) → Result<(), String>` |
+| `remove_dictionary_term` | `(term: String) → Result<(), String>` |
+| `get_language_profile` | `() → Result<LanguageProfile, String>` |
+| `update_language_profile` | `(profile: LanguageProfile) → Result<(), String>` |
+| `speak_native_tts` | `(text: String, voice: Option<String>, engine: Option<String>, rate: Option<f32>) → Result<(), String>` |
+| `tts_status` | `() → Result<TtsStatus, String>` |
+| `stop_native_tts` | `() → Result<(), String>` |
+| `list_native_voices` | `() → Result<Vec<NativeVoiceInfo>, String>` |
 
-#### Activity (2)
+#### Activity Timeline & Attention (4)
 | Command | Signature |
 |:---|:---|
-| `get_timeline_snapshot` | `() → Vec<ActivityItem>` |
-| `clear_timeline` | `() → ()` |
+| `get_timeline_snapshot` | `(limit: Option<usize>) → Result<Vec<ActivityItem>, String>` |
+| `clear_timeline` | `() → Result<(), String>` |
+| `get_attention_diagnostics` | `() → Result<DiagnosticSnapshot, String>` |
+| `set_attention_mode` | `(mode: String) → Result<(), String>` |
 
-#### Attention (2)
+#### External Coding Agents (2)
 | Command | Signature |
 |:---|:---|
-| `get_attention_diagnostics` | `() → AttentionDiagnostics` |
-| `set_attention_mode` | `(mode: AttentionMode) → ()` |
+| `get_agent_sessions` | `() → Result<Vec<AgentSession>, String>` |
+| `detect_agent_installations` | `() → Result<Vec<AgentInstallation>, String>` |
 
-#### Agents (2)
+#### Privacy & Data Portability (7)
 | Command | Signature |
 |:---|:---|
-| `get_agent_sessions` | `() → Vec<AgentSession>` |
-| `detect_agent_installations` | `() → Vec<AgentInstallation>` |
+| `get_privacy_policy` | `() → Result<PrivacyPolicy, String>` |
+| `update_privacy_policy` | `(policy: PrivacyPolicy) → Result<(), String>` |
+| `check_signal_access` | `(signal: SignalType, purpose: PurposeTag, fields: Option<Vec<String>>) → Result<bool, String>` |
+| `resolve_feature_flags` | `(flags: FeatureFlags) → Result<ResolvedCapabilities, String>` |
+| `validate_egress_payload` | `(payload: String, destination: String) → Result<String, String>` |
+| `export_user_data` | `(destination: Option<String>) → Result<String, String>` |
+| `delete_user_data` | `(include_settings: bool) → Result<(), String>` |
 
-#### Privacy (5)
+#### Onboarding & Diagnostics (7)
 | Command | Signature |
 |:---|:---|
-| `get_privacy_policy` | `() → PrivacyPolicy` |
-| `update_privacy_policy` | `(policy: PrivacyPolicy) → ()` |
-| `check_signal_access` | `(signal: String) → AccessResult` |
-| `resolve_feature_flags` | `() → FeatureFlags` |
-| `validate_egress_payload` | `(payload: String, dest: String) → EgressResult` |
-
-#### Onboarding (4)
-| Command | Signature |
-|:---|:---|
-| `get_onboarding_status` | `() → OnboardingStatus` |
-| `complete_onboarding` | `() → ()` |
-| `get_environment_report` | `() → EnvironmentReport` |
-| `reset_onboarding` | `() → ()` |
+| `get_onboarding_status` | `() → Result<OnboardingStatus, String>` |
+| `complete_onboarding` | `(default_provider: String) → Result<(), String>` |
+| `get_environment_report` | `() → Result<EnvironmentReport, String>` |
+| `reset_onboarding` | `() → Result<(), String>` |
+| `run_preflight` | `() → Result<PreflightReport, String>` |
+| `get_log_directory` | `() → String` |
+| `open_log_directory` | `() → Result<(), String>` |
 
 #### Context & Personalization (5)
 | Command | Signature |
 |:---|:---|
-| `get_context_snapshot` | `() → ContextSnapshot` |
-| `invalidate_context` | `() → ()` |
-| `get_personalization_profile` | `() → PersonalizationProfile` |
-| `update_personalization_profile` | `(profile: PersonalizationProfile) → ()` |
-| `set_app_style_mapping` | `(app: String, style: String) → ()` |
+| `get_context_snapshot` | `(purpose: Option<PurposeTag>) → Result<ContextSnapshot, String>` |
+| `invalidate_context` | `() → Result<(), String>` |
+| `get_personalization_profile` | `() → Result<PersonalizationProfile, String>` |
+| `update_personalization_profile` | `(profile: PersonalizationProfile) → Result<(), String>` |
+| `set_app_style_mapping` | `(process_name: String, dev_case_mode: String) → Result<(), String>` |
 
-#### Models (8)
+#### Local Model Management (9)
 | Command | Signature |
 |:---|:---|
-| `list_models` | `() → Vec<ModelInfo>` |
-| `get_model_status` | `(id: String) → ModelStatus` |
-| `set_active_model` | `(id: String) → ()` |
-| `warmup_model` | `(id: String) → ()` |
-| `download_model` | `(id: String) → ()` |
-| `cancel_model_download` | `(id: String) → ()` |
-| `fetch_available_models` | `() → Vec<ModelInfo>` |
-| `test_model_connection` | `(model_id: String) → ConnectionResult` |
+| `list_models` | `() → Result<Vec<ModelSpec>, String>` |
+| `get_model_status` | `(model_id: String) → Result<ModelSpec, String>` |
+| `set_active_model` | `(model_id: String) → Result<(), String>` |
+| `warmup_model` | `(model_id: String) → Result<String, String>` |
+| `download_model` | `(model_id: String) → Result<(), String>` |
+| `cancel_model_download` | `(model_id: String) → Result<(), String>` |
+| `fetch_available_models` | `(provider: String, api_key: String, base_url: String) → Result<Vec<ModelInfo>, String>` |
+| `validate_provider` | `(provider: String, api_key: String, base_url: String) → ProviderValidationResult` |
+| `test_model_connection` | `(provider: String, model: String, api_key: String, base_url: String) → Result<ModelTestResult, String>` |
 
-#### Proactive (5)
+#### Proactive Assistance & Pet Presence (6)
 | Command | Signature |
 |:---|:---|
-| `get_proactive_suggestions` | `() → Vec<ProactiveSuggestion>` |
-| `dismiss_suggestion` | `(id: String) → ()` |
-| `accept_suggestion` | `(id: String) → ()` |
-| `get_pet_state` | `() → PetState` |
-| `set_pet_mood` | `(mood: String) → ()` |
-| `set_pet_speech_bubble` | `(text: String) → ()` |
+| `get_proactive_suggestions` | `() → Result<Vec<ProactiveSuggestion>, String>` |
+| `dismiss_suggestion` | `(suggestion_id: String) → Result<bool, String>` |
+| `accept_suggestion` | `(suggestion_id: String) → Result<Option<String>, String>` |
+| `get_pet_state` | `() → Result<PetPresenceState, String>` |
+| `set_pet_mood` | `(mood: String) → Result<(), String>` |
+| `set_pet_speech_bubble` | `(bubble: Option<String>) → Result<(), String>` |
 
-#### Skills (6)
+#### Self-Engineering Skills (6)
 | Command | Signature |
 |:---|:---|
-| `list_skills` | `() → Vec<SkillDefinition>` |
-| `get_skill` | `(id: String) → SkillDefinition` |
-| `read_skill_code` | `(id: String) → String` |
-| `execute_skill` | `(id: String) → SkillExecutionResult` |
-| `learn_new_skill` | `(name: String, desc: String, script: String, lang: String) → SkillDefinition` |
-| `self_engineer_skill` | `(description: String) → SkillExecutionResult` |
-
+| `list_skills` | `() → Result<Vec<SkillDefinition>, String>` |
+| `get_skill` | `(skill_id: String) → Result<Option<SkillDefinition>, String>` |
+| `read_skill_code` | `(skill_id: String) → Result<String, String>` |
+| `execute_skill` | `(skill_id: String, extra_args: Option<String>) → Result<SkillExecutionResult, String>` |
+| `learn_new_skill` | `(name: String, description: String, triggers: Vec<String>, script_code: String) → Result<SkillDefinition, String>` |
+| `self_engineer_skill` | `(intent: String, instruction: String) → Result<SkillDefinition, String>` |
 ### Event Streams (11)
 
 | Event | Payload | Purpose |
@@ -1708,11 +1735,11 @@ npm run build           # TypeScript + Vite production build
 scripts/check-secrets.ps1  # Zero credential leaks
 ```
 
-### Test Suite Breakdown (282 Tests across 25 Files)
+### Test Suite Breakdown (286 Tests across 25 Files)
 
 | Test Suite | Tests | Coverage |
 |:---|:---:|:---|
-| `src-tauri/src/**` (lib unit tests) | 142 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, ConPTY caps |
+| `src-tauri/src/**` (lib unit tests) | 146 | Autonomy policy, SSRF guard, bridge token scopes, payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, skill manifest atomicity, learned-skill purge, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, ConPTY caps |
 | `activity_tests` | 5 | Activity normalization, dedup, bounded timeline, attention modes |
 | `agent_tests` | 7 | Log tailer, Cursor/Claude adapters, resolver scoring, session tracking |
 | `browser_bridge_tests` | 4 | Chrome native messaging, DOM lifecycle, tabs |
@@ -1738,7 +1765,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | `voice_tests` | 8 | VAD dB, resampler, silence detection, ASR benchmark, event serialization, pipeline state (1 live-device test is `#[ignore]`d for headless CI) |
 | `wakeword_aec_tests` | 2 | AEC subtraction, wake word detection |
 
-Result on the current tree: **281 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
+Result on the current tree: **285 passed, 0 failed, 1 ignored** (`cargo test`, Rust 1.97.1).
 
 ---
 
@@ -1899,5 +1926,5 @@ Dex is licensed under the **MIT License**. See [LICENSE](LICENSE) for details.
 
 <p align="center">
   <sub>Built with 🦀 Rust + ⚛️ React + 🔮 Ambient Intelligence</sub><br/>
-  <sub>Dex v0.3.0 — 282 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 11 Event Streams · 3 Windows · Zero Credential Leaks</sub>
+  <sub>Dex v0.3.0 — 286 Tests · 19 Subsystems · 49 Tools · 95 IPC Commands · 11 Event Streams · 3 Windows · Zero Credential Leaks</sub>
 </p>

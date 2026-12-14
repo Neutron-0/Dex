@@ -32,8 +32,9 @@ Notes:
   clippy OOM. A 101 exit from cargo usually means a real test failure —
   read the `FAILED` lines; never relax assertions to get green.
 
-Latest full run: **exit 0** (secret scan OK, build OK, frontend 14/14,
-clippy clean, Rust unit 33/33 + all integration suites green).
+Latest full run: **exit 0** (secret scan OK, build OK, frontend 21/21,
+clippy clean, Rust lib unit 146/146 + all 24 integration suites green —
+285 passed, 1 ignored in total).
 
 ## Layer 2 — Live smoke tour: `scripts/smoke_cdp.mjs`
 
