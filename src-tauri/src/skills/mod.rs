@@ -477,7 +477,7 @@ impl SkillManager {
     pub fn get_skill(&self, skill_id: &str) -> Option<SkillDefinition> {
         self.skills
             .lock()
-            .unwrap()
+            .unwrap_or_else(|e| e.into_inner())
             .iter()
             .find(|s| s.id == skill_id)
             .cloned()
