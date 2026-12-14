@@ -29,6 +29,10 @@ const defaultPolicy: PrivacyPolicy = {
   allow_cloud_egress: false,
   allow_telemetry: false,
   local_only_mode: true,
+  // Opt-in consent for the local bridge to inject input. Keep it in the
+  // default policy: an omitted field deserializes to `false`, so a policy
+  // saved before the backend answered would silently revoke the consent.
+  allow_bridge_actuation: false,
   max_egress_sensitivity: 'internal',
   retention_days: 7,
 };
