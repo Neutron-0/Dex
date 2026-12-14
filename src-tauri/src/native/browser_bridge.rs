@@ -179,18 +179,9 @@ impl BrowserBridge {
                 if !trimmed.starts_with("http://") && !trimmed.starts_with("https://") {
                     return Err(format!("Invalid browser navigation URL '{}': only http:// and https:// URLs are permitted", url));
                 }
-                unsafe {
-                    let file = windows::core::HSTRING::from(trimmed);
-                    let op = windows::core::HSTRING::from("open");
-                    let _ = windows::Win32::UI::Shell::ShellExecuteW(
-                        None,
-                        &op,
-                        &file,
-                        None,
-                        None,
-                        windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL,
-                    );
-                }
+                // Report a failed shell hand-off instead of claiming the
+                // browser navigated when it never opened.
+                crate::native::win32::shell_open(trimmed)?;
                 Ok(BrowserActionResult {
                     success: true,
                     message: format!("Launched browser navigating to '{url}'"),

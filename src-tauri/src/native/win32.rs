@@ -798,6 +798,25 @@ pub fn resolve_browser_path(browser: &str) -> Option<std::path::PathBuf> {
     None
 }
 
+/// Open a target with the Windows shell, reporting failure.
+///
+/// `ShellExecuteW` returns an `HINSTANCE` whose value <= 32 encodes a
+/// failure (`SE_ERR_*`). The return value used to be discarded, so every
+/// failed launch was reported to the agent and the user as a success.
+pub fn shell_open(target: &str) -> Result<(), String> {
+    unsafe {
+        let file = HSTRING::from(target);
+        let op = HSTRING::from("open");
+        let result = ShellExecuteW(None, &op, &file, None, None, SW_SHOWNORMAL);
+        let code = result.0 as isize;
+        if code <= 32 {
+            Err(format!("Failed to open '{target}' (ShellExecute error {code})"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
 /// Universal App Launcher: Launches ANY Windows application by alias, executable name, or Start Menu shortcut
 pub fn launch_app(app_name: &str) -> Result<String, String> {
     let lower = app_name.trim().to_lowercase();
@@ -832,11 +851,7 @@ pub fn launch_app(app_name: &str) -> Result<String, String> {
 
     // 2. If it's a protocol (e.g. ms-settings:), use ShellExecuteW
     if target_cmd.contains(':') {
-        unsafe {
-            let file = HSTRING::from(&target_cmd);
-            let op = HSTRING::from("open");
-            let _ = ShellExecuteW(None, &op, &file, None, None, SW_SHOWNORMAL);
-        }
+        shell_open(&target_cmd)?;
         return Ok(format!("Launched {app_name}"));
     }
 
@@ -847,20 +862,12 @@ pub fn launch_app(app_name: &str) -> Result<String, String> {
 
     // 4. Try scanning Start Menu shortcut directories
     if let Some(lnk_path) = find_start_menu_shortcut(&lower) {
-        unsafe {
-            let file = HSTRING::from(lnk_path.to_string_lossy().as_ref());
-            let op = HSTRING::from("open");
-            let _ = ShellExecuteW(None, &op, &file, None, None, SW_SHOWNORMAL);
-        }
+        shell_open(&lnk_path.to_string_lossy())?;
         return Ok(format!("Launched {app_name} from Start Menu"));
     }
 
     // 5. Fallback via ShellExecuteW to launch application association safely
-    unsafe {
-        let file = HSTRING::from(&target_cmd);
-        let op = HSTRING::from("open");
-        let _ = ShellExecuteW(None, &op, &file, None, None, SW_SHOWNORMAL);
-    }
+    shell_open(&target_cmd)?;
 
     Ok(format!("Initiated launch of {app_name}"))
 }

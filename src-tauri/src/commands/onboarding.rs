@@ -53,7 +53,10 @@ pub fn get_log_directory() -> String {
 #[tauri::command]
 pub fn open_log_directory() -> Result<(), String> {
     let dir = crate::logging::log_dir();
-    let _ = std::fs::create_dir_all(&dir);
+    // A failed mkdir means Explorer would open a non-existent folder and
+    // the user would see nothing at all — report the real error.
+    std::fs::create_dir_all(&dir)
+        .map_err(|e| format!("Failed to create log directory '{}': {e}", dir.display()))?;
     std::process::Command::new("explorer")
         .arg(&dir)
         .spawn()
