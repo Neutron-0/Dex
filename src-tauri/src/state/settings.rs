@@ -480,6 +480,57 @@ fn map_api_keys(settings: &mut AppSettings, f: fn(&str) -> String) {
     }
 }
 
+/// Case-insensitive lookup of a provider snapshot.
+fn provider_snapshot<'a>(
+    providers: &'a HashMap<String, ProviderConfig>,
+    provider: &str,
+) -> Option<&'a ProviderConfig> {
+    providers.get(provider).or_else(|| {
+        providers
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case(provider))
+            .map(|(_, cfg)| cfg)
+    })
+}
+
+/// Resolve the API key for the active provider.
+///
+/// The IPC DTO masks stored keys, so an empty `api_key` means "use the
+/// stored key" — but only for the provider it was stored under. A
+/// provider switch must never carry the previous provider's credential
+/// into the new provider's endpoint: sending a Groq key to api.x.ai
+/// leaks it to a third party and fails every request. When the provider
+/// changed, only that provider's own stored key may be adopted.
+fn resolve_active_api_key(merged: &AppSettings, existing: &AppSettings) -> String {
+    let pasted = merged.api_key.trim();
+    if !pasted.is_empty() {
+        return pasted.to_string();
+    }
+    let provider = merged.provider.trim();
+    if provider.is_empty() {
+        return String::new();
+    }
+    if let Some(cfg) = provider_snapshot(&merged.providers, provider) {
+        let key = cfg.api_key.trim();
+        if !key.is_empty() {
+            return key.to_string();
+        }
+    }
+    let provider_changed = !provider.eq_ignore_ascii_case(existing.provider.trim());
+    if provider_changed {
+        // Only the new provider's own stored key is eligible.
+        if let Some(cfg) = provider_snapshot(&existing.providers, provider) {
+            let key = cfg.api_key.trim();
+            if !key.is_empty() {
+                return key.to_string();
+            }
+        }
+        return String::new();
+    }
+    // Same provider as before: the stored top-level key still applies.
+    existing.api_key.trim().to_string()
+}
+
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     // Preserve-on-empty: the IPC DTO masks stored keys (api_key arrives
     // empty when untouched), so an empty field means "keep the stored
@@ -487,9 +538,6 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     // new one; there is deliberately no clear-via-empty path.
     let mut merged = settings.clone();
     let existing = load_settings();
-    if merged.api_key.trim().is_empty() && !existing.api_key.trim().is_empty() {
-        merged.api_key = existing.api_key.clone();
-    }
     for (name, cfg) in merged.providers.iter_mut() {
         if cfg.api_key.trim().is_empty() {
             if let Some(old) = existing.providers.get(name) {
@@ -498,6 +546,22 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
                 }
             }
         }
+    }
+    // Resolve the active key without crossing provider boundaries: the
+    // previous provider's credential must not follow a provider switch.
+    merged.api_key = resolve_active_api_key(&merged, &existing);
+    // Keep the active provider's snapshot in sync with the resolved key so
+    // switching away and back does not resurrect a stale credential.
+    let provider = merged.provider.trim().to_lowercase();
+    if !provider.is_empty() && !merged.api_key.trim().is_empty() {
+        let snapshot_key = merged
+            .providers
+            .keys()
+            .find(|name| name.eq_ignore_ascii_case(&provider))
+            .cloned()
+            .unwrap_or_else(|| provider.clone());
+        let entry = merged.providers.entry(snapshot_key).or_default();
+        entry.api_key = merged.api_key.clone();
     }
     merged.has_api_key = !merged.api_key.trim().is_empty();
     for cfg in merged.providers.values_mut() {
@@ -601,5 +665,99 @@ mod tests {
         };
         apply_groq_env_key(&mut stored, Some("gsk_envvalue".to_string()));
         assert_eq!(stored.api_key, "gsk_stored");
+    }
+
+    /// Build a stored settings snapshot with per-provider keys.
+    fn stored_settings(provider: &str, api_key: &str, extra: &[(&str, &str)]) -> AppSettings {
+        let mut providers = HashMap::new();
+        providers.insert(
+            provider.to_lowercase(),
+            ProviderConfig {
+                api_key: api_key.to_string(),
+                ..Default::default()
+            },
+        );
+        for (name, key) in extra {
+            providers.insert(
+                name.to_lowercase(),
+                ProviderConfig {
+                    api_key: key.to_string(),
+                    ..Default::default()
+                },
+            );
+        }
+        AppSettings {
+            provider: provider.to_string(),
+            api_key: api_key.to_string(),
+            providers,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn provider_switch_never_inherits_previous_provider_key() {
+        // Stored: Groq active with a Groq credential.
+        let existing = stored_settings("groq", "gsk_groq", &[]);
+        // The UI switches to a provider that has no stored key. The masked
+        // DTO sends empty keys everywhere.
+        let merged = AppSettings {
+            provider: "anthropic".to_string(),
+            api_key: String::new(),
+            providers: HashMap::from([
+                (
+                    "groq".to_string(),
+                    ProviderConfig {
+                        api_key: "gsk_groq".to_string(),
+                        ..Default::default()
+                    },
+                ),
+                (
+                    "anthropic".to_string(),
+                    ProviderConfig::default(),
+                ),
+            ]),
+            ..Default::default()
+        };
+        let resolved = resolve_active_api_key(&merged, &existing);
+        assert!(
+            resolved.is_empty(),
+            "the Groq credential must not follow a provider switch (got {resolved:?})"
+        );
+    }
+
+    #[test]
+    fn provider_switch_adopts_only_the_new_providers_own_key() {
+        let existing = stored_settings("groq", "gsk_groq", &[("anthropic", "sk-ant")]);
+        let merged = AppSettings {
+            provider: "anthropic".to_string(),
+            api_key: String::new(),
+            providers: HashMap::from([(
+                "anthropic".to_string(),
+                ProviderConfig {
+                    api_key: "sk-ant".to_string(),
+                    ..Default::default()
+                },
+            )]),
+            ..Default::default()
+        };
+        assert_eq!(resolve_active_api_key(&merged, &existing), "sk-ant");
+    }
+
+    #[test]
+    fn same_provider_keeps_stored_key_and_pasted_key_wins() {
+        let existing = stored_settings("groq", "gsk_groq", &[]);
+        let masked = AppSettings {
+            provider: "groq".to_string(),
+            api_key: String::new(),
+            ..Default::default()
+        };
+        assert_eq!(resolve_active_api_key(&masked, &existing), "gsk_groq");
+
+        let pasted = AppSettings {
+            provider: "groq".to_string(),
+            api_key: "gsk_pasted".to_string(),
+            ..Default::default()
+        };
+        assert_eq!(resolve_active_api_key(&pasted, &existing), "gsk_pasted");
     }
 }

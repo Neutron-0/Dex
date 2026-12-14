@@ -17,6 +17,59 @@ test('PROVIDER_PRESETS defines valid presets for all major providers', () => {
   }
 });
 
+test('provider switch keeps the saved-key flag with its own provider', async () => {
+  const { applyProviderSelection } = await import('../src/features/settings/providerSelection.ts');
+
+  const settings = {
+    provider: 'groq',
+    model: 'llama-3.3-70b-versatile',
+    script_model: '',
+    vision_model: '',
+    research_model: '',
+    fast_model: '',
+    transcription_model: '',
+    tts_model: '',
+    embedding_model: '',
+    has_api_key: true,
+    api_key: '',
+    base_url: 'https://api.groq.com/openai/v1',
+    providers: {
+      groq: {
+        api_key: '',
+        base_url: 'https://api.groq.com/openai/v1',
+        default_model: 'llama-3.3-70b-versatile',
+        has_api_key: true,
+      },
+      anthropic: {
+        api_key: '',
+        base_url: 'https://api.anthropic.com/v1',
+        default_model: 'claude-3-5-sonnet-20241022',
+        has_api_key: true,
+      },
+    },
+    persona: '',
+    auto_start: false,
+    voice_language: 'en-us',
+    hotkey: 'Ctrl+Shift+D',
+    voice_hotkey: 'Ctrl+Shift+V',
+  } as any;
+
+  const next = applyProviderSelection(settings, 'anthropic');
+  assert.equal(next.provider, 'anthropic');
+  // The flag describes the selected provider.
+  assert.equal(next.has_api_key, true);
+  // The provider we left keeps its own flag for the next switch back.
+  assert.equal(next.providers.groq.has_api_key, true);
+  // The masked key never travels between providers.
+  assert.equal(next.api_key, '');
+  assert.equal(next.providers.anthropic.api_key, '');
+
+  // A provider without a stored key must not inherit the previous
+  // provider's "saved key" state.
+  const noKey = applyProviderSelection(settings, 'ollama');
+  assert.equal(noKey.has_api_key, false);
+});
+
 test('tauriBridge safeInvoke returns deterministic browser mock fallback when outside Tauri', async () => {
   const { isTauri, safeInvoke } = await import('../src/services/tauriBridge.ts');
   assert.equal(isTauri(), false);

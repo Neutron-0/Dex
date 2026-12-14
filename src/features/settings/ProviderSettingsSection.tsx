@@ -18,6 +18,7 @@ import {
   ProviderValidationStatus,
 } from '../../types/settings';
 import { PROVIDER_PRESETS } from './providerPresets';
+import { applyProviderSelection } from './providerSelection';
 
 interface ProviderSettingsSectionProps {
   settings: AppSettings;
@@ -238,45 +239,7 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
   }, []);
 
   const selectProvider = (newProvider: string) => {
-    const currentProvider = settings.provider;
-    const currentProviders = { ...(settings.providers || {}) };
-
-    currentProviders[currentProvider] = {
-      api_key: settings.api_key,
-      base_url: settings.base_url,
-      default_model: settings.model,
-      script_model: settings.script_model || '',
-      vision_model: settings.vision_model || '',
-      research_model: settings.research_model || '',
-      fast_model: settings.fast_model || '',
-      transcription_model: settings.transcription_model || '',
-      tts_model: settings.tts_model || '',
-      embedding_model: settings.embedding_model || '',
-    };
-
-    const nextPreset = PROVIDER_PRESETS[newProvider];
-    const savedForNext = currentProviders[newProvider];
-    // 'compound-mini' was a deprecated placeholder slug: treat a saved
-    // snapshot carrying it as "no selection" instead of resurrecting it.
-    const cleanSaved = (v?: string) =>
-      v && v !== 'compound-mini' && v !== 'groq/compound-mini' && v !== 'openrouter/auto' && v !== 'auto' ? v : '';
-
-    setSettings((prev) => ({
-      ...prev,
-      provider: newProvider,
-      api_key: savedForNext?.api_key !== undefined ? savedForNext.api_key : '',
-      base_url: savedForNext?.base_url || nextPreset?.defaultBaseUrl || '',
-      model: cleanSaved(savedForNext?.default_model) || nextPreset?.defaultModel || '',
-      script_model: cleanSaved(savedForNext?.script_model) || '',
-      vision_model: cleanSaved(savedForNext?.vision_model) || '',
-      research_model: cleanSaved(savedForNext?.research_model) || '',
-      fast_model: savedForNext?.fast_model || '',
-      transcription_model: savedForNext?.transcription_model || '',
-      tts_model: savedForNext?.tts_model || '',
-      embedding_model: savedForNext?.embedding_model || '',
-      providers: currentProviders,
-    }));
-
+    setSettings((prev) => applyProviderSelection(prev, newProvider));
     setTestResult(null);
     setLatencyMs(null);
     setValidation(null);
