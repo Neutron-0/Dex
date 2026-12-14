@@ -291,6 +291,9 @@ impl Database {
     }
 
     pub fn get_execution_history(&self, limit: usize) -> Result<Vec<ExecutionSummary>, String> {
+        // Clamp: `usize` cast to i64 turns usize::MAX into -1, which SQLite
+        // treats as "no LIMIT" and returns the entire table.
+        let limit = limit.clamp(1, 1_000);
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn.prepare(
             "SELECT id, goal, status, created_at_ms, duration_ms, step_count, has_error, dry_run

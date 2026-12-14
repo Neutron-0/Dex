@@ -64,12 +64,16 @@ pub async fn get_execution(
     Ok(runtime.get_execution(&execution_id).await)
 }
 
+/// Bounds accepted by get_execution_history. The runtime clamps again; this
+/// keeps the IPC surface honest about its contract.
+const MAX_HISTORY_LIMIT: usize = 200;
+
 #[tauri::command]
 pub async fn get_execution_history(
     limit: Option<usize>,
     runtime: State<'_, ExecutionRuntime>,
 ) -> Result<Vec<ExecutionSummary>, String> {
-    Ok(runtime.get_history(limit.unwrap_or(20)).await)
+    Ok(runtime.get_history(limit.unwrap_or(20).clamp(1, MAX_HISTORY_LIMIT)).await)
 }
 
 #[tauri::command]

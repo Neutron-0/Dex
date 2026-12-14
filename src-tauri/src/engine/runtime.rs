@@ -18,6 +18,16 @@ use crate::cancel::CancellationToken;
 use crate::storage::Database;
 use crate::tools::{create_default_tool_registry, ToolRegistry};
 
+/// Longest accepted execution goal (characters). The goal is copied into
+/// planner prompts, broadcast events and history rows; an unbounded IPC string
+/// would be duplicated into every one of them.
+const MAX_GOAL_CHARS: usize = 8_000;
+
+/// Hard ceiling on history rows returned in one call. IPC-supplied limits are
+/// clamped to this range, so a `usize::MAX` request can neither overflow
+/// `limit * 2` nor turn into SQLite's `LIMIT -1` (unlimited).
+const MAX_HISTORY_LIMIT: usize = 500;
+
 pub struct ExecutionRuntime {
     active_executions: Arc<RwLock<HashMap<String, Execution>>>,
     history: Arc<RwLock<Vec<ExecutionSummary>>>,
@@ -106,6 +116,16 @@ impl ExecutionRuntime {
         goal: String,
         dry_run: bool,
     ) -> Result<String, String> {
+        let goal = goal.trim().to_string();
+        if goal.is_empty() {
+            return Err("Execution goal must not be empty".to_string());
+        }
+        let goal_chars = goal.chars().count();
+        if goal_chars > MAX_GOAL_CHARS {
+            return Err(format!(
+                "Execution goal too long ({goal_chars} chars, max {MAX_GOAL_CHARS})"
+            ));
+        }
         let execution_id = uuid::Uuid::new_v4().to_string();
         let mut execution = Execution::new(execution_id.clone(), goal.clone());
         execution.dry_run = dry_run;
@@ -1063,12 +1083,15 @@ impl ExecutionRuntime {
 
     /// Get execution history.
     pub async fn get_history(&self, limit: usize) -> Vec<ExecutionSummary> {
+        // Clamp before any arithmetic: `limit` arrives from IPC, and
+        // `usize::MAX * 2 + 16` overflows (panic in debug, wrap in release).
+        let limit = limit.clamp(1, MAX_HISTORY_LIMIT);
         // Merge DB + memory by id (memory wins: it is fresher). Previously a
         // non-empty DB list shadowed memory entirely, hiding just-finished
         // executions whose DB save had failed or not yet landed.
         let mut by_id: HashMap<String, ExecutionSummary> = HashMap::new();
         if let Some(d) = &self.db {
-            if let Ok(list) = d.get_execution_history(limit * 2 + 16) {
+            if let Ok(list) = d.get_execution_history(limit.saturating_mul(2).saturating_add(16)) {
                 for item in list {
                     by_id.insert(item.id.clone(), item);
                 }
@@ -1080,7 +1103,7 @@ impl ExecutionRuntime {
         }
         let mut merged: Vec<ExecutionSummary> = by_id.into_values().collect();
         merged.sort_by_key(|e| std::cmp::Reverse(e.created_at_ms));
-        merged.truncate(limit.max(1));
+        merged.truncate(limit);
         merged
     }
 }
@@ -1178,6 +1201,23 @@ mod tests {
             .await
             .expect("a released slot must accept a new run");
         let _ = rt.cancel_execution(&started).await;
+    }
+
+    #[tokio::test]
+    async fn goal_and_history_limits_are_clamped() {
+        let rt = ExecutionRuntime::new_offline_in_memory();
+
+        // Empty / whitespace goals would be planned as "do something" noise.
+        assert!(rt.start_execution("   ".to_string()).await.is_err());
+        assert!(rt
+            .start_execution("x".repeat(MAX_GOAL_CHARS + 1))
+            .await
+            .is_err());
+
+        // usize::MAX used to overflow `limit * 2 + 16` (panic in debug,
+        // wrap/SQLite LIMIT -1 in release). It must clamp instead.
+        assert!(rt.get_history(usize::MAX).await.len() <= MAX_HISTORY_LIMIT);
+        assert!(rt.get_history(0).await.len() <= MAX_HISTORY_LIMIT);
     }
 
     #[tokio::test]
