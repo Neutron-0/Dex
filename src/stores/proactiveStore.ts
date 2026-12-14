@@ -57,6 +57,8 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
         if (seq !== suggestionsSeq) return;
         set({
           suggestions: (suggestions || []).filter((s) => !dismissedSuggestionIds.has(s.id)),
+          // A successful poll clears the previous failure banner.
+          error: null,
         });
       } catch (err: unknown) {
         if (seq !== suggestionsSeq) return;
@@ -68,7 +70,7 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
       try {
         const petState = await safeInvoke<PetPresenceState>('get_pet_state');
         if (petState) {
-          set({ petState });
+          set({ petState, error: null });
         }
       } catch (err: unknown) {
         set({ error: String(err) });
@@ -83,6 +85,7 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
         await safeInvoke('dismiss_suggestion', { suggestionId });
         set((state) => ({
           suggestions: state.suggestions.filter((s) => s.id !== suggestionId),
+          error: null,
         }));
       } catch (err: unknown) {
         dismissedSuggestionIds.delete(suggestionId);
@@ -91,15 +94,16 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
     },
 
     acceptSuggestion: async (suggestionId: string) => {
-      dismissedSuggestionIds.add(suggestionId);
+      // Look up the goal only. The suggestion stays in the feed until the
+      // caller has actually started the run — dismissing first lost the
+      // suggestion whenever the start was refused.
       try {
         const goal = await safeInvoke<string | null>('accept_suggestion', { suggestionId });
-        set((state) => ({
-          suggestions: state.suggestions.filter((s) => s.id !== suggestionId),
-        }));
+        if (!goal) {
+          set({ error: 'This suggestion has no executable goal.' });
+        }
         return goal;
       } catch (err: unknown) {
-        dismissedSuggestionIds.delete(suggestionId);
         set({ error: String(err) });
         return null;
       }
@@ -108,7 +112,7 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
     setPetMood: async (mood: string) => {
       try {
         await safeInvoke('set_pet_mood', { mood });
-        set((state) => ({ petState: { ...state.petState, mood } }));
+        set((state) => ({ petState: { ...state.petState, mood }, error: null }));
       } catch (err: unknown) {
         set({ error: String(err) });
       }
@@ -117,7 +121,10 @@ export const useProactiveStore = create<ProactiveStoreState>((set, get) => {
     setPetSpeechBubble: async (bubble?: string) => {
       try {
         await safeInvoke('set_pet_speech_bubble', { bubble: bubble || null });
-        set((state) => ({ petState: { ...state.petState, speech_bubble: bubble } }));
+        set((state) => ({
+          petState: { ...state.petState, speech_bubble: bubble },
+          error: null,
+        }));
       } catch (err: unknown) {
         set({ error: String(err) });
       }

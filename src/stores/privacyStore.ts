@@ -6,6 +6,10 @@ import type { FeatureFlags, PrivacyPolicy, ResolvedCapabilities } from '../types
 
 interface PrivacyStoreState {
   policy: PrivacyPolicy;
+  /** True once the backend policy has been read successfully. Until then
+   *  the local defaults are NOT authoritative and must not be written
+   *  back — that would reset unrelated permissions to their defaults. */
+  policyLoaded: boolean;
   flags: FeatureFlags;
   capabilities: ResolvedCapabilities | null;
   isLoading: boolean;
@@ -46,8 +50,14 @@ const defaultFlags: FeatureFlags = {
   cloud_fallback_enabled: false,
 };
 
+// Last policy the backend confirmed. Rollbacks restore this value, not a
+// snapshot taken before the failed update: with overlapping updates the
+// stale snapshot would erase a newer, successfully applied change.
+let confirmedPolicy: PrivacyPolicy = { ...defaultPolicy };
+
 export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
   policy: defaultPolicy,
+  policyLoaded: false,
   flags: defaultFlags,
   capabilities: null,
   isLoading: false,
@@ -57,25 +67,35 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
     try {
       set({ isLoading: true });
       const policy = await safeInvoke<PrivacyPolicy>('get_privacy_policy');
-      set({ policy, isLoading: false, error: null });
+      confirmedPolicy = policy;
+      set({ policy, policyLoaded: true, isLoading: false, error: null });
       void get().fetchCapabilities();
     } catch (err: unknown) {
-      set({ error: String(err), isLoading: false });
+      set({ error: String(err), isLoading: false, policyLoaded: false });
     }
   },
 
   updatePolicy: async (partialPolicy: Partial<PrivacyPolicy>) => {
-    const previous = get().policy;
-    const updated = { ...previous, ...partialPolicy };
+    if (!get().policyLoaded) {
+      // The backend policy was never read: the local defaults are guesses,
+      // and writing them would silently reset permissions the user set.
+      const message =
+        'Privacy policy could not be loaded — refusing to overwrite your permissions with defaults. Reload and try again.';
+      set({ error: message });
+      throw new Error(message);
+    }
+    const updated = { ...get().policy, ...partialPolicy };
     set({ policy: updated });
     try {
       await safeInvoke('update_privacy_policy', { policy: updated });
+      confirmedPolicy = updated;
+      set({ error: null });
       void get().fetchCapabilities();
     } catch (err: unknown) {
-      // Roll back the optimistic update: the backend still holds the old
-      // policy, and showing the new one would misrepresent permissions
-      // (e.g. local-only appearing on while egress stays allowed).
-      set({ policy: previous, error: String(err) });
+      // Roll back to the last *confirmed* policy: restoring the snapshot
+      // taken before this update would erase a newer successful change.
+      set({ policy: confirmedPolicy, error: String(err) });
+      throw err;
     }
   },
 

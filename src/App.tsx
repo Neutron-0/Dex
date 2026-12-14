@@ -239,7 +239,12 @@ export const App: React.FC = () => {
         const approval = useChatStore.getState().approvalDialog;
         if (approval?.isOpen) {
           e.preventDefault();
-          void useExecutionStore.getState().approveStep(approval.stepId, false);
+          // Reject the *captured* execution, and never let a rejected
+          // promise escape as an unhandled rejection.
+          void useExecutionStore
+            .getState()
+            .approveStep(approval.executionId, approval.stepId, false)
+            .catch(() => undefined);
         } else if (
           currentVoiceState === 'listening' ||
           currentVoiceState === 'transcribing' ||

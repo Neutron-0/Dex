@@ -15,17 +15,30 @@ interface TimelineStoreState {
   clearTimeline: () => Promise<void>;
 }
 
-export const useTimelineStore = create<TimelineStoreState>((set) => ({
+let snapshotSeq = 0;
+
+export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   activities: [],
   isLoading: false,
   error: null,
 
   fetchSnapshot: async (limit = 100) => {
+    const seq = ++snapshotSeq;
     try {
       set({ isLoading: true, error: null });
       const items = await safeInvoke<ActivityItem[]>('get_timeline_snapshot', { limit });
-      set({ activities: items || [], isLoading: false });
+      if (seq !== snapshotSeq) return;
+      // Merge instead of replace: live `activity:event` items that arrived
+      // while the snapshot was in flight are not part of it, and replacing
+      // the array made them vanish until the next refresh.
+      const snapshotIds = new Set((items || []).map((i) => i.id));
+      const liveOnly = get().activities.filter((a) => !snapshotIds.has(a.id));
+      const merged = [...liveOnly, ...(items || [])]
+        .sort((a, b) => (b.timestamp_ms ?? 0) - (a.timestamp_ms ?? 0))
+        .slice(0, 200);
+      set({ activities: merged, isLoading: false });
     } catch (err: unknown) {
+      if (seq !== snapshotSeq) return;
       set({ error: String(err), isLoading: false });
     }
   },

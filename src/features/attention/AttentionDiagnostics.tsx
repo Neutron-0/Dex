@@ -95,7 +95,9 @@ export const AttentionDiagnostics: React.FC = () => {
               return (
                 <button
                   key={m.id}
-                  onClick={() => void setMode(m.id)}
+                  onClick={() => {
+                    void setMode(m.id).catch(() => undefined);
+                  }}
                   className={`flex items-start gap-3 p-3.5 rounded-2xl border text-left transition-all ${
                     active
                       ? 'bg-violet-500/15 border-violet-500/40 shadow-lg shadow-violet-900/20'

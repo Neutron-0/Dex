@@ -36,15 +36,17 @@ export const MemoryView: React.FC = () => {
   const handleAddMemory = async () => {
     if (!newKey.trim() || !newValue.trim()) return;
     const item = { key: newKey.trim(), value: newValue.trim() };
-    const previous = memories;
     setMemories((prev) => [...prev.filter((m) => m.key !== item.key), item]);
     setError(null);
     try {
       await tauriService.rememberMemory(item.key, item.value);
     } catch (e: unknown) {
-      // Roll back the optimistic entry so UI and backend stay in sync.
-      setMemories(previous);
-      setError(String(e));
+      // Re-fetch the authoritative list instead of restoring the snapshot
+      // taken before this write: with overlapping writes the stale
+      // snapshot erased a newer, successful change.
+      const message = String(e);
+      await refresh();
+      setError(message);
       return;
     }
     setNewKey('');
@@ -143,14 +145,16 @@ export const MemoryView: React.FC = () => {
                 // removal deleted the wrong memory while a search filter
                 // was active, diverging UI from backend).
                 const removed = item;
-                const previous = memories;
                 setMemories((prev) => prev.filter((m) => m.key !== removed.key));
                 setError(null);
                 try {
                   await tauriService.forgetMemory(removed.key);
                 } catch (e: unknown) {
-                  setMemories(previous);
-                  setError(String(e));
+                  // Re-fetch rather than restoring the pre-delete snapshot
+                  // (a concurrent successful change would be erased).
+                  const message = String(e);
+                  await refresh();
+                  setError(message);
                 }
               }}
               title="Delete memory"

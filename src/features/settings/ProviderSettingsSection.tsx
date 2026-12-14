@@ -168,10 +168,12 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
   const settingsRef = useRef(settings);
   settingsRef.current = settings;
   const debounceTimer = useRef<number | null>(null);
-  // Monotonic validation sequence: stale responses (provider/key changed
-  // mid-flight) must not patch the banner or role assignments of the
-  // provider the user has since selected.
+  // Independent monotonic sequences: validation and connection testing are
+  // separate operations. Sharing one counter let a test make a validation
+  // stale (whose `finally` then skipped clearing the spinner, leaving the
+  // Validate button disabled forever).
   const validationSeqRef = useRef(0);
+  const testSeqRef = useRef(0);
 
   const models = validation?.models ?? [];
   const discoveredIds = new Set(models.map((m) => m.id));
@@ -218,7 +220,8 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         base_url: current.base_url,
       });
     } finally {
-      if (!isStale()) {
+      // Only the newest validation owns the spinner.
+      if (seq === validationSeqRef.current) {
         setValidating(false);
       }
     }
@@ -239,6 +242,12 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
   }, []);
 
   const selectProvider = (newProvider: string) => {
+    // Invalidate both in-flight operations: their responses describe the
+    // previous provider and must not repopulate this one's banner/models.
+    validationSeqRef.current += 1;
+    testSeqRef.current += 1;
+    setValidating(false);
+    setTesting(false);
     setSettings((prev) => applyProviderSelection(prev, newProvider));
     setTestResult(null);
     setLatencyMs(null);
@@ -252,7 +261,7 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
       api_key: settings.api_key,
       base_url: settings.base_url,
     };
-    const seq = ++validationSeqRef.current;
+    const seq = ++testSeqRef.current;
     setTesting(true);
     setTestResult(null);
     setLatencyMs(null);
@@ -263,14 +272,16 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         snapshot.api_key,
         snapshot.base_url
       );
-      if (seq !== validationSeqRef.current) return;
+      if (seq !== testSeqRef.current) return;
       setTestResult({ success: res.success, message: res.message });
       setLatencyMs(res.latency_ms);
     } catch (err: unknown) {
-      if (seq !== validationSeqRef.current) return;
+      if (seq !== testSeqRef.current) return;
       setTestResult({ success: false, message: String(err) });
     } finally {
-      if (seq === validationSeqRef.current) {
+      // The test owns its own spinner — it must never be cleared by (or
+      // wait for) a validation run.
+      if (seq === testSeqRef.current) {
         setTesting(false);
       }
     }
@@ -382,7 +393,10 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
             value={settings.api_key}
             onChange={(e) => {
               setSettings((prev) => ({ ...prev, api_key: e.target.value }));
-              // Key changed: previous validation no longer describes it.
+              // Key changed: previous validation no longer describes it,
+              // and its in-flight response must not repopulate the banner.
+              validationSeqRef.current += 1;
+              setValidating(false);
               setValidation(null);
             }}
             onPaste={() => scheduleValidation()}
@@ -563,7 +577,14 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         <input
           type="text"
           value={settings.base_url}
-          onChange={(e) => setSettings((prev) => ({ ...prev, base_url: e.target.value }))}
+          onChange={(e) => {
+            setSettings((prev) => ({ ...prev, base_url: e.target.value }));
+            // Endpoint changed: any in-flight validation describes the
+            // previous endpoint.
+            validationSeqRef.current += 1;
+            setValidating(false);
+            setValidation(null);
+          }}
           placeholder="https://api.x.ai/v1 or custom proxy"
           className="w-full px-3 py-2.5 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 focus:outline-none focus:border-violet-500 font-mono text-xs"
         />

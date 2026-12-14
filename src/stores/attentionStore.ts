@@ -21,6 +21,11 @@ interface AttentionStoreState {
 // not overwrite fresher snapshots (latest request wins).
 let diagnosticsSeq = 0;
 
+// Last mode the backend confirmed. A failed write rolls back to this value
+// (not to the snapshot taken before the request), so a concurrent
+// successful mode change is never reverted by an older failure.
+let confirmedMode: AttentionMode = 'normal';
+
 export const useAttentionStore = create<AttentionStoreState>((set, get) => ({
   mode: 'normal',
   latestDecision: null,
@@ -29,12 +34,13 @@ export const useAttentionStore = create<AttentionStoreState>((set, get) => ({
   error: null,
 
   setMode: async (mode: AttentionMode) => {
-    const previous = get().mode;
-    set({ mode });
+    set({ mode, error: null });
     try {
       await safeInvoke('set_attention_mode', { mode });
+      confirmedMode = mode;
     } catch (err: unknown) {
-      set({ mode: previous, error: String(err) });
+      set({ mode: confirmedMode, error: String(err) });
+      throw err;
     }
   },
 
@@ -44,7 +50,8 @@ export const useAttentionStore = create<AttentionStoreState>((set, get) => ({
       set({ isLoading: true });
       const snap = await safeInvoke<DiagnosticSnapshot>('get_attention_diagnostics');
       if (seq !== diagnosticsSeq) return;
-      set({ diagnostics: snap, mode: snap.current_mode, isLoading: false });
+      confirmedMode = snap.current_mode;
+      set({ diagnostics: snap, mode: snap.current_mode, isLoading: false, error: null });
     } catch (err: unknown) {
       if (seq !== diagnosticsSeq) return;
       set({ error: String(err), isLoading: false });

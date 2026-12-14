@@ -21,7 +21,7 @@ interface ExecutionStoreState {
   cancelExecution: () => Promise<void>;
   pauseExecution: () => Promise<void>;
   resumeExecution: () => Promise<void>;
-  approveStep: (stepId: string, approved: boolean) => Promise<void>;
+  approveStep: (executionId: string, stepId: string, approved: boolean) => Promise<void>;
   clearLoadedExecution: () => boolean;
   processEvent: (event: ExecutionEvent) => void;
   loadExecution: (executionId: string) => Promise<void>;
@@ -44,18 +44,26 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
     try {
       set({ status: 'received', isExecuting: true, error: null });
       const executionId = await tauriService.startExecution(goal, dryRun);
-      set((_state) => ({
-        currentExecution: {
-          id: executionId,
-          goal,
-          created_at_ms: Date.now(),
-          updated_at_ms: Date.now(),
-          status: 'received',
-          plan_history: [],
-          steps: [],
-          dry_run: dryRun,
-        },
-      }));
+      // The backend emits `ExecutionStarted` *before* this invoke resolves,
+      // and the event may arrive first. Replacing the record here would
+      // erase the plan/steps that already arrived, so only initialize when
+      // no matching execution is present.
+      set((state) =>
+        state.currentExecution?.id === executionId
+          ? state
+          : {
+              currentExecution: {
+                id: executionId,
+                goal,
+                created_at_ms: Date.now(),
+                updated_at_ms: Date.now(),
+                status: 'received',
+                plan_history: [],
+                steps: [],
+                dry_run: dryRun,
+              },
+            }
+      );
 
       // In browser mock mode, simulate realistic plan progression
       if (!isTauri()) {
@@ -128,7 +136,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
     if (current) {
       try {
         await tauriService.cancelExecution(current.id);
-        set({ status: 'cancelled', isExecuting: false });
+        set({ status: 'cancelled', isExecuting: false, error: null });
       } catch (e: unknown) {
         // Backend cancel failed (e.g. already finished): stay truthful —
         // keep the executing state and surface the error instead of
@@ -143,7 +151,7 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
     if (!current) return;
     try {
       await tauriService.pauseExecution(current.id);
-      set({ status: 'paused' });
+      set({ status: 'paused', error: null });
     } catch (e: unknown) {
       set({ error: String(e) });
     }
@@ -154,20 +162,22 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
     if (!current) return;
     try {
       await tauriService.resumeExecution(current.id);
-      set({ status: 'executing' });
+      set({ status: 'executing', error: null });
     } catch (e: unknown) {
       set({ error: String(e) });
     }
   },
 
-  approveStep: async (stepId: string, approved: boolean) => {
-    const current = get().currentExecution;
-    if (!current) return;
-    const flightKey = `${current.id}:${stepId}`;
+  approveStep: async (executionId: string, stepId: string, approved: boolean) => {
+    // The execution id is explicit: the approval dialog captures the run
+    // that asked for permission, and the answer must be delivered to that
+    // run even if the user opened a history entry in the meantime.
+    const flightKey = `${executionId}:${stepId}`;
     if (approvalInFlight.has(flightKey)) return;
     approvalInFlight.add(flightKey);
     try {
-      await tauriService.approveStep(current.id, stepId, approved);
+      await tauriService.approveStep(executionId, stepId, approved);
+      set({ error: null });
     } catch (e: unknown) {
       set({ error: String(e) });
       throw e;
@@ -186,12 +196,23 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
   },
 
   loadExecution: async (executionId: string) => {
+    // Never hijack a live run: replacing `currentExecution` with a past
+    // execution disconnects the live controls (pause/resume/cancel) and
+    // makes later live events match nothing. The backend keeps running
+    // either way, so the UI would silently lose track of it.
+    const live = get().currentExecution;
+    if (get().isExecuting && live && live.id !== executionId) {
+      throw new Error(
+        'Cannot open a past execution while another run is active — cancel or finish the current run first.'
+      );
+    }
     const exec = await tauriService.getExecution(executionId);
     if (exec) {
       set({
         currentExecution: exec,
         status: exec.status,
         activeStepId: exec.active_step_id || null,
+        error: null,
         // Waiting/paused runs are still in flight from the user's point of
         // view (approvable/resumable); treating them as idle would let the
         // UI start a competing run (backend refuses, but confusingly).
@@ -214,18 +235,27 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
 
     switch (type) {
       case 'ExecutionStarted':
+        // A late/duplicate start event must not wipe steps that already
+        // arrived for the same execution.
         set({
           status: 'received',
           isExecuting: true,
-          currentExecution: {
-            id: payload.execution_id,
-            goal: payload.goal,
-            created_at_ms: payload.timestamp_ms,
-            updated_at_ms: payload.timestamp_ms,
-            status: 'received',
-            plan_history: [],
-            steps: [],
-          },
+          currentExecution:
+            current && current.id === payload.execution_id
+              ? {
+                  ...current,
+                  status: 'received',
+                  updated_at_ms: payload.timestamp_ms,
+                }
+              : {
+                  id: payload.execution_id,
+                  goal: payload.goal,
+                  created_at_ms: payload.timestamp_ms,
+                  updated_at_ms: payload.timestamp_ms,
+                  status: 'received',
+                  plan_history: [],
+                  steps: [],
+                },
         });
         break;
 
@@ -466,6 +496,9 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
           status: 'failed',
           isExecuting: false,
           activeStepId: null,
+          // Surface the failure reason in the global banner too: the
+          // step-level error was only visible inside the graph.
+          error: payload.error,
           ...(current && current.id === payload.execution_id
             ? {
                 currentExecution: {

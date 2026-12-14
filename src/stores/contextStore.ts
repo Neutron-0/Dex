@@ -23,11 +23,11 @@ export const useContextStore = create<ContextStoreState>((set) => ({
 
   fetchSnapshot: async (purpose = 'diagnostics') => {
     const seq = ++snapshotSeq;
+    set({ isLoading: true, error: null });
     try {
-      set({ isLoading: true });
       const snapshot = await safeInvoke<ContextSnapshot>('get_context_snapshot', { purpose });
       if (seq !== snapshotSeq) return;
-      set({ snapshot, isLoading: false, error: null });
+      set({ snapshot, isLoading: false });
     } catch (err: unknown) {
       if (seq !== snapshotSeq) return;
       set({ error: String(err), isLoading: false });
@@ -35,14 +35,19 @@ export const useContextStore = create<ContextStoreState>((set) => ({
   },
 
   invalidate: async () => {
+    // Same sequence space as fetchSnapshot: a stale fetch must not land
+    // after the invalidation, and the loading flag must always be cleared
+    // (it used to stay true forever, disabling the refresh button).
     const seq = ++snapshotSeq;
+    set({ isLoading: true, error: null });
     try {
       await safeInvoke('invalidate_context');
       const snapshot = await safeInvoke<ContextSnapshot>('get_context_snapshot', { purpose: 'diagnostics' });
       if (seq !== snapshotSeq) return;
-      set({ snapshot });
+      set({ snapshot, isLoading: false });
     } catch (err: unknown) {
-      console.warn('Failed to invalidate context:', err);
+      if (seq !== snapshotSeq) return;
+      set({ error: String(err), isLoading: false });
     }
   },
 }));

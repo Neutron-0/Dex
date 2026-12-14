@@ -349,12 +349,20 @@ class TTSService {
     this.setSpeakingState(false);
   }
 
-  public async speak(text: string, customVoice?: string, customEngine?: TtsEngine): Promise<void> {
+  /**
+   * Speak text through the selected engine.
+   *
+   * Resolves `true` when an engine actually produced speech, `false` when
+   * nothing was spoken (empty text, status narration, no available
+   * engine). Callers that must not claim success on silence (e.g. the
+   * voice preview) use the boolean.
+   */
+  public async speak(text: string, customVoice?: string, customEngine?: TtsEngine): Promise<boolean> {
     const cleanText = prepareSpeechText(text);
-    if (!cleanText) return;
+    if (!cleanText) return false;
     // Status narration ("Processing: …", "Thinking...") is visual only:
     // never spoken, and never interrupts a response already playing.
-    if (isStatusNarration(cleanText)) return;
+    if (isStatusNarration(cleanText)) return false;
 
     // Immediately stop any active speech (Barge-In). stop() bumps the
     // generation; capture ours for stale-checks after every await below.
@@ -370,31 +378,32 @@ class TTSService {
     // (Previously the Tauri path forced the robotic Windows SAPI voices even
     // though natural neural voices were implemented here.)
     if (engine === 'edge') {
-      if (await this.tryEdgeSynth(cleanText, voice, rate, gen)) return;
-      if (!isCurrent()) return;
+      if (await this.tryEdgeSynth(cleanText, voice, rate, gen)) return true;
+      if (!isCurrent()) return false;
       if (isTauri()) {
         // Privacy policy or network forbids Edge: fall back to local engines.
-        await this.speakNative(cleanText, voice, 'auto', rate, gen);
-        return;
+        return await this.speakNative(cleanText, voice, 'auto', rate, gen);
       }
-      this.fallbackWebSpeech(cleanText, voice, gen);
-      return;
+      return this.fallbackWebSpeech(cleanText, voice, gen);
     }
 
     if (isTauri()) {
       const ok = await this.speakNative(cleanText, voice, engine, rate, gen);
-      if (!ok && isCurrent()) {
-        if (!(await this.tryEdgeSynth(cleanText, voice, rate, gen))) {
-          this.fallbackWebSpeech(cleanText, voice, gen);
+      if (ok) return true;
+      if (isCurrent()) {
+        if (await this.tryEdgeSynth(cleanText, voice, rate, gen)) {
+          return true;
         }
+        return this.fallbackWebSpeech(cleanText, voice, gen);
       }
-      return;
+      return false;
     }
 
     // Browser preview: Edge neural when egress is allowed, else Web Speech.
     if (!(await this.tryEdgeSynth(cleanText, voice, rate, gen))) {
-      this.fallbackWebSpeech(cleanText, voice, gen);
+      return this.fallbackWebSpeech(cleanText, voice, gen);
     }
+    return true;
   }
 
   private async speakNative(text: string, voice: string, engine: TtsEngine, rate: number, gen: number): Promise<boolean> {
@@ -605,10 +614,16 @@ class TTSService {
     this.animationFrameId = requestAnimationFrame(loop);
   }
 
-  private fallbackWebSpeech(text: string, requestedVoiceId?: string, gen?: number) {
-    if (gen !== undefined && gen !== this.speechGeneration) return;
+  /**
+   * Speak through the Web Speech API.
+   *
+   * Returns `false` when no speech was produced (stale generation, no
+   * `speechSynthesis` support) so callers do not report a silent success.
+   */
+  private fallbackWebSpeech(text: string, requestedVoiceId?: string, gen?: number): boolean {
+    if (gen !== undefined && gen !== this.speechGeneration) return false;
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
-      return;
+      return false;
     }
     this.setSpeakingState(true);
     const utterance = new SpeechSynthesisUtterance(text);
@@ -660,6 +675,7 @@ class TTSService {
     };
 
     window.speechSynthesis.speak(utterance);
+    return true;
   }
 
   private escapeXml(unsafe: string): string {

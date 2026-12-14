@@ -125,9 +125,13 @@ export const HistoryView: React.FC = () => {
             <div key={item.id} className="flex items-stretch gap-1.5">
               <button
                 onClick={() => void handleOpen(item.id)}
-                disabled={openingId === item.id}
+                disabled={openingId === item.id || isExecuting}
                 className="flex-1 flex items-center gap-3 px-3 py-2.5 rounded-xl bg-[#151625] hover:bg-[#1b1c2e] border border-[#23243a] text-left transition-colors disabled:opacity-60"
-                title="Open this execution in the Graph"
+                title={
+                  isExecuting
+                    ? 'Finish or cancel the running execution before opening a past run'
+                    : 'Open this execution in the Graph'
+                }
               >
                 <span className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold capitalize shrink-0 ${statusTone(item.status)}`}>
                   {item.status.replace(/_/g, ' ')}

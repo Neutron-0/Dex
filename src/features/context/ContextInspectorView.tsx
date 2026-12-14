@@ -19,8 +19,14 @@ import { usePersonalizationStore } from '../../stores/personalizationStore';
 import { usePrivacyStore } from '../../stores/privacyStore';
 
 export const ContextInspectorView: React.FC = () => {
-  const { snapshot, isLoading, fetchSnapshot, invalidate } = useContextStore();
-  const { profile, fetchProfile, setAppMapping, removeAppMapping } = usePersonalizationStore();
+  const { snapshot, isLoading, error: contextError, fetchSnapshot, invalidate } = useContextStore();
+  const {
+    profile,
+    fetchProfile,
+    setAppMapping,
+    removeAppMapping,
+    error: personalizationError,
+  } = usePersonalizationStore();
   const { policy, fetchPolicy } = usePrivacyStore();
 
   const [newProcess, setNewProcess] = useState('');
@@ -42,7 +48,13 @@ export const ContextInspectorView: React.FC = () => {
   const handleAddMapping = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newProcess.trim()) return;
-    await setAppMapping(newProcess.trim().toLowerCase(), newCasing);
+    try {
+      await setAppMapping(newProcess.trim().toLowerCase(), newCasing);
+    } catch {
+      // The store records the error (shown below); keep the input so the
+      // user can retry instead of losing it.
+      return;
+    }
     setNewProcess('');
   };
 
@@ -71,6 +83,18 @@ export const ContextInspectorView: React.FC = () => {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6 max-w-5xl">
+        {/* Failures must be visible: a rejected mapping used to stay
+            "applied" in the UI while the backend kept the old one. */}
+        {contextError && (
+          <div className="md:col-span-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+            Context snapshot could not be refreshed: {contextError}
+          </div>
+        )}
+        {personalizationError && (
+          <div className="md:col-span-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs">
+            Style mapping was not applied: {personalizationError}
+          </div>
+        )}
         {/* Active Application Ground Truth */}
         <div className="p-5 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4">
           <div className="flex items-center justify-between">
@@ -194,7 +218,9 @@ export const ContextInspectorView: React.FC = () => {
               </div>
               <button
                 type="button"
-                onClick={() => void removeAppMapping(mapping.process_name)}
+                onClick={() => {
+                  void removeAppMapping(mapping.process_name).catch(() => undefined);
+                }}
                 className="text-gray-500 hover:text-rose-400 transition-colors p-1"
               >
                 <Trash2 className="w-3.5 h-3.5" />

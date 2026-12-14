@@ -36,6 +36,11 @@ export const SettingsView: React.FC = () => {
   const [saved, setSaved] = useState(false);
   const [egressNotice, setEgressNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
+  // The authoritative settings must load before anything may be written
+  // back: saving the local defaults would overwrite the user's stored
+  // provider, model and autonomy choices.
+  const [loaded, setLoaded] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const {
     dictionary,
@@ -48,16 +53,28 @@ export const SettingsView: React.FC = () => {
     error: voiceError,
   } = useVoiceStore();
 
-  const { policy, updatePolicy, fetchPolicy, error: privacyError } = usePrivacyStore();
+  const { policy, policyLoaded, updatePolicy, fetchPolicy, error: privacyError } = usePrivacyStore();
   const { resetOnboarding } = useOnboardingStore();
 
   useEffect(() => {
-    tauriService.getAppSettings().then((s) => {
-      if (s) setSettings(s);
-    });
+    let cancelled = false;
+    tauriService
+      .getAppSettings()
+      .then((s) => {
+        if (cancelled) return;
+        if (s) setSettings(s);
+        setLoaded(true);
+      })
+      .catch((err: unknown) => {
+        if (cancelled) return;
+        setLoadError(`Settings could not be loaded: ${String(err)}`);
+      });
     void fetchDictionary();
     void fetchProfile();
     void fetchPolicy();
+    return () => {
+      cancelled = true;
+    };
   }, [fetchDictionary, fetchProfile, fetchPolicy]);
 
   const handleSave = async () => {
@@ -77,9 +94,14 @@ export const SettingsView: React.FC = () => {
     // preference (hotkey, persona) must not flip Strict Local-Only Mode off
     // just because a provider key happens to be stored. Surface the block and
     // let the user decide in the Privacy section instead.
+    // A stored (masked) key counts as configured: the backend returns an
+    // empty `api_key` with `has_api_key: true`, and ignoring that hid the
+    // egress block from users whose key was already saved.
+    const hasCredential =
+      settings.api_key.trim().length > 0 || settings.has_api_key === true;
     if (
       settings.provider !== 'ollama' &&
-      settings.api_key.trim().length > 0 &&
+      hasCredential &&
       (policy.local_only_mode || !policy.allow_cloud_egress)
     ) {
       setEgressNotice(
@@ -108,6 +130,7 @@ export const SettingsView: React.FC = () => {
       <div className="max-w-2xl space-y-6 text-sm">
         <PrivacySettingsSection
           policy={policy}
+          policyLoaded={policyLoaded}
           onUpdatePolicy={updatePolicy}
           onResetOnboarding={resetOnboarding}
         />
@@ -165,6 +188,11 @@ export const SettingsView: React.FC = () => {
 
         {/* Save Button */}
         <div className="pt-2 space-y-2">
+          {loadError && (
+            <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
+              {loadError} Saving is disabled until the settings load succeeds.
+            </p>
+          )}
           {saveError && (
             <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
               {saveError}
@@ -187,7 +215,8 @@ export const SettingsView: React.FC = () => {
           )}
           <button
             onClick={handleSave}
-            className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium transition-colors shadow-lg shadow-violet-600/30 cursor-pointer"
+            disabled={!loaded}
+            className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium transition-colors shadow-lg shadow-violet-600/30 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             {saved ? <Check className="w-4 h-4" /> : <Save className="w-4 h-4" />}
             {saved ? 'Settings Saved' : 'Save Settings'}

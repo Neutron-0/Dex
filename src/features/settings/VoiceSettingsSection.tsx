@@ -34,12 +34,17 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
   const [rate, setRate] = useState<number>(ttsService.getRate());
   const [ttsStatus, setTtsStatus] = useState<TtsStatus | null>(null);
   const [windowsVoices, setWindowsVoices] = useState<TTSVoiceOption[]>([]);
+  const [previewError, setPreviewError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
-    void ttsService.getStatus().then((s) => {
-      if (!cancelled) setTtsStatus(s);
-    });
+    void ttsService
+      .getStatus()
+      .then((s) => {
+        if (!cancelled) setTtsStatus(s);
+      })
+      // A failed probe must not escape as an unhandled rejection.
+      .catch(() => undefined);
     void tauriService
       .listNativeVoices()
       .then((list) => {
@@ -85,12 +90,18 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
 
   const handlePreviewVoice = async (voiceId: string) => {
     setPreviewingVoice(voiceId);
+    setPreviewError(null);
     try {
       // Preview goes through the exact selected engine + voice — the same
       // path normal assistant speech uses. No fake preview.
-      await ttsService.speak(VOICE_AUDITION_TEXT, voiceId, engine);
+      const spoke = await ttsService.speak(VOICE_AUDITION_TEXT, voiceId, engine);
+      if (!spoke) {
+        setPreviewError(
+          'No speech engine produced audio for this voice. Install Piper (scripts/setup-piper.ps1), allow cloud egress for Edge Neural, or pick a Windows voice.'
+        );
+      }
     } catch (e) {
-      console.warn('Voice preview failed:', e);
+      setPreviewError(String(e));
     } finally {
       setPreviewingVoice(null);
     }
@@ -99,7 +110,13 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
   const handleAddTerm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newTerm.trim()) return;
-    await onAddDictionaryTerm(newTerm.trim());
+    try {
+      await onAddDictionaryTerm(newTerm.trim());
+    } catch {
+      // The store records the error; keep the input so the user can retry
+      // instead of losing what they typed.
+      return;
+    }
     setNewTerm('');
   };
 
@@ -117,7 +134,9 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
             <input
               type="checkbox"
               checked={profile.remove_fillers}
-              onChange={(e) => void onUpdateProfile({ remove_fillers: e.target.checked })}
+              onChange={(e) => {
+                void onUpdateProfile({ remove_fillers: e.target.checked }).catch(() => undefined);
+              }}
               className="rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
             />
             <span>Auto-Remove Fillers (um, uh, like)</span>
@@ -127,7 +146,9 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
             <input
               type="checkbox"
               checked={profile.spoken_punctuation}
-              onChange={(e) => void onUpdateProfile({ spoken_punctuation: e.target.checked })}
+              onChange={(e) => {
+                void onUpdateProfile({ spoken_punctuation: e.target.checked }).catch(() => undefined);
+              }}
               className="rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
             />
             <span>Spoken Punctuation (comma, period)</span>
@@ -137,7 +158,9 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
             <input
               type="checkbox"
               checked={profile.auto_capitalize}
-              onChange={(e) => void onUpdateProfile({ auto_capitalize: e.target.checked })}
+              onChange={(e) => {
+                void onUpdateProfile({ auto_capitalize: e.target.checked }).catch(() => undefined);
+              }}
               className="rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
             />
             <span>Sentence Capitalization</span>
@@ -151,7 +174,9 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
               <button
                 key={mode}
                 type="button"
-                onClick={() => void onUpdateProfile({ dev_case_mode: mode })}
+                onClick={() => {
+                  void onUpdateProfile({ dev_case_mode: mode }).catch(() => undefined);
+                }}
                 className={`py-2 rounded-xl font-mono text-center border transition-colors ${
                   profile.dev_case_mode === mode
                     ? 'bg-violet-600/20 text-violet-300 border-violet-500/40 font-semibold'
@@ -286,6 +311,11 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
         <p className="text-[10px] text-gray-500">
           Audition sentence: “{VOICE_AUDITION_TEXT}”
         </p>
+        {previewError && (
+          <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+            {previewError}
+          </p>
+        )}
       </div>
 
       {/* Personal Dictionary Management */}
@@ -321,7 +351,9 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
               <span>{term}</span>
               <button
                 type="button"
-                onClick={() => void onRemoveDictionaryTerm(term)}
+                onClick={() => {
+                  void onRemoveDictionaryTerm(term).catch(() => undefined);
+                }}
                 className="text-gray-500 hover:text-rose-400 transition-colors"
               >
                 <Trash2 className="w-3 h-3" />

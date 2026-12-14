@@ -27,6 +27,8 @@ interface VoiceStoreState {
   error: string | null;
   dictionary: string[];
   profile: LanguageProfile;
+  /** True once the backend profile was read successfully. */
+  profileLoaded: boolean;
   somBadges: SomBadgeItem[];
 
   // Actions
@@ -58,6 +60,9 @@ const defaultProfile: LanguageProfile = {
 // before either await lands and used to double-start backend sessions.
 let startInFlight = false;
 
+// Last language profile the backend confirmed (rollback target).
+let confirmedProfile: LanguageProfile = { ...defaultProfile };
+
 export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   state: 'idle',
   mode: null,
@@ -72,6 +77,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   error: null,
   dictionary: [],
   profile: defaultProfile,
+  profileLoaded: false,
   somBadges: [],
 
   setSomBadges: (badges) => set({ somBadges: badges }),
@@ -145,6 +151,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
       await get().fetchDictionary();
     } catch (err: unknown) {
       set({ error: String(err) });
+      throw err;
     }
   },
 
@@ -154,6 +161,7 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
       await get().fetchDictionary();
     } catch (err: unknown) {
       set({ error: String(err) });
+      throw err;
     }
   },
 
@@ -161,21 +169,33 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
     try {
       const profile = await safeInvoke<LanguageProfile>('get_language_profile');
       if (profile) {
-        set({ profile });
+        confirmedProfile = profile;
+        set({ profile, profileLoaded: true, error: null });
       }
-    } catch (err) {
-      console.warn('Failed to fetch language profile:', err);
+    } catch (err: unknown) {
+      // The backend profile is unknown: the local defaults must not be
+      // written back, or unrelated preferences (language, casing) reset.
+      set({ error: String(err), profileLoaded: false });
     }
   },
 
   updateProfile: async (partial: Partial<LanguageProfile>) => {
-    const previous = get().profile;
-    const updated = { ...previous, ...partial };
-    set({ profile: updated });
+    if (!get().profileLoaded) {
+      const message =
+        'Language profile could not be loaded — refusing to overwrite your preferences with defaults.';
+      set({ error: message });
+      throw new Error(message);
+    }
+    const updated = { ...get().profile, ...partial };
+    set({ profile: updated, error: null });
     try {
       await safeInvoke('update_language_profile', { profile: updated });
+      confirmedProfile = updated;
     } catch (err: unknown) {
-      set({ profile: previous, error: String(err) });
+      // Roll back to the last confirmed profile, not the pre-update
+      // snapshot: an older failure must not erase a newer success.
+      set({ profile: confirmedProfile, error: String(err) });
+      throw err;
     }
   },
 

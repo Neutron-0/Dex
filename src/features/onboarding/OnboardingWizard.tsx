@@ -44,7 +44,7 @@ export const OnboardingWizard: React.FC = () => {
     fetchReport,
   } = useOnboardingStore();
 
-  const { policy, updatePolicy, fetchPolicy } = usePrivacyStore();
+  const { policy, policyLoaded, updatePolicy, fetchPolicy } = usePrivacyStore();
 
   const [apiKey, setApiKey] = useState('');
   const [modelName, setModelName] = useState('llama-3.3-70b-versatile');
@@ -64,13 +64,20 @@ export const OnboardingWizard: React.FC = () => {
   useEffect(() => {
     void fetchReport();
     void fetchPolicy();
-    tauriService.getAppSettings().then((s) => {
-      if (s) {
-        if (s.api_key) setApiKey(s.api_key);
-        if (s.model) setModelName(s.model);
-        if (s.provider) setSelectedProvider(s.provider);
-      }
-    });
+    tauriService
+      .getAppSettings()
+      .then((s) => {
+        if (s) {
+          if (s.api_key) setApiKey(s.api_key);
+          if (s.model) setModelName(s.model);
+          if (s.provider) setSelectedProvider(s.provider);
+        }
+      })
+      // Never leave an unhandled rejection: a failed load must not crash
+      // the wizard (it simply keeps its defaults).
+      .catch((err: unknown) => {
+        console.warn('Failed to load settings for the wizard:', err);
+      });
   }, [fetchReport, fetchPolicy, setSelectedProvider]);
 
   const handleSelectProvider = (provId: string) => {
@@ -138,6 +145,11 @@ export const OnboardingWizard: React.FC = () => {
       });
 
       if (selectedProvider !== 'ollama' && selectedProvider !== 'local-react' && selectedProvider !== 'local-vosk') {
+        // The privacy policy must be loaded before it can be written: the
+        // store refuses to overwrite unread permissions with defaults.
+        if (!policyLoaded) {
+          await fetchPolicy();
+        }
         await updatePolicy({ local_only_mode: false, allow_cloud_egress: true });
       }
       return true;
@@ -262,7 +274,9 @@ export const OnboardingWizard: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={policy.allow_audio_capture}
-                    onChange={(e) => void updatePolicy({ allow_audio_capture: e.target.checked })}
+                    onChange={(e) => {
+                      void updatePolicy({ allow_audio_capture: e.target.checked }).catch(() => undefined);
+                    }}
                     className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
@@ -280,7 +294,9 @@ export const OnboardingWizard: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={policy.allow_window_inspection}
-                    onChange={(e) => void updatePolicy({ allow_window_inspection: e.target.checked })}
+                    onChange={(e) => {
+                      void updatePolicy({ allow_window_inspection: e.target.checked }).catch(() => undefined);
+                    }}
                     className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
@@ -298,7 +314,9 @@ export const OnboardingWizard: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={policy.allow_agent_observation}
-                    onChange={(e) => void updatePolicy({ allow_agent_observation: e.target.checked })}
+                    onChange={(e) => {
+                      void updatePolicy({ allow_agent_observation: e.target.checked }).catch(() => undefined);
+                    }}
                     className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
@@ -316,7 +334,9 @@ export const OnboardingWizard: React.FC = () => {
                   <input
                     type="checkbox"
                     checked={policy.allow_screen_capture}
-                    onChange={(e) => void updatePolicy({ allow_screen_capture: e.target.checked })}
+                    onChange={(e) => {
+                      void updatePolicy({ allow_screen_capture: e.target.checked }).catch(() => undefined);
+                    }}
                     className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
                   />
                   <div className="flex-1 text-xs">

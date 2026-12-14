@@ -72,13 +72,14 @@ export const useModelStore = create<ModelStoreState>((set, get) => {
         set((state) => {
           const updated = { ...state.downloadProgress };
           delete updated[modelId];
-          return {
-            downloadProgress: updated,
-            // A user-initiated cancel is not an error worth surfacing.
-            error: message.toLowerCase().includes('cancel') ? state.error : message,
-          };
+          return { downloadProgress: updated };
         });
         await get().fetchModels();
+        // Record the failure AFTER the refresh: the successful refresh
+        // cleared the error and the download failure vanished from the UI.
+        // A user-initiated cancel is not an error worth surfacing.
+        const isCancel = message.toLowerCase().includes('cancel');
+        set((state) => ({ error: isCancel ? state.error : message }));
       }
     },
 

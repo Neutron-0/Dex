@@ -9,6 +9,8 @@ interface SkillsStoreState {
   activeRunningId: string | null;
   lastResult: SkillExecutionResult | null;
   selectedSkillCode: string | null;
+  /** Id of the skill the currently loaded code belongs to. */
+  selectedSkillId: string | null;
 
   // Actions
   fetchSkills: () => Promise<void>;
@@ -31,6 +33,7 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
   activeRunningId: null,
   lastResult: null,
   selectedSkillCode: null,
+  selectedSkillId: null,
 
   fetchSkills: async () => {
     try {
@@ -61,7 +64,12 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
 
   readSkillCode: async (id: string) => {
     try {
+      // Clear first: the drawer must never show the previous skill's code
+      // under the newly selected skill's name.
+      set({ selectedSkillCode: null, selectedSkillId: id, error: null });
       const code = await safeInvoke<string>('read_skill_code', { skillId: id });
+      // Ignore a response for a skill the user already navigated away from.
+      if (get().selectedSkillId !== id) return code;
       set({ selectedSkillCode: code });
       return code;
     } catch (err: unknown) {
@@ -104,5 +112,5 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
     }
   },
 
-  clearLastResult: () => set({ lastResult: null, selectedSkillCode: null }),
+  clearLastResult: () => set({ lastResult: null, selectedSkillCode: null, selectedSkillId: null }),
 }));

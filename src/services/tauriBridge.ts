@@ -124,6 +124,8 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       return true as unknown as T;
 
     case 'get_app_settings':
+      // Shape mirrors Rust `AppSettings` (every field with a serde default
+      // is present, including the DTO-only `has_api_key` flag).
       return {
         provider: 'groq',
         model: 'llama-3.3-70b-versatile',
@@ -132,6 +134,9 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         research_model: '',
         fast_model: '',
         transcription_model: 'whisper-large-v3',
+        tts_model: '',
+        embedding_model: '',
+        has_api_key: false,
         api_key: '',
         base_url: 'https://api.groq.com/openai/v1',
         providers: {},
@@ -140,7 +145,11 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         voice_language: 'en-us',
         hotkey: 'Ctrl+Shift+D',
         voice_hotkey: 'Ctrl+Shift+V',
-        laya_enabled: false,
+        laya_enabled: true,
+        laya_endpoint: 'http://127.0.0.1:8000/api/decide',
+        laya_confidence_threshold: 0.8,
+        max_autonomous_tier: 'tier2',
+        require_plan_approval: false,
       } as unknown as T;
 
     case 'save_app_settings':
@@ -194,18 +203,21 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       return undefined as unknown as T;
 
     case 'get_attention_diagnostics':
+      // Shape mirrors Rust `DiagnosticSnapshot` / `DecisionExplanation`:
+      // `chosen_action` is the internally tagged decision ({type: ...}).
       return {
-        current_mode: 'normal',
+        total_activities_processed: 24,
+        total_notifications_suppressed: 6,
         current_state: 'idle',
-        total_evaluations: 24,
-        total_suppressed: 6,
+        current_mode: 'normal',
         recent_decisions: [
           {
             activity_id: 'act_mock_2',
-            mode: 'normal',
-            decision: 'SpeechBubble',
+            chosen_action: { type: 'SpeechBubble', text: 'Task completed' },
             reason: 'Task completed; ambient speech bubble',
-            timestamp_utc: new Date().toISOString(),
+            mode_applied: 'normal',
+            cooldown_active: false,
+            timestamp_ms: Date.now(),
           },
         ],
       } as unknown as T;
@@ -214,22 +226,41 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       return undefined as unknown as T;
 
     case 'get_agent_sessions':
+      // Shape mirrors Rust `AgentSession`: the status is an object with a
+      // `state` field (the old mock omitted it and crashed the view).
       return [
         {
-          agent_name: 'Cursor',
-          is_active: true,
-          state: 'idle',
-          current_task: 'Dex True Assistant Expansion codebase development',
-          confidence_score: 0.95,
-          last_active_utc: new Date().toISOString(),
-          detected_process_id: 1042,
+          id: 'session_mock_1',
+          agent_type: 'cursor',
+          workspace: 'D:\\Vault\\Dex',
+          status: {
+            state: 'idle',
+            confidence: 0.95,
+            last_evidence: null,
+          },
+          task: 'Dex True Assistant Expansion codebase development',
+          started_at: new Date(Date.now() - 60000).toISOString(),
+          last_activity: new Date().toISOString(),
         },
       ] as unknown as T;
 
     case 'detect_agent_installations':
+      // Shape mirrors Rust `AgentInstallation`.
       return [
-        { name: 'Cursor', installed: true, executable_path: 'C:\\Users\\User\\AppData\\Local\\Programs\\cursor\\Cursor.exe' },
-        { name: 'Claude Code', installed: true, executable_path: 'C:\\Users\\User\\AppData\\Roaming\\npm\\claude.cmd' },
+        {
+          agent_type: 'cursor',
+          is_installed: true,
+          executable_path: 'C:\\Users\\User\\AppData\\Local\\Programs\\cursor\\Cursor.exe',
+          log_path: null,
+          version: '0.48.0',
+        },
+        {
+          agent_type: 'claude_code',
+          is_installed: true,
+          executable_path: 'C:\\Users\\User\\AppData\\Roaming\\npm\\claude.cmd',
+          log_path: null,
+          version: null,
+        },
       ] as unknown as T;
 
     case 'get_privacy_policy':
@@ -244,6 +275,7 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         allow_cloud_egress: false,
         allow_telemetry: false,
         local_only_mode: true,
+        allow_bridge_actuation: false,
         max_egress_sensitivity: 'public',
         retention_days: 7,
       } as unknown as T;
@@ -276,8 +308,10 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       } as unknown as T;
 
     case 'get_context_snapshot':
+      // Shape mirrors Rust `ContextSnapshot`: flat `workspace` object,
+      // top-level `window_title`, `id` and `ttl_seconds`.
       return {
-        timestamp_utc: new Date().toISOString(),
+        id: 'ctx_mock_1',
         foreground_app: {
           process_name: 'code.exe',
           executable_path: 'C:\\Program Files\\Microsoft VS Code\\Code.exe',
@@ -285,13 +319,17 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
           window_class: 'Chrome_WidgetWin_1',
           window_title: 'main.rs - Dex (Workspace)',
         },
-        git_context: {
+        window_title: 'main.rs - Dex (Workspace)',
+        workspace: {
+          root_path: 'd:\\Vault\\Dex',
+          project_name: 'Dex',
+          git_branch: 'main',
           is_git_repo: true,
-          repository_root: 'd:\\Vault\\Dex',
-          current_branch: 'main',
-          head_commit: '3df9324',
-          has_uncommitted_changes: false,
         },
+        selected_text: null,
+        screen_thumbnail_base64: null,
+        captured_at_utc: new Date().toISOString(),
+        ttl_seconds: 5,
       } as unknown as T;
 
     case 'get_personalization_profile':
@@ -393,7 +431,8 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       return undefined as unknown as T;
 
     case 'get_voice_state':
-      return { state: 'idle', session_type: 'none' } as unknown as T;
+      // Rust returns the `VoiceState` enum as a plain string.
+      return 'idle' as unknown as T;
 
     case 'start_dictation':
     case 'start_assistant':

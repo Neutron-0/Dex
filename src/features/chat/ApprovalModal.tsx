@@ -18,7 +18,9 @@ export const ApprovalModal: React.FC = () => {
     setPending(true);
     setError(null);
     try {
-      await approveStep(approvalDialog.stepId, approved);
+      // The execution id is carried by the dialog: the decision must reach
+      // the run that asked for it, not whichever run happens to be current.
+      await approveStep(approvalDialog.executionId, approvalDialog.stepId, approved);
       setApprovalDialog(null);
     } catch (e: unknown) {
       // Keep the dialog open on failure so the user can retry — closing it

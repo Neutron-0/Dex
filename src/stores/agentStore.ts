@@ -42,9 +42,13 @@ export const useAgentStore = create<AgentStoreState>((set) => ({
     try {
       const installations = await safeInvoke<AgentInstallation[]>('detect_agent_installations');
       if (seq !== installationsSeq) return;
-      set({ installations });
+      // A successful scan clears the previous failure banner.
+      set({ installations, error: null });
     } catch (err: unknown) {
-      console.warn('Failed to detect agent installations:', err);
+      if (seq !== installationsSeq) return;
+      // Surface the failure: the old code only logged it, so a stale
+      // "Installed" list was presented as current.
+      set({ error: String(err) });
     }
   },
 }));

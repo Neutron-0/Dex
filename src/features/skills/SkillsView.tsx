@@ -39,6 +39,7 @@ export const SkillsView: React.FC = () => {
   const [engineeringStatus, setEngineeringStatus] = useState<string | null>(null);
 
   const [inspectingSkillId, setInspectingSkillId] = useState<string | null>(null);
+  const [inspectError, setInspectError] = useState<string | null>(null);
 
   useEffect(() => {
     void fetchSkills();
@@ -54,7 +55,14 @@ export const SkillsView: React.FC = () => {
 
   const handleInspectCode = async (id: string) => {
     setInspectingSkillId(id);
-    await readSkillCode(id);
+    // The store clears the previously loaded code first and rethrows on
+    // failure; catch it here so the drawer never shows another skill's
+    // source and no unhandled rejection escapes.
+    try {
+      await readSkillCode(id);
+    } catch (err: unknown) {
+      setInspectError(String(err));
+    }
   };
 
   const handleStartSelfEngineering = async (e: React.FormEvent) => {
@@ -401,7 +409,11 @@ export const SkillsView: React.FC = () => {
             </div>
 
             <div className="p-4 rounded-xl bg-[#0d0e17] border border-[#1f2133] font-mono text-xs text-gray-200 overflow-x-auto max-h-96">
-              <pre>{selectedSkillCode || 'Loading script content...'}</pre>
+              {inspectError ? (
+                <span className="text-rose-300">Could not read the script: {inspectError}</span>
+              ) : (
+                <pre>{selectedSkillCode || 'Loading script content...'}</pre>
+              )}
             </div>
 
             <div className="flex items-center justify-between pt-2">

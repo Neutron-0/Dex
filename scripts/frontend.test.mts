@@ -135,12 +135,23 @@ test('listenOwned replaces same-key registrations instead of stacking', async ()
 test('usePrivacyStore updates policy and resolves capabilities cleanly', async () => {
   const { usePrivacyStore } = await import('../src/stores/privacyStore.ts');
   const store = usePrivacyStore.getState();
-  assert.equal(store.policy.local_only_mode, true);
 
-  await store.updatePolicy({ allow_screen_capture: true });
+  // The policy must be read from the backend before it may be written:
+  // the local defaults are guesses and must never overwrite permissions.
+  await assert.rejects(
+    () => store.updatePolicy({ allow_screen_capture: true }),
+    /could not be loaded/i,
+    'writing an unread policy must be refused'
+  );
+  assert.equal(usePrivacyStore.getState().policyLoaded, false);
+
+  await usePrivacyStore.getState().fetchPolicy();
+  assert.equal(usePrivacyStore.getState().policyLoaded, true);
+
+  await usePrivacyStore.getState().updatePolicy({ allow_screen_capture: true });
   assert.equal(usePrivacyStore.getState().policy.allow_screen_capture, true);
 
-  await store.updatePolicy({ local_only_mode: true, allow_cloud_egress: false });
+  await usePrivacyStore.getState().updatePolicy({ local_only_mode: true, allow_cloud_egress: false });
   assert.equal(usePrivacyStore.getState().policy.local_only_mode, true);
   assert.equal(usePrivacyStore.getState().policy.allow_cloud_egress, false);
 });
@@ -152,9 +163,24 @@ test('useExecutionStore tracks execution lifecycle and approval resolution', asy
   const execId = await store.startExecution('Check system stats');
   assert.ok(execId.startsWith('exec_browser_'));
 
-  await store.approveStep('step_1', true);
-  await store.cancelExecution();
+  // The approval carries the execution it belongs to.
+  await useExecutionStore.getState().approveStep(execId, 'step_1', true);
+  await useExecutionStore.getState().cancelExecution();
   assert.equal(useExecutionStore.getState().status, 'cancelled');
+});
+
+test('useExecutionStore refuses to hijack a live run with a history entry', async () => {
+  const { useExecutionStore } = await import('../src/stores/executionStore.ts');
+  const store = useExecutionStore.getState();
+
+  const execId = await store.startExecution('Live run');
+  await assert.rejects(
+    () => useExecutionStore.getState().loadExecution('exec_demo_1'),
+    /already active|while another run is active/i,
+    'loading history during a live run must be refused'
+  );
+  assert.equal(useExecutionStore.getState().currentExecution?.id, execId);
+  await useExecutionStore.getState().cancelExecution();
 });
 
 test('usePetStore synchronizes mood with ExecutionEvent lifecycle', async () => {

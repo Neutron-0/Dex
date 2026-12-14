@@ -1,6 +1,6 @@
 // Node Detail & Execution Payload Inspector Drawer
 
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useGraphStore } from '../../stores/graphStore';
 import { useExecutionStore } from '../../stores/executionStore';
 import { tauriService } from '../../services/tauri';
@@ -16,9 +16,13 @@ export const InspectorDrawer: React.FC = () => {
   const [payload, setPayload] = useState<unknown>(undefined);
   const [payloadState, setPayloadState] = useState<'idle' | 'loading' | 'loaded' | 'missing' | 'error'>('idle');
   const [payloadError, setPayloadError] = useState<string | null>(null);
+  // Request identity: a response for a previously selected step must not
+  // be rendered as the payload of the currently selected one.
+  const requestSeq = useRef(0);
 
   // Reset the viewer when a different step (or execution) is inspected.
   useEffect(() => {
+    requestSeq.current += 1;
     setPayload(undefined);
     setPayloadState('idle');
     setPayloadError(null);
@@ -30,10 +34,15 @@ export const InspectorDrawer: React.FC = () => {
 
   const loadPayload = async () => {
     if (!payloadRef || !executionId) return;
+    const seq = ++requestSeq.current;
+    const requestedRef = payloadRef;
+    const requestedExecution = executionId;
     setPayloadState('loading');
     setPayloadError(null);
     try {
-      const value = await tauriService.getPayload(executionId, payloadRef);
+      const value = await tauriService.getPayload(requestedExecution, requestedRef);
+      // Superseded by a newer selection or a newer request: drop it.
+      if (seq !== requestSeq.current) return;
       if (value == null) {
         // Payloads live in the live execution's memory; a run reloaded from
         // history after restart no longer has one.
@@ -43,6 +52,7 @@ export const InspectorDrawer: React.FC = () => {
       setPayload(value);
       setPayloadState('loaded');
     } catch (e: unknown) {
+      if (seq !== requestSeq.current) return;
       setPayloadError(String(e));
       setPayloadState('error');
     }

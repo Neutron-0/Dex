@@ -209,9 +209,14 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
       case 'ApprovalResolved': {
         const open = get().approvalDialog;
-        const toolLabel = open?.toolName ?? 'step';
+        // Only the dialog that asked for this decision may close. A
+        // resolution for another run (or another step) must not dismiss a
+        // pending question — the user would never answer it.
+        const matchesOpen =
+          !!open && open.executionId === payload.execution_id && open.stepId === payload.step_id;
+        const toolLabel = matchesOpen ? open?.toolName ?? 'step' : 'step';
         set({
-          approvalDialog: null,
+          approvalDialog: matchesOpen ? null : open,
           messages: [
             ...messages.map((m) =>
               m.executionId === payload.execution_id ? { ...m, status: 'running' as const } : m

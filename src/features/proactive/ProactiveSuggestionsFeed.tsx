@@ -21,19 +21,20 @@ export const ProactiveSuggestionsFeed: React.FC = () => {
   if (suggestions.length === 0) return null;
 
   const handleAccept = async (id: string) => {
-    // Accepting dismisses the suggestion server-side; if a run is already
-    // active the start would be refused and the suggestion lost. Leave it
-    // in the feed instead.
+    // The suggestion is dismissed only AFTER the run starts: dismissing
+    // first lost it whenever the start was refused (another run active,
+    // provider unavailable, backend refused).
     if (isExecuting) return;
     const goal = await acceptSuggestion(id);
-    if (goal) {
-      try {
-        await startExecution(goal);
-      } catch {
-        // Start refused (e.g. a run began meanwhile); executionStore
-        // records the error. Never leave an unhandled rejection.
-      }
+    if (!goal) return;
+    try {
+      await startExecution(goal);
+    } catch {
+      // Start refused (e.g. a run began meanwhile); executionStore records
+      // the error and the suggestion stays in the feed for a retry.
+      return;
     }
+    await dismissSuggestion(id);
   };
 
   const getSourceIcon = (source: SuggestionSource) => {

@@ -6,14 +6,24 @@ interface PrivacySettingsSectionProps {
   policy: PrivacyPolicy;
   onUpdatePolicy: (patch: Partial<PrivacyPolicy>) => Promise<void>;
   onResetOnboarding: () => Promise<void>;
+  /** False while the backend policy is unknown — editing then would write
+   *  the local defaults over the user's permissions. */
+  policyLoaded?: boolean;
 }
 
 export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
   policy,
   onUpdatePolicy,
   onResetOnboarding,
+  policyLoaded = true,
 }) => {
   const [resetError, setResetError] = useState<string | null>(null);
+
+  // The store rethrows on failure (the error is shown by the parent view);
+  // swallow it here so the toggle never produces an unhandled rejection.
+  const applyPatch = (patch: Partial<PrivacyPolicy>) => {
+    void onUpdatePolicy(patch).catch(() => undefined);
+  };
 
   const handleResetOnboarding = async () => {
     setResetError(null);
@@ -42,13 +52,20 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
     {resetError && (
       <p className="text-[11px] text-rose-300">Could not reset setup wizard: {resetError}</p>
     )}
+    {!policyLoaded && (
+      <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-lg px-3 py-2">
+        The current privacy policy could not be loaded — these toggles are disabled so your permissions
+        are not overwritten with defaults.
+      </p>
+    )}
 
     <div className="space-y-2.5">
       <label className="flex items-start gap-3 p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] cursor-pointer">
         <input
           type="checkbox"
           checked={policy.allow_audio_capture}
-          onChange={(e) => void onUpdatePolicy({ allow_audio_capture: e.target.checked })}
+          onChange={(e) => applyPatch({ allow_audio_capture: e.target.checked })}
+          disabled={!policyLoaded}
           className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
         />
         <div className="flex-1 text-xs">
@@ -66,7 +83,8 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
         <input
           type="checkbox"
           checked={policy.allow_window_inspection}
-          onChange={(e) => void onUpdatePolicy({ allow_window_inspection: e.target.checked })}
+          onChange={(e) => applyPatch({ allow_window_inspection: e.target.checked })}
+          disabled={!policyLoaded}
           className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
         />
         <div className="flex-1 text-xs">
@@ -84,7 +102,8 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
         <input
           type="checkbox"
           checked={policy.allow_agent_observation}
-          onChange={(e) => void onUpdatePolicy({ allow_agent_observation: e.target.checked })}
+          onChange={(e) => applyPatch({ allow_agent_observation: e.target.checked })}
+          disabled={!policyLoaded}
           className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
         />
         <div className="flex-1 text-xs">
@@ -102,7 +121,8 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
         <input
           type="checkbox"
           checked={policy.allow_screen_capture}
-          onChange={(e) => void onUpdatePolicy({ allow_screen_capture: e.target.checked })}
+          onChange={(e) => applyPatch({ allow_screen_capture: e.target.checked })}
+          disabled={!policyLoaded}
           className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
         />
         <div className="flex-1 text-xs">
@@ -119,7 +139,8 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
         <input
           type="checkbox"
           checked={policy.allow_bridge_actuation ?? false}
-          onChange={(e) => void onUpdatePolicy({ allow_bridge_actuation: e.target.checked })}
+          onChange={(e) => applyPatch({ allow_bridge_actuation: e.target.checked })}
+          disabled={!policyLoaded}
           className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
         />
         <div className="flex-1 text-xs">
@@ -138,7 +159,8 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
         <input
           type="checkbox"
           checked={policy.local_only_mode}
-          onChange={(e) => void onUpdatePolicy({ local_only_mode: e.target.checked })}
+          onChange={(e) => applyPatch({ local_only_mode: e.target.checked })}
+          disabled={!policyLoaded}
           className="mt-0.5 rounded border-gray-700 bg-[#10111a] text-violet-500"
         />
         <div className="flex-1 text-xs">

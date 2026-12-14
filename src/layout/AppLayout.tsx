@@ -29,7 +29,15 @@ const ViewLoadingFallback: React.FC = () => (
 export const AppLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>('chat');
   const [splitView, setSplitView] = useState<boolean>(true);
-  const { currentExecution, status, isExecuting, pauseExecution, resumeExecution, cancelExecution } = useExecutionStore();
+  const {
+    currentExecution,
+    status,
+    isExecuting,
+    error: executionError,
+    pauseExecution,
+    resumeExecution,
+    cancelExecution,
+  } = useExecutionStore();
   const approvalOpen = useChatStore((s) => s.approvalDialog?.isOpen ?? false);
   const { status: onboardingStatus } = useOnboardingStore();
   useEffect(() => {
@@ -145,6 +153,18 @@ export const AppLayout: React.FC = () => {
               </div>
             )}
           </div>
+
+          {/* Execution control failures must be visible: a refused pause,
+              resume, cancel or approval used to fail silently. */}
+          {executionError && (
+            <div
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/15 border border-rose-500/40 text-[11px] text-rose-300 max-w-md truncate"
+              title={executionError}
+            >
+              <AlertCircle className="w-3 h-3 shrink-0" />
+              <span className="truncate">{executionError}</span>
+            </div>
+          )}
 
           {/* View Toggles */}
           <div className="flex items-center gap-2">

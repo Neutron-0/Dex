@@ -32,6 +32,9 @@ const defaultProfile: PersonalizationProfile = {
   updated_at_utc: new Date().toISOString(),
 };
 
+// Last profile the backend confirmed (rollback target).
+let confirmedProfile: PersonalizationProfile = { ...defaultProfile };
+
 export const usePersonalizationStore = create<PersonalizationStoreState>((set, get) => ({
   profile: defaultProfile,
   isLoading: false,
@@ -41,6 +44,7 @@ export const usePersonalizationStore = create<PersonalizationStoreState>((set, g
     try {
       set({ isLoading: true });
       const profile = await safeInvoke<PersonalizationProfile>('get_personalization_profile');
+      confirmedProfile = profile;
       set({ profile, isLoading: false, error: null });
     } catch (err: unknown) {
       set({ error: String(err), isLoading: false });
@@ -48,37 +52,45 @@ export const usePersonalizationStore = create<PersonalizationStoreState>((set, g
   },
 
   updateProfile: async (partial: Partial<PersonalizationProfile>) => {
+    const updated = { ...get().profile, ...partial };
+    set({ profile: updated, error: null });
     try {
-      const updated = { ...get().profile, ...partial };
-      set({ profile: updated });
       await safeInvoke('update_personalization_profile', { profile: updated });
+      confirmedProfile = updated;
     } catch (err: unknown) {
-      set({ error: String(err) });
+      // Roll back to the last confirmed profile: the backend rejected the
+      // change, so showing it as applied would misrepresent the state.
+      set({ profile: confirmedProfile, error: String(err) });
+      throw err;
     }
   },
 
   setAppMapping: async (processName: string, devCaseMode: string) => {
+    const current = get().profile;
+    const filtered = current.app_mappings.filter((m) => m.process_name !== processName);
+    filtered.push({ process_name: processName, dev_case_mode: devCaseMode });
+    const updated = { ...current, app_mappings: filtered };
+    set({ profile: updated, error: null });
     try {
-      const current = get().profile;
-      const filtered = current.app_mappings.filter((m) => m.process_name !== processName);
-      filtered.push({ process_name: processName, dev_case_mode: devCaseMode });
-      const updated = { ...current, app_mappings: filtered };
-      set({ profile: updated });
       await safeInvoke('set_app_style_mapping', { processName, devCaseMode });
+      confirmedProfile = updated;
     } catch (err: unknown) {
-      set({ error: String(err) });
+      set({ profile: confirmedProfile, error: String(err) });
+      throw err;
     }
   },
 
   removeAppMapping: async (processName: string) => {
+    const current = get().profile;
+    const filtered = current.app_mappings.filter((m) => m.process_name !== processName);
+    const updated = { ...current, app_mappings: filtered };
+    set({ profile: updated, error: null });
     try {
-      const current = get().profile;
-      const filtered = current.app_mappings.filter((m) => m.process_name !== processName);
-      const updated = { ...current, app_mappings: filtered };
-      set({ profile: updated });
       await safeInvoke('update_personalization_profile', { profile: updated });
+      confirmedProfile = updated;
     } catch (err: unknown) {
-      set({ error: String(err) });
+      set({ profile: confirmedProfile, error: String(err) });
+      throw err;
     }
   },
 }));

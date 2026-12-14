@@ -80,6 +80,9 @@ export const SystemHealthSection: React.FC = () => {
     try {
       setReport(await tauriService.runPreflight());
     } catch (err) {
+      // Drop the previous report: a failed recheck left the stale "Ready"
+      // summary on screen as if it were current.
+      setReport(null);
       setUpdateError(String(err));
     } finally {
       setLoading(false);
@@ -177,7 +180,12 @@ export const SystemHealthSection: React.FC = () => {
           </div>
         </div>
         <button
-          onClick={() => void tauriService.openLogDirectory()}
+          onClick={() => {
+            // Surface the failure instead of letting the rejection escape.
+            void tauriService.openLogDirectory().catch((err: unknown) => {
+              setUpdateError(`Could not open the log folder: ${String(err)}`);
+            });
+          }}
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1c1d2e] hover:bg-[#24263a] border border-[#2d2f47] text-[11px] text-gray-300 shrink-0"
         >
           <FolderOpen className="w-3.5 h-3.5" />
