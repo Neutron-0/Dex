@@ -100,6 +100,22 @@ impl Executor {
                         snap.step_number
                     ));
                 }
+                // The tool's own approval declaration is authoritative too.
+                // The stored flag is a planner claim: a forged or stale plan
+                // can carry `requires_approval: false` for a tool that
+                // declares its effect approval-gated (desktop input, browser
+                // actuation, file writes). Re-check the declaration at
+                // dispatch time so only a real user decision can unlock it.
+                let tool_requires_approval = tools
+                    .get(&tool_id)
+                    .map(|t| t.requires_approval(&args))
+                    .unwrap_or(false);
+                if tool_requires_approval && snap.approved_at_ms.is_none() {
+                    return Err(format!(
+                        "Refusing to execute step {}: tool '{tool_id}' requires approval but no approval record exists",
+                        snap.step_number
+                    ));
+                }
             }
         }
 

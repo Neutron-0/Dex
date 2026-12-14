@@ -87,3 +87,39 @@ async fn test_tool_registry_file_operations() {
 
     assert!(completed, "Filesystem listing execution did not complete in time");
 }
+
+#[tokio::test]
+async fn executor_refuses_approval_gated_tool_without_an_approval_record() {
+    use dex_lib::engine::executor::Executor;
+    use dex_lib::engine::{Execution, ExecutionStep, StepStatus};
+    use dex_lib::tools::create_default_tool_registry;
+
+    let registry = create_default_tool_registry();
+    let (tx, _rx) = tokio::sync::broadcast::channel::<ExecutionEvent>(64);
+
+    let mut exec = Execution::new("exec-forged".to_string(), "type text".to_string());
+    // A forged/stale plan: the step claims no approval is required, but the
+    // tool itself declares its effect approval-gated (desktop input).
+    let step = ExecutionStep::new(
+        "step-1".to_string(),
+        1,
+        1,
+        "type into the foreground window".to_string(),
+        String::new(),
+        Some("type_text".to_string()),
+        Some(serde_json::json!({ "text": "hello" })),
+        false,
+    );
+    assert_eq!(step.status, StepStatus::Pending);
+    exec.steps.push(step);
+
+    let executor = Executor::new();
+    let err = executor
+        .execute_step(&mut exec, 0, &registry, &tx)
+        .await
+        .expect_err("an approval-gated tool must not run without an approval record");
+    assert!(
+        err.to_lowercase().contains("approval"),
+        "unexpected error: {err}"
+    );
+}

@@ -110,6 +110,18 @@ impl Planner {
                             );
                             return None;
                         }
+                        // A hallucinated tool name would otherwise park the
+                        // user for an approval and then fail with
+                        // "Tool not found". Drop it at plan time instead.
+                        if let Some(name) = s.tool_name.as_deref() {
+                            if tools.get(name).is_none() {
+                                log::warn!(
+                                    target: "planner",
+                                    "dropping step with unknown tool '{name}'"
+                                );
+                                return None;
+                            }
+                        }
                         Some(ExecutionStep::new(
                             uuid::Uuid::new_v4().to_string(),
                             idx + 1,
