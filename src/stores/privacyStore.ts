@@ -54,6 +54,9 @@ const defaultFlags: FeatureFlags = {
 // snapshot taken before the failed update: with overlapping updates the
 // stale snapshot would erase a newer, successfully applied change.
 let confirmedPolicy: PrivacyPolicy = { ...defaultPolicy };
+// Monotonic fetch sequence: a slow earlier fetch must not overwrite the
+// confirmed snapshot (or the loaded flag) of a newer one.
+let fetchPolicySeq = 0;
 
 export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
   policy: defaultPolicy,
@@ -64,13 +67,16 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
   error: null,
 
   fetchPolicy: async () => {
+    const mySeq = ++fetchPolicySeq;
     try {
       set({ isLoading: true });
       const policy = await safeInvoke<PrivacyPolicy>('get_privacy_policy');
+      if (mySeq !== fetchPolicySeq) return;
       confirmedPolicy = policy;
       set({ policy, policyLoaded: true, isLoading: false, error: null });
       void get().fetchCapabilities();
     } catch (err: unknown) {
+      if (mySeq !== fetchPolicySeq) return;
       set({ error: String(err), isLoading: false, policyLoaded: false });
     }
   },
@@ -88,13 +94,18 @@ export const usePrivacyStore = create<PrivacyStoreState>((set, get) => ({
     set({ policy: updated });
     try {
       await safeInvoke('update_privacy_policy', { policy: updated });
-      confirmedPolicy = updated;
+      if (get().policy === updated) {
+        confirmedPolicy = updated;
+      }
       set({ error: null });
       void get().fetchCapabilities();
     } catch (err: unknown) {
-      // Roll back to the last *confirmed* policy: restoring the snapshot
-      // taken before this update would erase a newer successful change.
-      set({ policy: confirmedPolicy, error: String(err) });
+      // Roll back to the last *confirmed* policy only if this update is
+      // still displayed; an older failure must not erase a newer change.
+      if (get().policy === updated) {
+        set({ policy: confirmedPolicy });
+      }
+      set({ error: String(err) });
       throw err;
     }
   },

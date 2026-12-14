@@ -4,10 +4,15 @@ import { create } from 'zustand';
 import { Execution, ExecutionEvent, ExecutionPlan, ExecutionStatus, ExecutionStep, StepStatus } from '../types/execution';
 import { tauriService, isTauri } from '../services/tauri';
 import { useGraphStore } from './graphStore';
+import { useChatStore } from './chatStore';
 
 // In-flight approval resolutions, keyed by execution:step, to make
 // double-clicks on Authorize/Reject idempotent.
 const approvalInFlight = new Set<string>();
+
+// Monotonic load sequence: a load issued earlier must never overwrite the
+// result of a load (or a live run) that started after it.
+let loadExecutionSeq = 0;
 
 interface ExecutionStoreState {
   currentExecution: Execution | null;
@@ -126,7 +131,37 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
     } catch (e: unknown) {
       // Record the refusal (e.g. backend single-actuator guard: another run
       // is active) so error surfaces can show it, not only the caller.
-      set({ status: 'failed', isExecuting: false, error: String(e) });
+      // But if ExecutionStarted already arrived, the backend run is live:
+      // reconcile against it instead of marking failed locally (which
+      // hid the controls and let the UI start a competing run).
+      const arrived = get().currentExecution;
+      let reconciled = false;
+      if (arrived) {
+        try {
+          const latest = await tauriService.getExecution(arrived.id);
+          if (
+            latest &&
+            (latest.status === 'received' ||
+              latest.status === 'planning' ||
+              latest.status === 'executing' ||
+              latest.status === 'waiting_approval' ||
+              latest.status === 'paused')
+          ) {
+            set({
+              currentExecution: latest,
+              status: latest.status,
+              isExecuting: true,
+              error: String(e),
+            });
+            reconciled = true;
+          }
+        } catch {
+          // Fall through to the failed marking below.
+        }
+      }
+      if (!reconciled) {
+        set({ status: 'failed', isExecuting: false, error: String(e) });
+      }
       throw e;
     }
   },
@@ -199,7 +234,10 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
     // Never hijack a live run: replacing `currentExecution` with a past
     // execution disconnects the live controls (pause/resume/cancel) and
     // makes later live events match nothing. The backend keeps running
-    // either way, so the UI would silently lose track of it.
+    // either way, so the UI would silently lose track of it. The guard is
+    // re-checked after the await (a run may start, or a second History open
+    // may supersede this one, while the fetch is in flight).
+    const mySeq = ++loadExecutionSeq;
     const live = get().currentExecution;
     if (get().isExecuting && live && live.id !== executionId) {
       throw new Error(
@@ -207,25 +245,59 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
       );
     }
     const exec = await tauriService.getExecution(executionId);
-    if (exec) {
-      set({
-        currentExecution: exec,
-        status: exec.status,
-        activeStepId: exec.active_step_id || null,
-        error: null,
-        // Waiting/paused runs are still in flight from the user's point of
-        // view (approvable/resumable); treating them as idle would let the
-        // UI start a competing run (backend refuses, but confusingly).
-        isExecuting:
-          exec.status === 'executing' ||
-          exec.status === 'planning' ||
-          exec.status === 'waiting_approval' ||
-          exec.status === 'paused',
-      });
-      // History replay receives no PlanCreated event — rebuild the graph
-      // from the loaded steps so the Graph tab shows THIS execution, not
-      // whatever the previous run left behind.
-      useGraphStore.getState().setGraphFromSteps(exec.goal, exec.steps ?? []);
+    if (mySeq !== loadExecutionSeq) {
+      // A newer load superseded this one; its result wins.
+      return;
+    }
+    const nowLive = get().currentExecution;
+    if (get().isExecuting && nowLive && nowLive.id !== executionId) {
+      throw new Error(
+        'Cannot open a past execution while another run is active — cancel or finish the current run first.'
+      );
+    }
+    if (!exec) {
+      // Summaries can outlive the in-memory runtime record (e.g. after a
+      // restart). Silently resolving here navigated History to a stale
+      // graph as if the entry had opened.
+      throw new Error('Execution record no longer available (it may have been cleared or the app restarted).');
+    }
+    set({
+      currentExecution: exec,
+      status: exec.status,
+      activeStepId: exec.active_step_id || null,
+      error: null,
+      // Waiting/paused runs are still in flight from the user's point of
+      // view (approvable/resumable); treating them as idle would let the
+      // UI start a competing run (backend refuses, but confusingly).
+      isExecuting:
+        exec.status === 'executing' ||
+        exec.status === 'planning' ||
+        exec.status === 'waiting_approval' ||
+        exec.status === 'paused',
+    });
+    // History replay receives no PlanCreated event — rebuild the graph
+    // from the loaded steps so the Graph tab shows THIS execution, not
+    // whatever the previous run left behind.
+    useGraphStore.getState().setGraphFromSteps(exec.goal, exec.steps ?? [], exec.id);
+    // A run loaded mid-approval must still be approvable: rebuild the
+    // dialog from its pending step instead of parking it with no UI path.
+    if (exec.status === 'waiting_approval') {
+      const steps = exec.steps ?? [];
+      const pendingStep =
+        steps.find((s) => s.id === exec.active_step_id && s.status === 'waiting_approval') ??
+        steps.find((s) => s.status === 'waiting_approval');
+      if (pendingStep) {
+        useChatStore.getState().setApprovalDialog({
+          isOpen: true,
+          executionId: exec.id,
+          stepId: pendingStep.id,
+          toolName: pendingStep.tool_name || 'step',
+          description: pendingStep.intent || '',
+          argsJson: pendingStep.tool_arguments
+            ? JSON.stringify(pendingStep.tool_arguments, null, 2)
+            : '',
+        });
+      }
     }
   },
 
@@ -514,17 +586,58 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
 
       case 'ExecutionCancelled':
         if (current && current.id !== payload.execution_id) break;
-        set({ status: 'cancelled', isExecuting: false, activeStepId: null });
+        set({
+          status: 'cancelled',
+          isExecuting: false,
+          activeStepId: null,
+          ...(current && current.id === payload.execution_id
+            ? {
+                currentExecution: {
+                  ...current,
+                  status: 'cancelled' as ExecutionStatus,
+                  active_step_id: null,
+                  updated_at_ms: payload.timestamp_ms,
+                  steps: current.steps.map((s) =>
+                    s.status === 'pending' || s.status === 'executing'
+                      ? { ...s, status: 'cancelled' as StepStatus }
+                      : s
+                  ),
+                },
+              }
+            : {}),
+        });
         break;
 
       case 'ExecutionPaused':
         if (current && current.id !== payload.execution_id) break;
-        set({ status: 'paused' });
+        set({
+          status: 'paused',
+          ...(current && current.id === payload.execution_id
+            ? {
+                currentExecution: {
+                  ...current,
+                  status: 'paused' as ExecutionStatus,
+                  updated_at_ms: payload.timestamp_ms,
+                },
+              }
+            : {}),
+        });
         break;
 
       case 'ExecutionResumed':
         if (current && current.id !== payload.execution_id) break;
-        set({ status: 'executing' });
+        set({
+          status: 'executing',
+          ...(current && current.id === payload.execution_id
+            ? {
+                currentExecution: {
+                  ...current,
+                  status: 'executing' as ExecutionStatus,
+                  updated_at_ms: payload.timestamp_ms,
+                },
+              }
+            : {}),
+        });
         break;
     }
   },

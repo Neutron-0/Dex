@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useSkillsStore } from '../../stores/skillsStore';
 import {
   Zap,
@@ -41,6 +41,15 @@ export const SkillsView: React.FC = () => {
   const [inspectingSkillId, setInspectingSkillId] = useState<string | null>(null);
   const [inspectError, setInspectError] = useState<string | null>(null);
 
+  // Tracked success-dismiss timer: cleared on unmount/re-run so it cannot
+  // fire after the modal was manually closed or the view unmounted.
+  const successTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current !== null) window.clearTimeout(successTimerRef.current);
+    };
+  }, []);
+
   useEffect(() => {
     void fetchSkills();
   }, [fetchSkills]);
@@ -76,7 +85,9 @@ export const SkillsView: React.FC = () => {
       setEngineeringStatus('Executing test run & auto-debugging in sandbox...');
       const learned = await selfEngineerSkill(intentInput.trim(), instructionInput.trim());
       setEngineeringStatus(`Success! New skill "${learned.name}" has been engineered and tested.`);
-      setTimeout(() => {
+      if (successTimerRef.current !== null) window.clearTimeout(successTimerRef.current);
+      successTimerRef.current = window.setTimeout(() => {
+        successTimerRef.current = null;
         setIsEngineering(false);
         setIsTeachingOpen(false);
         setIntentInput('');
@@ -146,9 +157,11 @@ export const SkillsView: React.FC = () => {
       )}
       {/* Stats Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
-        <div
+        <button
+          type="button"
+          aria-pressed={categoryFilter === 'all'}
           onClick={() => setCategoryFilter('all')}
-          className={`p-4 rounded-xl border cursor-pointer transition-all ${
+          className={`p-4 rounded-xl border cursor-pointer transition-all text-left ${
             categoryFilter === 'all' ? 'bg-[#18192b] border-violet-500/50 shadow-md' : 'bg-[#141522] border-[#202235]'
           } flex items-center gap-3`}
         >
@@ -159,11 +172,13 @@ export const SkillsView: React.FC = () => {
             <div className="text-xl font-bold text-gray-100">{skills.length}</div>
             <div className="text-[11px] text-gray-400">All Registered</div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
+          aria-pressed={categoryFilter === 'system'}
           onClick={() => setCategoryFilter('system')}
-          className={`p-4 rounded-xl border cursor-pointer transition-all ${
+          className={`p-4 rounded-xl border cursor-pointer transition-all text-left ${
             categoryFilter === 'system' ? 'bg-[#18192b] border-amber-500/50 shadow-md' : 'bg-[#141522] border-[#202235]'
           } flex items-center gap-3`}
         >
@@ -174,11 +189,13 @@ export const SkillsView: React.FC = () => {
             <div className="text-xl font-bold text-gray-100">{systemCount}</div>
             <div className="text-[11px] text-gray-400">Automation Catalog</div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
+          aria-pressed={categoryFilter === 'preset'}
           onClick={() => setCategoryFilter('preset')}
-          className={`p-4 rounded-xl border cursor-pointer transition-all ${
+          className={`p-4 rounded-xl border cursor-pointer transition-all text-left ${
             categoryFilter === 'preset' ? 'bg-[#18192b] border-cyan-500/50 shadow-md' : 'bg-[#141522] border-[#202235]'
           } flex items-center gap-3`}
         >
@@ -189,11 +206,13 @@ export const SkillsView: React.FC = () => {
             <div className="text-xl font-bold text-gray-100">{presetCount}</div>
             <div className="text-[11px] text-gray-400">Windows Presets</div>
           </div>
-        </div>
+        </button>
 
-        <div
+        <button
+          type="button"
+          aria-pressed={categoryFilter === 'self_engineered'}
           onClick={() => setCategoryFilter('self_engineered')}
-          className={`p-4 rounded-xl border cursor-pointer transition-all ${
+          className={`p-4 rounded-xl border cursor-pointer transition-all text-left ${
             categoryFilter === 'self_engineered' ? 'bg-[#18192b] border-pink-500/50 shadow-md' : 'bg-[#141522] border-[#202235]'
           } flex items-center gap-3`}
         >
@@ -204,7 +223,7 @@ export const SkillsView: React.FC = () => {
             <div className="text-xl font-bold text-gray-100">{selfEngineeredCount}</div>
             <div className="text-[11px] text-gray-400">Self-Engineered</div>
           </div>
-        </div>
+        </button>
       </div>
 
       {/* Execution Feedback Notification */}
@@ -296,7 +315,7 @@ export const SkillsView: React.FC = () => {
 
                 <button
                   onClick={() => handleRunSkill(skill.id)}
-                  disabled={activeRunningId === skill.id}
+                  disabled={activeRunningId !== null}
                   className="px-3 py-1 rounded-lg bg-violet-600 hover:bg-violet-500 text-white text-[11px] font-medium shadow-md shadow-violet-600/20 flex items-center gap-1 transition-colors disabled:opacity-50"
                 >
                   <Play className={`w-3 h-3 ${activeRunningId === skill.id ? 'animate-spin' : ''}`} />
@@ -336,6 +355,7 @@ export const SkillsView: React.FC = () => {
                 </label>
                 <input
                   type="text"
+                  maxLength={500}
                   value={intentInput}
                   onChange={(e) => setIntentInput(e.target.value)}
                   placeholder="e.g. Lock PC, Open VS Code Workspace, Turn on Night Light..."
@@ -350,6 +370,7 @@ export const SkillsView: React.FC = () => {
                   Instruction / Context (How should it be done?)
                 </label>
                 <textarea
+                  maxLength={8000}
                   value={instructionInput}
                   onChange={(e) => setInstructionInput(e.target.value)}
                   placeholder="e.g. It's Windows+L, or call rundll32.exe user32.dll,LockWorkStation, or set registry key..."

@@ -26,6 +26,9 @@ interface SkillsStoreState {
   clearLastResult: () => void;
 }
 
+// Monotonic fetch sequence: stale list responses must not overwrite newer.
+let fetchSkillsSeq = 0;
+
 export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
   skills: [],
   loading: false,
@@ -36,16 +39,24 @@ export const useSkillsStore = create<SkillsStoreState>((set, get) => ({
   selectedSkillId: null,
 
   fetchSkills: async () => {
+    const mySeq = ++fetchSkillsSeq;
     try {
       set({ loading: true, error: null });
       const list = await safeInvoke<SkillDefinition[]>('list_skills');
+      if (mySeq !== fetchSkillsSeq) return;
       set({ skills: list || [], loading: false });
     } catch (err: unknown) {
+      if (mySeq !== fetchSkillsSeq) return;
       set({ error: String(err), loading: false });
     }
   },
 
   executeSkill: async (id: string, extraArgs?: string) => {
+    // Single-flight: two concurrent runs corrupted the running indicator
+    // (the first finisher cleared the second's state and result).
+    if (get().activeRunningId) {
+      throw new Error(`Skill '${get().activeRunningId}' is still running`);
+    }
     try {
       set({ activeRunningId: id, error: null });
       const res = await safeInvoke<SkillExecutionResult>('execute_skill', {

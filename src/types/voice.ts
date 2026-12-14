@@ -1,10 +1,13 @@
 //! Voice Type Definitions for Frontend Projections
 
-export type DictationMode = 'push_to_talk' | 'toggle';
+// Mirrors Rust `DictationMode` (voice/events.rs), incl. `continuous`
+// (also accepted as "hands_free" by start_dictation/start_assistant).
+export type DictationMode = 'push_to_talk' | 'toggle' | 'continuous';
 
 export type VoiceSessionType = 'dictation' | 'assistant';
 
-export type DevCaseMode = 'normal' | 'camel_case' | 'snake_case' | 'kebab_case' | 'pascal_case';
+// Mirrors Rust `DevCaseMode` (voice/profile.rs), incl. `auto`.
+export type DevCaseMode = 'normal' | 'camel_case' | 'snake_case' | 'kebab_case' | 'pascal_case' | 'auto';
 
 export interface LanguageProfile {
   spoken_punctuation: boolean;

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { useOnboardingStore } from '../../stores/onboardingStore';
 import { usePrivacyStore } from '../../stores/privacyStore';
 import { tauriService } from '../../services/tauri';
@@ -52,13 +52,32 @@ export const OnboardingWizard: React.FC = () => {
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+  // Fields the user has touched: the initial settings load must not
+  // overwrite their edits when it resolves late.
+  const dirtyRef = useRef({ apiKey: false, model: false, provider: false });
+  // Connection-test sequence: edits/provider changes invalidate in-flight
+  // results (a green banner for the previous key/model is a false claim).
+  const testSeqRef = useRef(0);
+  const invalidateTest = () => {
+    testSeqRef.current += 1;
+    setTestingKey(false);
+    setTestResult(null);
+  };
 
   useEffect(() => {
     if (currentStep !== 6) return;
+    let cancelled = false;
     tauriService
       .runPreflight()
-      .then(setPreflight)
-      .catch(() => setPreflight(null));
+      .then((report) => {
+        if (!cancelled) setPreflight(report);
+      })
+      .catch(() => {
+        if (!cancelled) setPreflight(null);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [currentStep]);
 
   useEffect(() => {
@@ -68,9 +87,9 @@ export const OnboardingWizard: React.FC = () => {
       .getAppSettings()
       .then((s) => {
         if (s) {
-          if (s.api_key) setApiKey(s.api_key);
-          if (s.model) setModelName(s.model);
-          if (s.provider) setSelectedProvider(s.provider);
+          if (s.api_key && !dirtyRef.current.apiKey) setApiKey(s.api_key);
+          if (s.model && !dirtyRef.current.model) setModelName(s.model);
+          if (s.provider && !dirtyRef.current.provider) setSelectedProvider(s.provider);
         }
       })
       // Never leave an unhandled rejection: a failed load must not crash
@@ -81,14 +100,17 @@ export const OnboardingWizard: React.FC = () => {
   }, [fetchReport, fetchPolicy, setSelectedProvider]);
 
   const handleSelectProvider = (provId: string) => {
+    dirtyRef.current.provider = true;
     setSelectedProvider(provId);
     if (DEFAULT_MODELS[provId]) {
+      dirtyRef.current.model = true;
       setModelName(DEFAULT_MODELS[provId]);
     }
-    setTestResult(null);
+    invalidateTest();
   };
 
   const handleTestKey = async () => {
+    const seq = ++testSeqRef.current;
     setTestingKey(true);
     setTestResult(null);
     try {
@@ -113,11 +135,15 @@ export const OnboardingWizard: React.FC = () => {
           voice_hotkey: 'Ctrl+Shift+V',
         },
       });
+      if (seq !== testSeqRef.current) return;
       setTestResult({ success: true, message: res || 'API Key is valid and working!' });
     } catch (err: unknown) {
+      if (seq !== testSeqRef.current) return;
       setTestResult({ success: false, message: String(err) });
     } finally {
-      setTestingKey(false);
+      if (seq === testSeqRef.current) {
+        setTestingKey(false);
+      }
     }
   };
 
@@ -269,13 +295,20 @@ export const OnboardingWizard: React.FC = () => {
                 </p>
               </div>
 
-              <div className="space-y-2.5">
+              {!policyLoaded && (
+                <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+                  Privacy permissions are still loading — the toggles unlock once they arrive. If loading failed, use Retry on the banner above (the wizard keeps the last known defaults meanwhile).
+                </p>
+              )}
+              <div className="space-y-2.5" inert={!policyLoaded}>
                 <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] cursor-pointer hover:border-[#353852] transition-colors">
                   <input
                     type="checkbox"
                     checked={policy.allow_audio_capture}
                     onChange={(e) => {
-                      void updatePolicy({ allow_audio_capture: e.target.checked }).catch(() => undefined);
+                      void updatePolicy({ allow_audio_capture: e.target.checked }).catch((err: unknown) =>
+                        setSaveError(`Privacy setting not saved: ${String(err)}`)
+                      );
                     }}
                     className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
                   />
@@ -295,7 +328,7 @@ export const OnboardingWizard: React.FC = () => {
                     type="checkbox"
                     checked={policy.allow_window_inspection}
                     onChange={(e) => {
-                      void updatePolicy({ allow_window_inspection: e.target.checked }).catch(() => undefined);
+                      void updatePolicy({ allow_window_inspection: e.target.checked }).catch((err: unknown) => setSaveError(`Privacy setting not saved: ${String(err)}`));
                     }}
                     className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
                   />
@@ -315,7 +348,7 @@ export const OnboardingWizard: React.FC = () => {
                     type="checkbox"
                     checked={policy.allow_agent_observation}
                     onChange={(e) => {
-                      void updatePolicy({ allow_agent_observation: e.target.checked }).catch(() => undefined);
+                      void updatePolicy({ allow_agent_observation: e.target.checked }).catch((err: unknown) => setSaveError(`Privacy setting not saved: ${String(err)}`));
                     }}
                     className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
                   />
@@ -335,7 +368,7 @@ export const OnboardingWizard: React.FC = () => {
                     type="checkbox"
                     checked={policy.allow_screen_capture}
                     onChange={(e) => {
-                      void updatePolicy({ allow_screen_capture: e.target.checked }).catch(() => undefined);
+                      void updatePolicy({ allow_screen_capture: e.target.checked }).catch((err: unknown) => setSaveError(`Privacy setting not saved: ${String(err)}`));
                     }}
                     className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
                   />
@@ -367,10 +400,12 @@ export const OnboardingWizard: React.FC = () => {
 
               <div className="space-y-2.5 max-h-56 overflow-y-auto pr-1">
                 {report?.providers.map((prov) => (
-                  <div
+                  <button
+                    type="button"
                     key={prov.id}
+                    aria-pressed={selectedProvider === prov.id}
                     onClick={() => handleSelectProvider(prov.id)}
-                    className={`p-3.5 rounded-2xl border cursor-pointer transition-colors ${
+                    className={`w-full text-left p-3.5 rounded-2xl border cursor-pointer transition-colors ${
                       selectedProvider === prov.id
                         ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
                         : 'bg-[#171827] border-[#26283d] text-gray-300 hover:border-[#353852]'
@@ -386,7 +421,7 @@ export const OnboardingWizard: React.FC = () => {
                     <p className="text-[11px] text-gray-400 mt-1">
                       Models: {prov.models.join(', ')}
                     </p>
-                  </div>
+                  </button>
                 ))}
               </div>
 
@@ -407,7 +442,11 @@ export const OnboardingWizard: React.FC = () => {
                       <input
                         type="text"
                         value={modelName}
-                        onChange={(e) => setModelName(e.target.value)}
+                        onChange={(e) => {
+                          dirtyRef.current.model = true;
+                          setModelName(e.target.value);
+                          invalidateTest();
+                        }}
                         placeholder="e.g. grok-2 or llama-3.3-70b"
                         className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
                       />
@@ -417,7 +456,11 @@ export const OnboardingWizard: React.FC = () => {
                       <input
                         type="password"
                         value={apiKey}
-                        onChange={(e) => setApiKey(e.target.value)}
+                        onChange={(e) => {
+                          dirtyRef.current.apiKey = true;
+                          setApiKey(e.target.value);
+                          invalidateTest();
+                        }}
                         placeholder="Paste API key here..."
                         className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
                       />

@@ -1,6 +1,6 @@
 // Settings, Model Provider & Privacy Gate View
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { Settings, Save, Check } from 'lucide-react';
 import { tauriService } from '../../services/tauri';
 import { useVoiceStore } from '../../stores/voiceStore';
@@ -41,6 +41,13 @@ export const SettingsView: React.FC = () => {
   // provider, model and autonomy choices.
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const savedTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+    };
+  }, []);
 
   const {
     dictionary,
@@ -111,7 +118,13 @@ export const SettingsView: React.FC = () => {
       setEgressNotice(null);
     }
     setSaved(true);
-    setTimeout(() => setSaved(false), 2500);
+    // Tracked timer: rapid re-saves must not let an earlier timer clear
+    // the indicator early, and unmount must not set state afterwards.
+    if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
+    savedTimerRef.current = window.setTimeout(() => {
+      savedTimerRef.current = null;
+      setSaved(false);
+    }, 2500);
   };
 
   return (
@@ -143,17 +156,22 @@ export const SettingsView: React.FC = () => {
           onRemoveDictionaryTerm={removeDictionaryTerm}
         />
 
-        <ProviderSettingsSection settings={settings} setSettings={setSettings} />
+        {/* Inert until the authoritative settings load: edits made
+            against the local defaults would be discarded by the late
+            setSettings(load) (and could be saved over stored values). */}
+        <div inert={!loaded} className="space-y-6">
+          <ProviderSettingsSection settings={settings} setSettings={setSettings} />
 
-        <LayaSettingsSection
-          settings={settings}
-          onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
-        />
+          <LayaSettingsSection
+            settings={settings}
+            onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+          />
 
-        <AutonomySettingsSection
-          settings={settings}
-          onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
-        />
+          <AutonomySettingsSection
+            settings={settings}
+            onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
+          />
+        </div>
 
         <BridgeTokensSection />
 

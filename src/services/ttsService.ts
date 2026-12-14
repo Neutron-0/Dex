@@ -373,6 +373,12 @@ class TTSService {
     const voice = customVoice || this.currentVoice;
     const engine = customEngine || this.currentEngine;
     const rate = this.currentRate;
+    // An explicitly requested engine (voice audition preview) must not
+    // silently substitute another engine: previewing Piper/Windows that
+    // "succeeds" via cloud Edge misrepresents the selected voice, and a
+    // privacy-motivated local choice must never escape to the cloud.
+    // 'auto' keeps its documented fallback chain.
+    const strictEngine = customEngine !== undefined && engine !== 'auto';
 
     // Edge Neural runs in the frontend in both browser and Tauri contexts.
     // (Previously the Tauri path forced the robotic Windows SAPI voices even
@@ -380,6 +386,7 @@ class TTSService {
     if (engine === 'edge') {
       if (await this.tryEdgeSynth(cleanText, voice, rate, gen)) return true;
       if (!isCurrent()) return false;
+      if (strictEngine) return false;
       if (isTauri()) {
         // Privacy policy or network forbids Edge: fall back to local engines.
         return await this.speakNative(cleanText, voice, 'auto', rate, gen);
@@ -390,6 +397,7 @@ class TTSService {
     if (isTauri()) {
       const ok = await this.speakNative(cleanText, voice, engine, rate, gen);
       if (ok) return true;
+      if (strictEngine) return false;
       if (isCurrent()) {
         if (await this.tryEdgeSynth(cleanText, voice, rate, gen)) {
           return true;
@@ -401,6 +409,7 @@ class TTSService {
 
     // Browser preview: Edge neural when egress is allowed, else Web Speech.
     if (!(await this.tryEdgeSynth(cleanText, voice, rate, gen))) {
+      if (strictEngine) return false;
       return this.fallbackWebSpeech(cleanText, voice, gen);
     }
     return true;
@@ -598,6 +607,12 @@ class TTSService {
   }
 
   private startAmplitudeLoop(analyser: AnalyserNode) {
+    // Cancel any loop from a previous utterance: stacking loops leaked
+    // rAF callbacks that only stopped when they noticed isSpeaking=false.
+    if (this.animationFrameId) {
+      cancelAnimationFrame(this.animationFrameId);
+      this.animationFrameId = null;
+    }
     const dataArray = new Uint8Array(analyser.frequencyBinCount);
     const loop = () => {
       if (!this.isSpeaking) return;
@@ -638,6 +653,11 @@ class TTSService {
       // 1. Try matching by preferred name patterns (e.g. 'david', 'zira', 'hazel', etc.)
       let matchedVoice = voices.find((v) => {
         const nameLower = v.name.toLowerCase();
+        // Male profiles carry a bare 'male' pattern, which substring-
+        // matches "Fe**male**" voices; never select those for them.
+        if (profile.gender === 'male' && nameLower.includes('female')) {
+          return false;
+        }
         return profile.nameMatch.some((p) => nameLower.includes(p.toLowerCase()));
       });
 

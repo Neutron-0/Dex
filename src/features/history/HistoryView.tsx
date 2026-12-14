@@ -66,7 +66,9 @@ export const HistoryView: React.FC = () => {
     setRerunningId(item.id);
     setError(null);
     try {
-      await startExecution(item.goal);
+      // Preserve dry-run intent: replaying a preview entry must not
+      // silently become a live run.
+      await startExecution(item.goal, item.dry_run ?? false);
       window.dispatchEvent(new CustomEvent('dex:navigate-tab', { detail: 'chat' }));
       await refresh();
     } catch (e: unknown) {

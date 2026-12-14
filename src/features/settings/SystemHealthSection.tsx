@@ -25,6 +25,8 @@ import {
 import type { PreflightReport, PreflightStatus } from '../../types/onboarding';
 import { useExecutionStore } from '../../stores/executionStore';
 import { useChatStore } from '../../stores/chatStore';
+import { useTimelineStore } from '../../stores/timelineStore';
+import { useGraphStore } from '../../stores/graphStore';
 
 // After a backend data wipe, clear the in-memory projections immediately
 // (deleted runs must not stay on screen until restart). A running
@@ -43,6 +45,10 @@ function clearProjectionsAfterDelete(): boolean {
         },
       ],
     });
+    // Timeline and graph projections must die with the wipe too, or the
+    // next snapshot merge resurrects deleted activities on screen.
+    useTimelineStore.getState().clearLocal();
+    useGraphStore.setState({ nodes: [], edges: [], selectedNodeId: null });
   }
   return cleared;
 }

@@ -21,9 +21,16 @@ interface OnboardingStoreState {
   resetOnboarding: () => Promise<void>;
 }
 
+// Monotonic fetch sequence for status checks (retry vs initial race).
+let fetchStatusSeq = 0;
+
 export const useOnboardingStore = create<OnboardingStoreState>((set, get) => ({
   status: {
-    is_completed: true, // Default to completed until check confirms otherwise
+    // Optimistic default avoids flashing the wizard for returning users
+    // before the check resolves; a FAILED check leaves this in place but
+    // records `error`, which the layout surfaces with a retry (otherwise
+    // a first-run user with broken IPC would never see onboarding).
+    is_completed: true,
     current_step: 1,
     default_provider: 'local-offline',
   },
@@ -34,11 +41,14 @@ export const useOnboardingStore = create<OnboardingStoreState>((set, get) => ({
   error: null,
 
   fetchStatus: async () => {
+    const mySeq = ++fetchStatusSeq;
     try {
       set({ isLoading: true });
       const status = await safeInvoke<OnboardingStatus>('get_onboarding_status');
+      if (mySeq !== fetchStatusSeq) return;
       set({ status, currentStep: status.current_step, isLoading: false, error: null });
     } catch (err: unknown) {
+      if (mySeq !== fetchStatusSeq) return;
       set({ error: String(err), isLoading: false });
     }
   },

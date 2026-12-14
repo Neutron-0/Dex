@@ -91,6 +91,7 @@ export const MemoryView: React.FC = () => {
         <div className="flex items-center gap-2">
           <input
             type="text"
+            maxLength={256}
             placeholder="Key (e.g. project_root)"
             value={newKey}
             onChange={(e) => setNewKey(e.target.value)}
@@ -98,6 +99,7 @@ export const MemoryView: React.FC = () => {
           />
           <input
             type="text"
+            maxLength={10000}
             placeholder="Value / Fact"
             value={newValue}
             onChange={(e) => setNewValue(e.target.value)}

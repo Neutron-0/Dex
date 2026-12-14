@@ -62,6 +62,8 @@ let startInFlight = false;
 
 // Last language profile the backend confirmed (rollback target).
 let confirmedProfile: LanguageProfile = { ...defaultProfile };
+// Monotonic fetch sequence for fetchProfile.
+let fetchProfileSeq = 0;
 
 export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   state: 'idle',
@@ -166,13 +168,16 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
   },
 
   fetchProfile: async () => {
+    const mySeq = ++fetchProfileSeq;
     try {
       const profile = await safeInvoke<LanguageProfile>('get_language_profile');
+      if (mySeq !== fetchProfileSeq) return;
       if (profile) {
         confirmedProfile = profile;
         set({ profile, profileLoaded: true, error: null });
       }
     } catch (err: unknown) {
+      if (mySeq !== fetchProfileSeq) return;
       // The backend profile is unknown: the local defaults must not be
       // written back, or unrelated preferences (language, casing) reset.
       set({ error: String(err), profileLoaded: false });
@@ -190,11 +195,16 @@ export const useVoiceStore = create<VoiceStoreState>((set, get) => ({
     set({ profile: updated, error: null });
     try {
       await safeInvoke('update_language_profile', { profile: updated });
-      confirmedProfile = updated;
+      if (get().profile === updated) {
+        confirmedProfile = updated;
+      }
     } catch (err: unknown) {
-      // Roll back to the last confirmed profile, not the pre-update
-      // snapshot: an older failure must not erase a newer success.
-      set({ profile: confirmedProfile, error: String(err) });
+      // Roll back to the last confirmed profile only if this update is
+      // still displayed; an older failure must not erase a newer success.
+      if (get().profile === updated) {
+        set({ profile: confirmedProfile });
+      }
+      set({ error: String(err) });
       throw err;
     }
   },

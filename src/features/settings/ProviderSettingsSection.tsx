@@ -175,6 +175,15 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
   const validationSeqRef = useRef(0);
   const testSeqRef = useRef(0);
 
+  // Any credential/model/endpoint edit invalidates an in-flight or
+  // displayed connection-test result for the previous values.
+  const invalidateTest = useCallback(() => {
+    testSeqRef.current += 1;
+    setTesting(false);
+    setTestResult(null);
+    setLatencyMs(null);
+  }, []);
+
   const models = validation?.models ?? [];
   const discoveredIds = new Set(models.map((m) => m.id));
 
@@ -201,12 +210,14 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
       setValidation(result);
       setLatencyMs(result.latency_ms);
       if (result.status === 'authenticated' && result.models.length > 0) {
-        // Assign from the snapshot taken at request time, not whatever the
-        // user has since typed/selected.
-        const patch = preferredAssignments(result.models, current);
-        if (Object.keys(patch).length > 0) {
-          setSettings((prev) => ({ ...prev, ...patch }));
-        }
+        // Compute the patch against the *current* settings inside the
+        // updater: preferredAssignments only fills empty fields, so a
+        // model the user selected while validation was in flight must
+        // win over the request-time snapshot (which saw it empty).
+        setSettings((prev) => {
+          const patch = preferredAssignments(result.models, prev);
+          return Object.keys(patch).length > 0 ? { ...prev, ...patch } : prev;
+        });
       }
     } catch (e) {
       if (isStale()) return;
@@ -240,6 +251,23 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
       if (debounceTimer.current !== null) window.clearTimeout(debounceTimer.current);
     };
   }, []);
+
+  // If the parent replaces settings wholesale (initial load, wizard
+  // re-fetch), stale validation/test state from the previous provider
+  // must not survive under the new provider's fields.
+  const prevProviderRef = useRef(settings.provider);
+  useEffect(() => {
+    if (prevProviderRef.current !== settings.provider) {
+      prevProviderRef.current = settings.provider;
+      validationSeqRef.current += 1;
+      testSeqRef.current += 1;
+      setValidating(false);
+      setTesting(false);
+      setValidation(null);
+      setTestResult(null);
+      setLatencyMs(null);
+    }
+  }, [settings.provider]);
 
   const selectProvider = (newProvider: string) => {
     // Invalidate both in-flight operations: their responses describe the
@@ -307,7 +335,10 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         <p className="text-[10px] text-gray-400">{def.description}</p>
         <select
           value={value}
-          onChange={(e) => setSettings((prev) => ({ ...prev, [def.key]: e.target.value }))}
+          onChange={(e) => {
+            setSettings((prev) => ({ ...prev, [def.key]: e.target.value }));
+            invalidateTest();
+          }}
           className="w-full px-2.5 py-1.5 rounded-lg bg-[#12131f] border border-[#2b2d42] text-gray-200 font-mono text-xs focus:outline-none focus:border-violet-500"
         >
           <option value="">
@@ -390,9 +421,11 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
           <Key className="w-4 h-4 text-gray-500 absolute left-3.5 top-3" />
           <input
             type="password"
+            maxLength={512}
             value={settings.api_key}
             onChange={(e) => {
               setSettings((prev) => ({ ...prev, api_key: e.target.value }));
+              invalidateTest();
               // Key changed: previous validation no longer describes it,
               // and its in-flight response must not repopulate the banner.
               validationSeqRef.current += 1;
@@ -576,9 +609,11 @@ export const ProviderSettingsSection: React.FC<ProviderSettingsSectionProps> = (
         </div>
         <input
           type="text"
+          maxLength={2048}
           value={settings.base_url}
           onChange={(e) => {
             setSettings((prev) => ({ ...prev, base_url: e.target.value }));
+            invalidateTest();
             // Endpoint changed: any in-flight validation describes the
             // previous endpoint.
             validationSeqRef.current += 1;

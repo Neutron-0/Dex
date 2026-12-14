@@ -17,11 +17,22 @@ export const ApprovalModal: React.FC = () => {
     if (pending) return;
     setPending(true);
     setError(null);
+    const captured = approvalDialog;
     try {
       // The execution id is carried by the dialog: the decision must reach
       // the run that asked for it, not whichever run happens to be current.
-      await approveStep(approvalDialog.executionId, approvalDialog.stepId, approved);
-      setApprovalDialog(null);
+      await approveStep(captured.executionId, captured.stepId, approved);
+      // Close only if this dialog is still the open one: a newer request may
+      // have replaced it while the invoke was in flight, and nulling it
+      // would strand that execution with no visible decision path.
+      const current = useChatStore.getState().approvalDialog;
+      if (
+        current &&
+        current.executionId === captured.executionId &&
+        current.stepId === captured.stepId
+      ) {
+        setApprovalDialog(null);
+      }
     } catch (e: unknown) {
       // Keep the dialog open on failure so the user can retry — closing it
       // would strand the execution in WaitingApproval with no visible path.
@@ -33,13 +44,18 @@ export const ApprovalModal: React.FC = () => {
 
   return (
     <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
-      <div className="w-full max-w-md bg-[#13141f] border border-amber-500/40 rounded-2xl p-5 shadow-2xl space-y-4">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="approval-title"
+        className="w-full max-w-md bg-[#13141f] border border-amber-500/40 rounded-2xl p-5 shadow-2xl space-y-4"
+      >
         <div className="flex items-center gap-3">
           <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/30 text-amber-400">
             <ShieldAlert className="w-6 h-6" />
           </div>
           <div>
-            <h3 className="text-sm font-semibold text-gray-100">Permission Approval Required</h3>
+            <h3 id="approval-title" className="text-sm font-semibold text-gray-100">Permission Approval Required</h3>
             <p className="text-xs text-gray-400">Dex is requesting authorization to execute an action.</p>
           </div>
         </div>
@@ -61,6 +77,7 @@ export const ApprovalModal: React.FC = () => {
 
         <div className="flex items-center justify-end gap-2 pt-2">
           <button
+            autoFocus
             onClick={() => handleResolve(false)}
             disabled={pending}
             className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-gray-300 bg-[#202234] hover:bg-[#2b2e45] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"

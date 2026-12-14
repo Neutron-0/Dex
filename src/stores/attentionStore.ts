@@ -17,8 +17,9 @@ interface AttentionStoreState {
   handleDecision: (decision: AttentionDecision) => void;
 }
 
-// Monotonic fetch sequence: polling responses that land out of order must
-// not overwrite fresher snapshots (latest request wins).
+// Monotonic sequence shared by polls and mode writes: a poll that started
+// before a mode change must not land its older snapshot (mode +
+// confirmedMode) over the fresh write when it resolves late.
 let diagnosticsSeq = 0;
 
 // Last mode the backend confirmed. A failed write rolls back to this value
@@ -34,12 +35,20 @@ export const useAttentionStore = create<AttentionStoreState>((set, get) => ({
   error: null,
 
   setMode: async (mode: AttentionMode) => {
+    const mySeq = ++diagnosticsSeq;
     set({ mode, error: null });
     try {
       await safeInvoke('set_attention_mode', { mode });
-      confirmedMode = mode;
+      // Only advance the confirmed snapshot if no newer write/poll has
+      // superseded this one, and don't clobber a newer optimistic mode.
+      if (mySeq === diagnosticsSeq && get().mode === mode) {
+        confirmedMode = mode;
+      }
     } catch (err: unknown) {
-      set({ mode: confirmedMode, error: String(err) });
+      if (get().mode === mode) {
+        set({ mode: confirmedMode });
+      }
+      set({ error: String(err) });
       throw err;
     }
   },

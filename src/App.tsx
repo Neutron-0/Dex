@@ -68,6 +68,9 @@ export const App: React.FC = () => {
           }
         } catch (e) {
           console.warn('Failed to get current window label:', e);
+          // Default to the dashboard, never the widget: a detection failure
+          // previously left the main window permanently showing the pet.
+          setWindowLabel('main');
         }
       } else {
         const params = new URLSearchParams(window.location.search);
@@ -263,6 +266,12 @@ export const App: React.FC = () => {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, []);
 
+  // Don't flash/mount the wrong window tree before detection resolves
+  // (the initial 'widget' default previously mounted it in every window).
+  if (!isReady) {
+    return null;
+  }
+
   if (windowLabel === 'widget') {
     return (
       <div className="w-full h-full flex items-center justify-center bg-transparent overflow-hidden">
@@ -279,11 +288,13 @@ export const App: React.FC = () => {
     );
   }
 
+  // SomOverlay mounts only in the dedicated overlay window (above): in
+  // main it rendered screen coordinates inside the dashboard viewport and
+  // its window sync could hide the main window itself.
   return (
     <>
       <AppLayout />
       <DictationHUD />
-      <SomOverlay />
     </>
   );
 };

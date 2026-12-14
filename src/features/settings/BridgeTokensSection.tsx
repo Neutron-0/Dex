@@ -62,8 +62,10 @@ const ScopeRow: React.FC<ScopeRowProps> = ({ scope, title, detail, active, busy,
  */
 export const BridgeTokensSection: React.FC = () => {
   const [status, setStatus] = useState<BridgeTokenStatus | null>(null);
-  const [busyScope, setBusyScope] = useState<BridgeTokenScope | null>(null);
-  const [freshToken, setFreshToken] = useState<{ scope: BridgeTokenScope; value: string } | null>(null);
+  // Per-scope busy + fresh-token state: a single slot let a second generate
+  // overwrite the first's shown-once token (valid but never displayed).
+  const [busyScopes, setBusyScopes] = useState<Partial<Record<BridgeTokenScope, boolean>>>({});
+  const [freshTokens, setFreshTokens] = useState<Partial<Record<BridgeTokenScope, string>>>({});
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -89,30 +91,30 @@ export const BridgeTokensSection: React.FC = () => {
   };
 
   const handleGenerate = async (scope: BridgeTokenScope) => {
-    setBusyScope(scope);
+    setBusyScopes((prev) => ({ ...prev, [scope]: true }));
     setError(null);
     try {
       const value = await tauriService.generateBridgeToken(scope);
-      setFreshToken({ scope, value });
+      setFreshTokens((prev) => ({ ...prev, [scope]: value }));
       applyStatus(scope, true);
     } catch (e: unknown) {
       setError(String(e));
     } finally {
-      setBusyScope(null);
+      setBusyScopes((prev) => ({ ...prev, [scope]: false }));
     }
   };
 
   const handleRevoke = async (scope: BridgeTokenScope) => {
-    setBusyScope(scope);
+    setBusyScopes((prev) => ({ ...prev, [scope]: true }));
     setError(null);
     try {
       await tauriService.revokeBridgeToken(scope);
       applyStatus(scope, false);
-      setFreshToken((prev) => (prev?.scope === scope ? null : prev));
+      setFreshTokens((prev) => ({ ...prev, [scope]: undefined }));
     } catch (e: unknown) {
       setError(String(e));
     } finally {
-      setBusyScope(null);
+      setBusyScopes((prev) => ({ ...prev, [scope]: false }));
     }
   };
 
@@ -135,7 +137,7 @@ export const BridgeTokensSection: React.FC = () => {
           title="Goal token"
           detail="POST /api/goal only — starts executions that still pass autonomy + approval gates."
           active={status?.has_goal_token ?? false}
-          busy={busyScope === 'goal'}
+          busy={busyScopes.goal ?? false}
           onGenerate={handleGenerate}
           onRevoke={handleRevoke}
         />
@@ -144,29 +146,35 @@ export const BridgeTokensSection: React.FC = () => {
           title="Read token"
           detail="GET /api/status only — CPU/memory/battery polling. No screenshots, no actuation."
           active={status?.has_read_token ?? false}
-          busy={busyScope === 'read'}
+          busy={busyScopes.read ?? false}
           onGenerate={handleGenerate}
           onRevoke={handleRevoke}
         />
       </div>
 
-      {freshToken && (
-        <div className="p-3 rounded-xl bg-emerald-600/10 border border-emerald-500/40 space-y-1.5">
-          <p className="text-[11px] text-emerald-200 flex items-center gap-1.5">
-            <ShieldCheck className="w-3.5 h-3.5" />
-            New {freshToken.scope} token — shown once, copy it now:
-          </p>
-          <input
-            readOnly
-            value={freshToken.value}
-            onFocus={(e) => e.currentTarget.select()}
-            className="w-full px-2 py-1.5 rounded-lg bg-[#0d0e15] border border-[#232536] text-xs font-mono text-emerald-100 outline-none"
-          />
-          <p className="text-[10px] text-gray-400">
-            Send it as <span className="font-mono">X-Dex-Auth: &lt;token&gt;</span> or{' '}
-            <span className="font-mono">Authorization: Bearer &lt;token&gt;</span>. Rotating replaces it immediately.
-          </p>
-        </div>
+      {(['goal', 'read'] as BridgeTokenScope[]).map(
+        (scope) =>
+          freshTokens[scope] && (
+            <div
+              key={scope}
+              className="p-3 rounded-xl bg-emerald-600/10 border border-emerald-500/40 space-y-1.5"
+            >
+              <p className="text-[11px] text-emerald-200 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5" />
+                New {scope} token — shown once, copy it now:
+              </p>
+              <input
+                readOnly
+                value={freshTokens[scope]}
+                onFocus={(e) => e.currentTarget.select()}
+                className="w-full px-2 py-1.5 rounded-lg bg-[#0d0e15] border border-[#232536] text-xs font-mono text-emerald-100 outline-none"
+              />
+              <p className="text-[10px] text-gray-400">
+                Send it as <span className="font-mono">X-Dex-Auth: &lt;token&gt;</span> or{' '}
+                <span className="font-mono">Authorization: Bearer &lt;token&gt;</span>. Rotating replaces it immediately.
+              </p>
+            </div>
+          )
       )}
 
       {error && <p className="text-[11px] text-rose-300">{error}</p>}

@@ -13,6 +13,9 @@ interface TimelineStoreState {
   fetchSnapshot: (limit?: number) => Promise<void>;
   addActivity: (activity: ActivityItem) => void;
   clearTimeline: () => Promise<void>;
+  /** Drop the local projection without a backend call (used after a
+   * backend data wipe, where the snapshot is already gone). */
+  clearLocal: () => void;
 }
 
 let snapshotSeq = 0;
@@ -24,15 +27,21 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
 
   fetchSnapshot: async (limit = 100) => {
     const seq = ++snapshotSeq;
+    const startedAtMs = Date.now();
     try {
       set({ isLoading: true, error: null });
       const items = await safeInvoke<ActivityItem[]>('get_timeline_snapshot', { limit });
       if (seq !== snapshotSeq) return;
       // Merge instead of replace: live `activity:event` items that arrived
       // while the snapshot was in flight are not part of it, and replacing
-      // the array made them vanish until the next refresh.
+      // the array made them vanish until the next refresh. Only items at
+      // or after this fetch started count as "live" — older local items
+      // absent from the snapshot were cleared/deleted backend-side and
+      // must not resurrect.
       const snapshotIds = new Set((items || []).map((i) => i.id));
-      const liveOnly = get().activities.filter((a) => !snapshotIds.has(a.id));
+      const liveOnly = get().activities.filter(
+        (a) => !snapshotIds.has(a.id) && (a.timestamp_ms ?? 0) >= startedAtMs
+      );
       const merged = [...liveOnly, ...(items || [])]
         .sort((a, b) => (b.timestamp_ms ?? 0) - (a.timestamp_ms ?? 0))
         .slice(0, 200);
@@ -60,12 +69,20 @@ export const useTimelineStore = create<TimelineStoreState>((set, get) => ({
   },
 
   clearTimeline: async () => {
+    // Invalidate any in-flight snapshot fetch first, so its merge cannot
+    // resurrect the just-cleared items.
+    ++snapshotSeq;
     try {
       await safeInvoke('clear_timeline');
       set({ activities: [] });
     } catch (err: unknown) {
       set({ error: String(err) });
     }
+  },
+
+  clearLocal: () => {
+    ++snapshotSeq;
+    set({ activities: [], error: null });
   },
 }));
 

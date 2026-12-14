@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Sparkles, Loader2, ShieldCheck, Check, AlertCircle } from 'lucide-react';
 import { safeInvoke } from '../../services/tauriBridge';
 import { AppSettings } from '../../types/settings';
@@ -11,19 +11,30 @@ interface LayaSettingsSectionProps {
 export const LayaSettingsSection: React.FC<LayaSettingsSectionProps> = ({ settings, onChange }) => {
   const [testingLaya, setTestingLaya] = useState(false);
   const [layaResult, setLayaResult] = useState<{ success: boolean; message: string } | null>(null);
+  // Test sequence: editing the endpoint mid-test invalidates the result
+  // (a success banner for the previous endpoint would be a false claim).
+  const testSeqRef = useRef(0);
+  const endpointRef = useRef(settings.laya_endpoint);
+  endpointRef.current = settings.laya_endpoint;
 
   const handleTestLaya = async () => {
+    const seq = ++testSeqRef.current;
+    const endpointAtStart = endpointRef.current;
     setTestingLaya(true);
     setLayaResult(null);
     try {
       const res = await safeInvoke<string>('test_laya_connection', {
-        endpoint: settings.laya_endpoint,
+        endpoint: endpointAtStart,
       });
+      if (seq !== testSeqRef.current || endpointRef.current !== endpointAtStart) return;
       setLayaResult({ success: true, message: res || 'Laya Decision Engine operational' });
     } catch (e) {
+      if (seq !== testSeqRef.current || endpointRef.current !== endpointAtStart) return;
       setLayaResult({ success: false, message: String(e) });
     } finally {
-      setTestingLaya(false);
+      if (seq === testSeqRef.current) {
+        setTestingLaya(false);
+      }
     }
   };
 
@@ -57,7 +68,12 @@ export const LayaSettingsSection: React.FC<LayaSettingsSectionProps> = ({ settin
             <input
               type="text"
               value={settings.laya_endpoint || 'http://127.0.0.1:8000/api/decide'}
-              onChange={(e) => onChange({ laya_endpoint: e.target.value })}
+              onChange={(e) => {
+                testSeqRef.current += 1;
+                setTestingLaya(false);
+                setLayaResult(null);
+                onChange({ laya_endpoint: e.target.value });
+              }}
               placeholder="http://127.0.0.1:8000/api/decide"
               className="flex-1 px-3 py-2 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 font-mono text-xs focus:outline-none focus:border-emerald-500"
             />

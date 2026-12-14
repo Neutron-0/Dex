@@ -22,6 +22,7 @@ export const ContextInspectorView: React.FC = () => {
   const { snapshot, isLoading, error: contextError, fetchSnapshot, invalidate } = useContextStore();
   const {
     profile,
+    profileLoaded,
     fetchProfile,
     setAppMapping,
     removeAppMapping,
@@ -180,12 +181,15 @@ export const ContextInspectorView: React.FC = () => {
         <form onSubmit={handleAddMapping} className="flex gap-2 text-xs">
           <input
             type="text"
+            maxLength={256}
+            disabled={!profileLoaded}
             value={newProcess}
             onChange={(e) => setNewProcess(e.target.value)}
             placeholder="Process name (e.g. idea64.exe, nvim.exe)"
             className="flex-1 px-3 py-2 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 font-mono focus:outline-none focus:border-violet-500"
           />
           <select
+            disabled={!profileLoaded}
             value={newCasing}
             onChange={(e) => setNewCasing(e.target.value)}
             className="px-3 py-2 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 font-mono focus:outline-none focus:border-violet-500"
@@ -198,7 +202,8 @@ export const ContextInspectorView: React.FC = () => {
           </select>
           <button
             type="submit"
-            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium transition-colors"
+            disabled={!profileLoaded}
+            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add</span>
@@ -218,6 +223,7 @@ export const ContextInspectorView: React.FC = () => {
               </div>
               <button
                 type="button"
+                disabled={!profileLoaded}
                 onClick={() => {
                   void removeAppMapping(mapping.process_name).catch(() => undefined);
                 }}

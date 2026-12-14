@@ -39,7 +39,8 @@ export const AppLayout: React.FC = () => {
     cancelExecution,
   } = useExecutionStore();
   const approvalOpen = useChatStore((s) => s.approvalDialog?.isOpen ?? false);
-  const { status: onboardingStatus } = useOnboardingStore();
+  const { status: onboardingStatus, error: onboardingError, fetchStatus: refetchOnboarding } =
+    useOnboardingStore();
   useEffect(() => {
     const handleNavigate = (e: Event) => {
       const customEvent = e as CustomEvent<TabType>;
@@ -51,16 +52,20 @@ export const AppLayout: React.FC = () => {
 
     let unlistenIpc: (() => void) | undefined;
     let cancelled = false;
-    void import('../services/tauriBridge').then(({ safeListen }) =>
-      safeListen<TabType>('dex:navigate-tab', (ev) => {
-        if (ev.payload) {
-          setActiveTab(ev.payload);
-        }
-      }).then((fn) => {
-        unlistenIpc = fn;
-        if (cancelled) fn();
-      })
-    );
+    void import('../services/tauriBridge')
+      .then(({ safeListen }) =>
+        safeListen<TabType>('dex:navigate-tab', (ev) => {
+          if (ev.payload) {
+            setActiveTab(ev.payload);
+          }
+        }).then((fn) => {
+          unlistenIpc = fn;
+          if (cancelled) fn();
+        })
+      )
+      .catch((e: unknown) => {
+        console.warn('Failed to subscribe to dex:navigate-tab IPC event:', e);
+      });
 
     return () => {
       cancelled = true;
@@ -76,6 +81,21 @@ export const AppLayout: React.FC = () => {
         <Suspense fallback={null}>
           <OnboardingWizard />
         </Suspense>
+      )}
+      {/* Status check failed: completion state is unknown. Say so with a
+          retry instead of silently assuming "completed" (a first-run
+          user with broken IPC would otherwise never see the wizard). */}
+      {onboardingStatus.is_completed && onboardingError && (
+        <div className="absolute top-0 left-0 right-0 z-40 flex items-center justify-center gap-3 bg-rose-600/15 border-b border-rose-500/40 px-4 py-2 text-xs text-rose-200">
+          <span>Could not check first-run setup status: {onboardingError}</span>
+          <button
+            type="button"
+            onClick={() => void refetchOnboarding()}
+            className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 font-medium"
+          >
+            Retry
+          </button>
+        </div>
       )}
 
       {/* Left Sidebar */}

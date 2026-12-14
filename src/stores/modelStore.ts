@@ -18,6 +18,10 @@ interface ModelStoreState {
   warmupModel: (modelId: string) => Promise<string>;
 }
 
+// Monotonic fetch sequence: overlapping catalog fetches (mount + download
+// completion + manual refresh) must resolve newest-first-wins.
+let fetchModelsSeq = 0;
+
 export const useModelStore = create<ModelStoreState>((set, get) => {
   // Listen for background download progress events
   void listenOwned<ModelDownloadProgress>('model-store:download-progress', 'models:download_progress', (event) => {
@@ -40,11 +44,25 @@ export const useModelStore = create<ModelStoreState>((set, get) => {
     downloadProgress: {},
 
     fetchModels: async () => {
+      const mySeq = ++fetchModelsSeq;
       try {
         set({ isLoading: true });
         const models = await safeInvoke<ModelSpec[]>('list_models');
-        set({ models, isLoading: false, error: null });
+        if (mySeq !== fetchModelsSeq) return;
+        // Prune progress entries for models the backend now reports as
+        // installed (a completed download whose final 100% event never
+        // arrived would otherwise render "downloading" forever).
+        set((state) => {
+          const progress = { ...state.downloadProgress };
+          for (const m of models || []) {
+            if ((m.status as { status?: string })?.status === 'installed') {
+              delete progress[m.id];
+            }
+          }
+          return { models, isLoading: false, error: null, downloadProgress: progress };
+        });
       } catch (err: unknown) {
+        if (mySeq !== fetchModelsSeq) return;
         set({ error: String(err), isLoading: false });
       }
     },
@@ -64,6 +82,11 @@ export const useModelStore = create<ModelStoreState>((set, get) => {
           downloadProgress: { ...state.downloadProgress, [modelId]: 1 },
         }));
         await safeInvoke('download_model', { modelId });
+        set((state) => {
+          const updated = { ...state.downloadProgress };
+          delete updated[modelId];
+          return { downloadProgress: updated };
+        });
         await get().fetchModels();
       } catch (err: unknown) {
         const message = String(err);

@@ -9,7 +9,7 @@ export interface ChatMessage {
   content: string;
   timestamp: number;
   executionId?: string;
-  status?: 'running' | 'completed' | 'failed' | 'waiting_approval';
+  status?: 'running' | 'completed' | 'failed' | 'waiting_approval' | 'cancelled' | 'paused';
   steps?: {
     stepNumber: number;
     intent: string;
@@ -39,6 +39,18 @@ interface ChatStoreState {
   processEvent: (event: ExecutionEvent) => void;
 }
 
+const MAX_CHAT_MESSAGES = 300;
+
+/** Bound retained transcript size (long sessions with large answers
+ * otherwise grow memory/render cost without limit). The welcome message
+ * is always kept; the newest messages win. */
+function capMessages(msgs: ChatMessage[]): ChatMessage[] {
+  if (msgs.length <= MAX_CHAT_MESSAGES) return msgs;
+  const welcome = msgs.filter((m) => m.id === 'welcome');
+  const rest = msgs.filter((m) => m.id !== 'welcome');
+  return [...welcome, ...rest.slice(-(MAX_CHAT_MESSAGES - welcome.length))];
+}
+
 export const useChatStore = create<ChatStoreState>((set, get) => ({
   messages: [
     {
@@ -60,7 +72,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       id,
       timestamp: Date.now(),
     };
-    set((state) => ({ messages: [...state.messages, newMsg] }));
+    set((state) => ({ messages: capMessages([...state.messages, newMsg]) }));
     return id;
   },
 
@@ -82,7 +94,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           status: 'running',
           steps: [],
         };
-        set({ messages: [...messages, execMessage] });
+        set({ messages: capMessages([...messages, execMessage]) });
         break;
       }
 
@@ -201,7 +213,9 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             argsJson: payload.args_json,
           },
           messages: messages.map((m) =>
-            m.executionId === payload.execution_id ? { ...m, status: 'waiting_approval' as const } : m
+            m.executionId === payload.execution_id && m.role === 'assistant'
+              ? { ...m, status: 'waiting_approval' as const }
+              : m
           ),
         });
         break;
@@ -217,9 +231,11 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         const toolLabel = matchesOpen ? open?.toolName ?? 'step' : 'step';
         set({
           approvalDialog: matchesOpen ? null : open,
-          messages: [
+          messages: capMessages([
             ...messages.map((m) =>
-              m.executionId === payload.execution_id ? { ...m, status: 'running' as const } : m
+              m.executionId === payload.execution_id && m.role === 'assistant'
+                ? { ...m, status: 'running' as const }
+                : m
             ),
             // Persist the decision in the transcript: "did I approve that
             // delete?" must be answerable after the run, not just while the
@@ -238,17 +254,22 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
               timestamp: payload.timestamp_ms,
               executionId: payload.execution_id,
             },
-          ],
+          ]),
         });
         break;
       }
 
       case 'ExecutionCompleted': {
-        const found = messages.some((m) => m.executionId === payload.execution_id);
+        // Only the assistant execution message takes the final answer:
+        // system approval-audit messages for this run must survive
+        // (mapping every executionId match overwrote them).
+        const found = messages.some(
+          (m) => m.executionId === payload.execution_id && m.role === 'assistant'
+        );
         if (found) {
           set({
             messages: messages.map((m) =>
-              m.executionId === payload.execution_id
+              m.executionId === payload.execution_id && m.role === 'assistant'
                 ? {
                     ...m,
                     content: payload.final_answer,
@@ -267,17 +288,19 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             status: 'completed',
             steps: [],
           };
-          set({ messages: [...messages, newMsg] });
+          set({ messages: capMessages([...messages, newMsg]) });
         }
         break;
       }
 
       case 'ExecutionFailed': {
-        const found = messages.some((m) => m.executionId === payload.execution_id);
+        const found = messages.some(
+          (m) => m.executionId === payload.execution_id && m.role === 'assistant'
+        );
         if (found) {
           set({
             messages: messages.map((m) =>
-              m.executionId === payload.execution_id
+              m.executionId === payload.execution_id && m.role === 'assistant'
                 ? {
                     ...m,
                     content: m.content || `Execution failed: ${payload.error}`,
@@ -296,8 +319,50 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             status: 'failed',
             steps: [],
           };
-          set({ messages: [...messages, newMsg] });
+          set({ messages: capMessages([...messages, newMsg]) });
         }
+        break;
+      }
+
+      case 'ExecutionCancelled': {
+        // Without this case a cancelled run's message stayed "running"
+        // (spinning) forever.
+        set({
+          messages: messages.map((m) => {
+            if (m.executionId !== payload.execution_id || m.role !== 'assistant') return m;
+            return {
+              ...m,
+              status: 'cancelled' as const,
+              steps: m.steps?.map((s) =>
+                s.status === 'running' || s.status === 'executing'
+                  ? { ...s, status: 'cancelled' }
+                  : s
+              ),
+            };
+          }),
+        });
+        break;
+      }
+
+      case 'ExecutionPaused': {
+        set({
+          messages: messages.map((m) =>
+            m.executionId === payload.execution_id && m.role === 'assistant'
+              ? { ...m, status: 'paused' as const }
+              : m
+          ),
+        });
+        break;
+      }
+
+      case 'ExecutionResumed': {
+        set({
+          messages: messages.map((m) =>
+            m.executionId === payload.execution_id && m.role === 'assistant'
+              ? { ...m, status: 'running' as const }
+              : m
+          ),
+        });
         break;
       }
     }

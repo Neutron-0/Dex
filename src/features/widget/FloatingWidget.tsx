@@ -51,8 +51,17 @@ export const FloatingWidget: React.FC = () => {
   const [showAnimPicker, setShowAnimPicker] = useState(false);
   const [overrideClip, setOverrideClip] = useState<{ state: CyberCatState; mini: boolean; name: string } | null>(null);
   const overrideTimerRef = React.useRef<number | null>(null);
+  const annoyedTimerRef = React.useRef<number | null>(null);
   const [isDraggingPet, setIsDraggingPet] = useState(false);
   const clickStreakRef = React.useRef<number[]>([]);
+
+  // Clear widget timers on unmount (override clip + annoyed mood).
+  React.useEffect(() => {
+    return () => {
+      if (overrideTimerRef.current !== null) window.clearTimeout(overrideTimerRef.current);
+      if (annoyedTimerRef.current !== null) window.clearTimeout(annoyedTimerRef.current);
+    };
+  }, []);
 
   const isListening = voiceState === 'listening';
   const isBusy = voiceState === 'transcribing' || voiceState === 'routing';
@@ -322,9 +331,13 @@ export const FloatingWidget: React.FC = () => {
     }
     if (sleepDockedRef.current || !isTauri()) return;
     sleepDockedRef.current = true;
+    const genAtStart = dragGenRef.current;
     void (async () => {
       const g = await fetchGeometry();
       if (!g) return;
+      // The user grabbed the pet (or it woke) while geometry was in
+      // flight: don't yank the window to the taskbar under their cursor.
+      if (dragGenRef.current !== genAtStart) return;
       try {
         const win = getCurrentWebviewWindow();
         const x = Math.min(Math.max(g.x, g.work_x), g.work_x + g.work_w - g.width);
@@ -437,7 +450,9 @@ export const FloatingWidget: React.FC = () => {
     if (clickStreakRef.current.length >= 3) {
       clickStreakRef.current = [];
       setMood('annoyed');
-      window.setTimeout(() => {
+      if (annoyedTimerRef.current !== null) window.clearTimeout(annoyedTimerRef.current);
+      annoyedTimerRef.current = window.setTimeout(() => {
+        annoyedTimerRef.current = null;
         if (usePetStore.getState().mood === 'annoyed') setMood('idle');
       }, 3500);
       return;

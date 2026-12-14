@@ -22,9 +22,11 @@ export const StepCard: React.FC<StepCardProps> = ({
 
   return (
     <div className="rounded-xl bg-[#141522]/80 border border-[#26283b] overflow-hidden my-1.5 transition-all text-xs">
-      <div
+      <button
+        type="button"
+        aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex items-center justify-between p-2.5 cursor-pointer hover:bg-[#1c1d2e] transition-colors"
+        className="flex w-full items-center justify-between p-2.5 cursor-pointer hover:bg-[#1c1d2e] transition-colors text-left"
       >
         <div className="flex items-center gap-2 overflow-hidden">
           {status === 'executing' ? (
@@ -50,7 +52,7 @@ export const StepCard: React.FC<StepCardProps> = ({
           )}
           {expanded ? <ChevronDown className="w-3.5 h-3.5 text-gray-400" /> : <ChevronRight className="w-3.5 h-3.5 text-gray-400" />}
         </div>
-      </div>
+      </button>
 
       {expanded && observation && (
         <div className="p-3 bg-[#0d0e17] border-t border-[#26283b] font-mono text-[11px] text-emerald-300/90 whitespace-pre-wrap break-all max-h-48 overflow-y-auto">

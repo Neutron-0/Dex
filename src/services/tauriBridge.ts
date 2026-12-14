@@ -121,7 +121,19 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'cancel_execution':
     case 'approve_step':
+    case 'pause_execution':
+    case 'resume_execution':
       return true as unknown as T;
+
+    case 'start_execution_dry_run': {
+      // Mirror start_execution: the store simulates progression itself in
+      // browser mode; without this case the dry-run invoke threw and the
+      // preview marked every dry run failed.
+      const goal = (args.goal as string) || 'Synthesize task plan';
+      void goal;
+      const execId = `exec_browser_${mockExecutionCounter++}`;
+      return execId as unknown as T;
+    }
 
     case 'get_app_settings':
       // Shape mirrors Rust `AppSettings` (every field with a serde default

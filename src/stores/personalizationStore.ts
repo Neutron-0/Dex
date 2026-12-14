@@ -8,6 +8,10 @@ interface PersonalizationStoreState {
   profile: PersonalizationProfile;
   isLoading: boolean;
   error: string | null;
+  /** True only after the backend profile loaded successfully. Updates are
+   * refused before that: the hardcoded defaults would otherwise be written
+   * back over the user's real stored mappings on the first edit. */
+  profileLoaded: boolean;
 
   // Actions
   fetchProfile: () => Promise<void>;
@@ -34,38 +38,61 @@ const defaultProfile: PersonalizationProfile = {
 
 // Last profile the backend confirmed (rollback target).
 let confirmedProfile: PersonalizationProfile = { ...defaultProfile };
+// Monotonic fetch sequence: stale fetches must not overwrite newer state.
+let fetchSeq = 0;
 
 export const usePersonalizationStore = create<PersonalizationStoreState>((set, get) => ({
   profile: defaultProfile,
   isLoading: false,
   error: null,
+  profileLoaded: false,
 
   fetchProfile: async () => {
+    const mySeq = ++fetchSeq;
     try {
       set({ isLoading: true });
       const profile = await safeInvoke<PersonalizationProfile>('get_personalization_profile');
+      if (mySeq !== fetchSeq) return;
       confirmedProfile = profile;
-      set({ profile, isLoading: false, error: null });
+      set({ profile, isLoading: false, error: null, profileLoaded: true });
     } catch (err: unknown) {
+      if (mySeq !== fetchSeq) return;
       set({ error: String(err), isLoading: false });
     }
   },
 
   updateProfile: async (partial: Partial<PersonalizationProfile>) => {
+    if (!get().profileLoaded) {
+      const err = 'Personalization profile not loaded yet — cannot apply changes';
+      set({ error: err });
+      throw new Error(err);
+    }
     const updated = { ...get().profile, ...partial };
     set({ profile: updated, error: null });
     try {
       await safeInvoke('update_personalization_profile', { profile: updated });
-      confirmedProfile = updated;
+      // Only advance the confirmed snapshot if this update is still the
+      // current one; a newer optimistic update owns the state now.
+      if (get().profile === updated) {
+        confirmedProfile = updated;
+      }
     } catch (err: unknown) {
-      // Roll back to the last confirmed profile: the backend rejected the
-      // change, so showing it as applied would misrepresent the state.
-      set({ profile: confirmedProfile, error: String(err) });
+      // Roll back to the last confirmed profile only if this update is
+      // still displayed; an older failure must not clobber a newer one.
+      if (get().profile === updated) {
+        set({ profile: confirmedProfile });
+      }
+      set({ error: String(err) });
       throw err;
     }
   },
 
   setAppMapping: async (processName: string, devCaseMode: string) => {
+    if (!get().profileLoaded) {
+      const err = 'Personalization profile not loaded yet — cannot apply changes';
+      set({ error: err });
+      throw new Error(err);
+    }
     const current = get().profile;
     const filtered = current.app_mappings.filter((m) => m.process_name !== processName);
     filtered.push({ process_name: processName, dev_case_mode: devCaseMode });
@@ -73,23 +100,38 @@ export const usePersonalizationStore = create<PersonalizationStoreState>((set, g
     set({ profile: updated, error: null });
     try {
       await safeInvoke('set_app_style_mapping', { processName, devCaseMode });
-      confirmedProfile = updated;
+      if (get().profile === updated) {
+        confirmedProfile = updated;
+      }
     } catch (err: unknown) {
-      set({ profile: confirmedProfile, error: String(err) });
+      if (get().profile === updated) {
+        set({ profile: confirmedProfile });
+      }
+      set({ error: String(err) });
       throw err;
     }
   },
 
   removeAppMapping: async (processName: string) => {
+    if (!get().profileLoaded) {
+      const err = 'Personalization profile not loaded yet — cannot apply changes';
+      set({ error: err });
+      throw new Error(err);
+    }
     const current = get().profile;
     const filtered = current.app_mappings.filter((m) => m.process_name !== processName);
     const updated = { ...current, app_mappings: filtered };
     set({ profile: updated, error: null });
     try {
       await safeInvoke('update_personalization_profile', { profile: updated });
-      confirmedProfile = updated;
+      if (get().profile === updated) {
+        confirmedProfile = updated;
+      }
     } catch (err: unknown) {
-      set({ profile: confirmedProfile, error: String(err) });
+      if (get().profile === updated) {
+        set({ profile: confirmedProfile });
+      }
+      set({ error: String(err) });
       throw err;
     }
   },

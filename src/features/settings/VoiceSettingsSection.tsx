@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Mic, Volume2, Play, Loader2, BookOpen, Plus, Trash2 } from 'lucide-react';
 import {
   ttsService,
@@ -88,22 +88,31 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
     setSelectedVoice(voiceId);
   };
 
+  // Preview sequence: a stale preview finishing must not clear the newer
+  // preview's spinner or overwrite its result/error.
+  const previewSeqRef = useRef(0);
+
   const handlePreviewVoice = async (voiceId: string) => {
+    const seq = ++previewSeqRef.current;
     setPreviewingVoice(voiceId);
     setPreviewError(null);
     try {
       // Preview goes through the exact selected engine + voice — the same
       // path normal assistant speech uses. No fake preview.
       const spoke = await ttsService.speak(VOICE_AUDITION_TEXT, voiceId, engine);
+      if (seq !== previewSeqRef.current) return;
       if (!spoke) {
         setPreviewError(
           'No speech engine produced audio for this voice. Install Piper (scripts/setup-piper.ps1), allow cloud egress for Edge Neural, or pick a Windows voice.'
         );
       }
     } catch (e) {
+      if (seq !== previewSeqRef.current) return;
       setPreviewError(String(e));
     } finally {
-      setPreviewingVoice(null);
+      if (seq === previewSeqRef.current) {
+        setPreviewingVoice(null);
+      }
     }
   };
 
@@ -169,8 +178,8 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
 
         <div className="space-y-1.5 pt-1">
           <label className="text-[11px] font-medium text-gray-400">Default Code Casing Mode</label>
-          <div className="grid grid-cols-4 gap-2 text-xs">
-            {(['normal', 'camel_case', 'snake_case', 'kebab_case'] as DevCaseMode[]).map((mode) => (
+          <div className="grid grid-cols-3 gap-2 text-xs">
+            {(['normal', 'camel_case', 'snake_case', 'kebab_case', 'pascal_case', 'auto'] as DevCaseMode[]).map((mode) => (
               <button
                 key={mode}
                 type="button"
@@ -267,8 +276,18 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
             return (
               <div
                 key={v.id}
+                role="radio"
+                aria-checked={selectedVoice === v.id}
+                aria-label={`Select voice ${v.name}`}
+                tabIndex={0}
                 onClick={() => handleSelectVoice(v.id)}
-                className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all ${
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleSelectVoice(v.id);
+                  }
+                }}
+                className={`flex items-center justify-between p-3 rounded-xl border cursor-pointer transition-all focus:outline-none focus:ring-2 focus:ring-cyan-400/60 ${
                   selectedVoice === v.id
                     ? 'bg-cyan-500/10 border-cyan-500 text-cyan-200 shadow-sm shadow-cyan-500/20'
                     : 'bg-[#1a1b2b] border-[#2c2f48] text-gray-300 hover:border-gray-600'
@@ -297,6 +316,7 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
                   disabled={previewingVoice === v.id || piperMissing}
                   className="p-2 rounded-lg bg-[#24263a] hover:bg-cyan-600 text-gray-300 hover:text-white transition-colors disabled:opacity-50"
                   title="Preview this exact voice"
+                  aria-label={`Preview voice ${v.name}`}
                 >
                   {previewingVoice === v.id ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" />
@@ -328,6 +348,7 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
         <form onSubmit={handleAddTerm} className="flex gap-2">
           <input
             type="text"
+            maxLength={128}
             value={newTerm}
             onChange={(e) => setNewTerm(e.target.value)}
             placeholder="e.g. TypeScript, Zustand, Tauri, GraphQL"

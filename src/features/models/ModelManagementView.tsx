@@ -171,9 +171,15 @@ export const ModelManagementView: React.FC = () => {
                   </div>
                 )}
 
-                {/* Warmup feedback banner */}
+                {/* Warmup feedback banner (errors render as errors, not success green) */}
                 {warmupStatus[model.id] && (
-                  <div className="p-2.5 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] text-[11px] font-mono text-emerald-300">
+                  <div
+                    className={`p-2.5 rounded-xl border text-[11px] font-mono ${
+                      warmupStatus[model.id].startsWith('Error:')
+                        ? 'bg-rose-500/10 border-rose-500/30 text-rose-300'
+                        : 'bg-[#1a1b2b] border-[#2c2f48] text-emerald-300'
+                    }`}
+                  >
                     {warmupStatus[model.id]}
                   </div>
                 )}

@@ -27,13 +27,17 @@ interface GraphStoreState {
   edges: Edge[];
   selectedNodeId: string | null;
   isInspectorOpen: boolean;
+  /** Execution this graph belongs to. Step/result events from any other
+   * run (e.g. delayed events after a History load, whose step ids can
+   * collide) are dropped instead of mutating the displayed graph. */
+  graphExecutionId: string | null;
 
   onNodesChange: (changes: NodeChange<ExecutionNodeItem>[]) => void;
   onEdgesChange: (changes: EdgeChange[]) => void;
   selectNode: (nodeId: string | null) => void;
   setInspectorOpen: (open: boolean) => void;
-  setGraphFromPlan: (goal: string, plan: ExecutionPlan) => void;
-  setGraphFromSteps: (goal: string, steps: ExecutionStep[]) => void;
+  setGraphFromPlan: (goal: string, plan: ExecutionPlan, executionId?: string | null) => void;
+  setGraphFromSteps: (goal: string, steps: ExecutionStep[], executionId?: string | null) => void;
   processEvent: (event: ExecutionEvent) => void;
 }
 
@@ -74,6 +78,7 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
   edges: [],
   selectedNodeId: null,
   isInspectorOpen: false,
+  graphExecutionId: null,
 
   onNodesChange: (changes) => {
     set({
@@ -96,7 +101,7 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
 
   setInspectorOpen: (open) => set({ isInspectorOpen: open }),
 
-  setGraphFromPlan: (goal: string, plan: ExecutionPlan) => {
+  setGraphFromPlan: (goal: string, plan: ExecutionPlan, executionId?: string | null) => {
     const rawNodes: ExecutionNodeItem[] = [];
     const rawEdges: Edge[] = [];
 
@@ -153,25 +158,41 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
     });
 
     const { nodes, edges } = getLayoutedElements(rawNodes, rawEdges);
-    set({ nodes, edges });
+    set({ nodes, edges, graphExecutionId: executionId ?? get().graphExecutionId });
   },
 
   // Rebuild the graph from a loaded execution's flat step list (History
   // replay — no PlanCreated event ever fires for these). Delegates to
   // setGraphFromPlan with a synthetic plan so node shape/layout match.
-  setGraphFromSteps: (goal: string, steps: ExecutionStep[]) => {
+  setGraphFromSteps: (goal: string, steps: ExecutionStep[], executionId?: string | null) => {
     get().setGraphFromPlan(goal, {
       version: 1,
       goal,
       steps,
       created_at_ms: Date.now(),
-    });
+    }, executionId ?? null);
     set({ selectedNodeId: null, isInspectorOpen: false });
   },
 
   processEvent: (event: ExecutionEvent) => {
     const { type, payload } = event;
-    const { nodes, edges } = get();
+    const { nodes, edges, graphExecutionId } = get();
+
+    // Execution binding: once the graph belongs to a run, events from any
+    // other run are dropped (step ids collide across runs). Before any
+    // run is bound, only start/plan events may shape the graph.
+    if (type !== 'ExecutionStarted') {
+      if (graphExecutionId && payload.execution_id !== graphExecutionId) {
+        return;
+      }
+      if (
+        !graphExecutionId &&
+        type !== 'PlanCreated' &&
+        type !== 'PlanUpdated'
+      ) {
+        return;
+      }
+    }
 
     switch (type) {
       case 'ExecutionStarted':
@@ -180,12 +201,12 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
           goal: payload.goal,
           steps: [],
           created_at_ms: payload.timestamp_ms,
-        });
+        }, payload.execution_id);
         break;
 
       case 'PlanCreated':
       case 'PlanUpdated':
-        get().setGraphFromPlan(payload.plan.goal, payload.plan);
+        get().setGraphFromPlan(payload.plan.goal, payload.plan, payload.execution_id);
         break;
 
       case 'StepStarted': {
@@ -289,6 +310,40 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
           const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(newNodes, newEdges);
           set({ nodes: layoutedNodes, edges: layoutedEdges });
         }
+        break;
+      }
+
+      case 'ExecutionCancelled': {
+        // Stop the animation/active state instead of leaving the last
+        // step spinning as if the run were still going.
+        set({
+          nodes: nodes.map((n) =>
+            n.data.status === 'executing' || n.data.status === 'pending'
+              ? { ...n, data: { ...n.data, status: 'cancelled' as const, isActive: false } }
+              : { ...n, data: { ...n.data, isActive: false } }
+          ),
+          edges: edges.map((e) => ({ ...e, animated: false })),
+        });
+        break;
+      }
+
+      case 'ExecutionFailed': {
+        set({
+          nodes: nodes.map((n) =>
+            n.data.isActive || n.data.status === 'executing'
+              ? {
+                  ...n,
+                  data: {
+                    ...n.data,
+                    status: 'failed' as const,
+                    isActive: false,
+                    observationSummary: n.data.observationSummary || payload.error,
+                  },
+                }
+              : { ...n, data: { ...n.data, isActive: false } }
+          ),
+          edges: edges.map((e) => ({ ...e, animated: false })),
+        });
         break;
       }
     }

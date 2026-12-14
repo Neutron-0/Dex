@@ -5,6 +5,8 @@ import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compa
 import { PetCanvas } from '../features/pet/PetCanvas';
 import { usePetStore, type PetMood } from '../stores/petStore';
 import { useProactiveStore } from '../stores/proactiveStore';
+import { useExecutionStore } from '../stores/executionStore';
+import { useVoiceStore } from '../stores/voiceStore';
 
 export type TabType = 'chat' | 'graph' | 'skills' | 'timeline' | 'history' | 'agents' | 'context' | 'models' | 'memory' | 'settings' | 'diagnostics';
 
@@ -16,6 +18,10 @@ interface SidebarProps {
 export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
   const mood = usePetStore((s) => s.mood);
   const setStoreMood = usePetStore((s) => s.setMood);
+  // Footer status reflects real store state, not a hardcoded claim.
+  const execError = useExecutionStore((s) => s.error);
+  const voiceError = useVoiceStore((s) => s.error);
+  const hasError = Boolean(execError || voiceError);
   const { petState } = useProactiveStore(); // Removed fetchPetState - now handled centrally
 
   // Sync pet-store mood ONLY when the backend proactive mood actually
@@ -209,12 +215,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
         </nav>
       </div>
 
-      {/* Footer Info */}
+      {/* Footer Info — bound to real error state, never a canned claim */}
       <div className="p-2.5 rounded-xl bg-[#151624] border border-[#202235] text-[10px] text-gray-500 flex items-center justify-between">
         <span className="font-mono">v0.3.0 Release</span>
-        <span className="text-emerald-400 flex items-center gap-1">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-          All Subsystems Active
+        <span className={`${hasError ? 'text-rose-400' : 'text-emerald-400'} flex items-center gap-1`}>
+          <span className={`w-1.5 h-1.5 rounded-full ${hasError ? 'bg-rose-400' : 'bg-emerald-400'}`} />
+          {hasError ? 'Attention needed' : 'Ready'}
         </span>
       </div>
     </div>
