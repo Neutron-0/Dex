@@ -176,8 +176,13 @@ pub fn spawn_topology_watchdog(app: AppHandle) {
 
 pub fn save_pet_position(x: i32, y: i32) {
     if let Some(db) = Database::shared() {
-        if let Ok(json) = serde_json::to_string(&SavedPosition { x, y }) {
-            let _ = db.set_kv(PET_POS_KV_KEY, &json);
+        match serde_json::to_string(&SavedPosition { x, y }) {
+            Ok(json) => {
+                if let Err(e) = db.set_kv(PET_POS_KV_KEY, &json) {
+                    log::warn!(target: "pet", "failed to persist the pet position: {e}");
+                }
+            }
+            Err(e) => log::warn!(target: "pet", "failed to serialize the pet position: {e}"),
         }
     }
 }

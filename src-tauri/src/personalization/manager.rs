@@ -115,26 +115,29 @@ impl PersonalizationManager {
         sanitize_profile(&mut new_profile);
         new_profile.updated_at_utc = chrono::Utc::now().to_rfc3339();
 
-        {
-            let mut guard = self.profile.write().map_err(|e| e.to_string())?;
-            *guard = new_profile.clone();
-        }
-
+        // Persist first: a profile that cannot be stored must not be
+        // reported as saved while the next launch loads the old one.
         if let Some(ref storage_path) = self.storage_path {
             // SQLite persistence
             if let Some(db) = crate::storage::Database::shared() {
-                if let Ok(json) = serde_json::to_string(&new_profile) {
-                    let _ = db.set_kv("personalization_profile", &json);
-                }
+                let json = serde_json::to_string(&new_profile).map_err(|e| e.to_string())?;
+                db.set_kv("personalization_profile", &json)
+                    .map_err(|e| format!("Failed to persist the personalization profile: {e}"))?;
             }
 
             // JSON file mirror
             if let Some(parent) = storage_path.parent() {
-                let _ = fs::create_dir_all(parent);
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create the personalization directory: {e}"))?;
             }
-            if let Ok(json) = serde_json::to_string_pretty(&new_profile) {
-                let _ = fs::write(storage_path, json);
-            }
+            let json = serde_json::to_string_pretty(&new_profile).map_err(|e| e.to_string())?;
+            fs::write(storage_path, json)
+                .map_err(|e| format!("Failed to write the personalization profile: {e}"))?;
+        }
+
+        {
+            let mut guard = self.profile.write().map_err(|e| e.to_string())?;
+            *guard = new_profile;
         }
 
         Ok(())

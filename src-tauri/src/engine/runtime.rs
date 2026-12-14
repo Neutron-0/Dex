@@ -333,11 +333,19 @@ impl ExecutionRuntime {
                     // Persist the full step list so History can replay this
                     // run after a restart (payloads stay memory-only).
                     let steps_json = serde_json::to_string(&exec.steps).ok();
-                    let _ = d.save_execution(
+                    if let Err(e) = d.save_execution(
                         &summary,
                         exec.final_answer.as_deref(),
                         steps_json.as_deref(),
-                    );
+                    ) {
+                        // Never swallow this: a silently dropped history
+                        // row makes the run disappear after a restart.
+                        log::error!(
+                            target: "runtime",
+                            "failed to persist execution '{}' to the local database: {e}",
+                            summary.id
+                        );
+                    }
                 }
 
                 let mut hist = self.history.write().await;
@@ -787,11 +795,17 @@ impl ExecutionRuntime {
         };
 
         if let Some(d) = &self.db {
-            let _ = d.save_execution(
+            if let Err(e) = d.save_execution(
                 &finalized.0,
                 finalized.1.as_deref(),
                 finalized.2.as_deref(),
-            );
+            ) {
+                log::error!(
+                    target: "runtime",
+                    "failed to persist execution '{}' to the local database: {e}",
+                    finalized.0.id
+                );
+            }
         }
 
         {

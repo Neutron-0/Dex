@@ -239,13 +239,17 @@ impl ModelManager {
             return Err(format!("Cannot activate model '{id}' because it is not installed"));
         }
 
+        // Persist first: a swallowed write would show the model as active
+        // in this session and silently revert to the old one after a
+        // restart.
+        if let Ok(db) = crate::storage::Database::open_default() {
+            db.set_kv("active_model_id", id)
+                .map_err(|e| format!("Failed to persist the active model: {e}"))?;
+        }
+
         {
             let mut active = self.active_model_id.write().unwrap_or_else(|e| e.into_inner());
             *active = id.to_string();
-        }
-
-        if let Ok(db) = crate::storage::Database::open_default() {
-            let _ = db.set_kv("active_model_id", id);
         }
 
         Ok(())

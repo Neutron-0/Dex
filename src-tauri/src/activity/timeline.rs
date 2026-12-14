@@ -101,7 +101,11 @@ impl TimelineStore {
             }
             let list: Vec<ActivityItem> = items.iter().take(self.max_capacity).cloned().collect();
             if let Ok(json) = serde_json::to_string(&list) {
-                let _ = fs::write(path, json);
+                if let Err(e) = fs::write(path, json) {
+                    // Never swallow this: a silently dropped snapshot means
+                    // the timeline is empty again after a restart.
+                    log::warn!(target: "activity", "failed to persist the timeline snapshot: {e}");
+                }
             }
         }
     }

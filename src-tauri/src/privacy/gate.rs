@@ -133,26 +133,30 @@ impl PrivacyGate {
     }
 
     pub fn update_policy(&self, new_policy: PrivacyPolicy) -> Result<(), String> {
-        {
-            let mut guard = self.policy.write().map_err(|e| e.to_string())?;
-            *guard = new_policy.clone();
-        }
-
+        // Persist before applying: the SQLite row is authoritative, so a
+        // swallowed write would revert the policy on the next launch while
+        // the UI shows the new one.
         if let Some(ref storage_path) = self.storage_path {
             // SQLite persistence
             if let Ok(db) = crate::storage::Database::open_default() {
-                if let Ok(json) = serde_json::to_string(&new_policy) {
-                    let _ = db.set_kv("privacy_policy", &json);
-                }
+                let json = serde_json::to_string(&new_policy).map_err(|e| e.to_string())?;
+                db.set_kv("privacy_policy", &json)
+                    .map_err(|e| format!("Failed to persist the privacy policy: {e}"))?;
             }
 
             // JSON file mirror
             if let Some(parent) = storage_path.parent() {
-                let _ = fs::create_dir_all(parent);
+                fs::create_dir_all(parent)
+                    .map_err(|e| format!("Failed to create the privacy policy directory: {e}"))?;
             }
-            if let Ok(json) = serde_json::to_string_pretty(&new_policy) {
-                let _ = fs::write(storage_path, json);
-            }
+            let json = serde_json::to_string_pretty(&new_policy).map_err(|e| e.to_string())?;
+            fs::write(storage_path, json)
+                .map_err(|e| format!("Failed to write the privacy policy file: {e}"))?;
+        }
+
+        {
+            let mut guard = self.policy.write().map_err(|e| e.to_string())?;
+            *guard = new_policy;
         }
 
         Ok(())

@@ -576,12 +576,26 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
 
     let mut encrypted = merged;
     map_api_keys(&mut encrypted, encrypt_api_key);
+
+    // The SQLite row is authoritative (load_settings prefers it over the
+    // confy mirror). A failed DB write that is swallowed would leave the
+    // previous settings in charge while the UI reports success.
+    let mut db_error: Option<String> = None;
     if let Some(db) = crate::storage::Database::shared() {
-        if let Ok(json) = serde_json::to_string(&encrypted) {
-            let _ = db.set_kv("app_settings", &json);
+        match serde_json::to_string(&encrypted) {
+            Ok(json) => {
+                if let Err(e) = db.set_kv("app_settings", &json) {
+                    db_error = Some(format!("Failed to persist settings: {e}"));
+                }
+            }
+            Err(e) => db_error = Some(format!("Failed to serialize settings: {e}")),
         }
     }
-    confy::store("dex-pet", "config", &encrypted).map_err(|e| e.to_string())
+    let confy_result = confy::store("dex-pet", "config", &encrypted).map_err(|e| e.to_string());
+    if let Some(e) = db_error {
+        return Err(e);
+    }
+    confy_result
 }
 
 #[cfg(test)]
