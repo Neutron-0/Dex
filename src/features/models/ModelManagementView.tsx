@@ -21,6 +21,7 @@ export const ModelManagementView: React.FC = () => {
   const {
     models,
     isLoading,
+    error,
     downloadProgress,
     fetchModels,
     setActiveModel,
@@ -87,6 +88,12 @@ export const ModelManagementView: React.FC = () => {
         </button>
       </div>
 
+      {/* Failure banner: model fetch/download/activation errors must be visible */}
+      {error && (
+        <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
+          Local model operation failed: {error}
+        </p>
+      )}
       {/* Category Navigation Pills */}
       <div className="flex items-center gap-2 border-b border-[#1e2030] pb-3 text-xs">
         {['all', 'asr', 'vision', 'llm'].map((cat) => (

@@ -35,6 +35,7 @@ export const SettingsView: React.FC = () => {
   });
   const [saved, setSaved] = useState(false);
   const [egressNotice, setEgressNotice] = useState<string | null>(null);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   const {
     dictionary,
@@ -44,9 +45,10 @@ export const SettingsView: React.FC = () => {
     removeDictionaryTerm,
     fetchProfile,
     updateProfile,
+    error: voiceError,
   } = useVoiceStore();
 
-  const { policy, updatePolicy, fetchPolicy } = usePrivacyStore();
+  const { policy, updatePolicy, fetchPolicy, error: privacyError } = usePrivacyStore();
   const { resetOnboarding } = useOnboardingStore();
 
   useEffect(() => {
@@ -59,7 +61,18 @@ export const SettingsView: React.FC = () => {
   }, [fetchDictionary, fetchProfile, fetchPolicy]);
 
   const handleSave = async () => {
-    await tauriService.saveAppSettings(settings);
+    setSaveError(null);
+    try {
+      await tauriService.saveAppSettings(settings);
+    } catch (err: unknown) {
+      // A failed save must be visible: the backend now surfaces persistence
+      // failures, and swallowing them here would leave the user believing
+      // their settings were applied.
+      setSaved(false);
+      setEgressNotice(null);
+      setSaveError(`Settings were not saved: ${String(err)}`);
+      return;
+    }
     // Never silently revoke the user's privacy guarantee: saving an unrelated
     // preference (hotkey, persona) must not flip Strict Local-Only Mode off
     // just because a provider key happens to be stored. Surface the block and
@@ -152,6 +165,21 @@ export const SettingsView: React.FC = () => {
 
         {/* Save Button */}
         <div className="pt-2 space-y-2">
+          {saveError && (
+            <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
+              {saveError}
+            </p>
+          )}
+          {privacyError && (
+            <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
+              Privacy setting was not applied: {privacyError}
+            </p>
+          )}
+          {voiceError && (
+            <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
+              Voice/dictionary change was not saved: {voiceError}
+            </p>
+          )}
           {egressNotice && (
             <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
               {egressNotice}

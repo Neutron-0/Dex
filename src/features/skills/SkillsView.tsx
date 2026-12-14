@@ -129,6 +129,13 @@ export const SkillsView: React.FC = () => {
         </div>
       </div>
 
+      {/* Failure banner: a refused or failed skill must be visible, not only logged */}
+      {error && (
+        <div className="flex items-start gap-2 p-3 rounded-xl bg-rose-500/10 border border-rose-500/30 text-[11px] text-rose-200">
+          <ShieldCheck className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
       {/* Stats Cards */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
         <div
