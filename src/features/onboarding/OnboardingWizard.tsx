@@ -439,6 +439,21 @@ export const OnboardingWizard: React.FC = () => {
                   </div>
                 </div>
               )}
+
+              {/* Egress notice: finishing setup turns off Strict Local-Only
+                  Mode for cloud providers. Never flip that policy silently —
+                  the user is told exactly what leaves the machine. */}
+              {selectedProvider !== 'local-react' && selectedProvider !== 'local-vosk' && (
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
+                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    Cloud provider selected: finishing setup enables cloud egress and turns off Strict
+                    Local-Only Mode so {selectedProvider.toUpperCase()} can answer your requests. The
+                    local providers keep everything on this machine. Change it any time in
+                    Settings → Privacy.
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
