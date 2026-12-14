@@ -103,6 +103,10 @@ pub fn run() {
     let model_dir = PathBuf::from("models/vosk-model-small-en-us-0.15");
     let asr_engine = Arc::new(MultiAsrEngine::new(model_dir));
     let (mut voice_pipeline, mut voice_rx) = VoicePipeline::new(asr_engine, -45.0, 600);
+    // Restore saved dictation formatting preferences (language profile).
+    // VoicePipeline::new stays default-initialized so tests remain hermetic;
+    // only the real app setup reads the user's persisted profile.
+    voice_pipeline.profile = crate::voice::LanguageProfile::load();
     voice_pipeline.set_runtime(runtime_arc.clone());
 
     let (cancel_flag, state_arc) = voice_pipeline.cancel_handles();

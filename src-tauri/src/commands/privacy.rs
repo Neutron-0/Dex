@@ -151,12 +151,18 @@ pub async fn export_user_data(destination: Option<String>) -> Result<String, Str
     )
     .map_err(|e| format!("Cannot write history.json: {e}"))?;
 
-    // Copy the loose JSON stores the app keeps outside SQLite. Dictionary
-    // and timeline live under config_dir/Dex (their stores resolve
-    // config_dir); privacy/personalization under data_dir/Dex. Check both.
+    // Copy the loose JSON stores the app keeps outside SQLite. Dictionary,
+    // language profile and timeline live under config_dir/Dex (their stores
+    // resolve config_dir); privacy/personalization under data_dir/Dex. Check both.
     let data_dir = dex_data_dir();
     let config_dir = dirs::config_dir().map(|d| d.join("Dex"));
-    for name in ["dictionary.json", "privacy.json", "timeline.json", "personalization.json"] {
+    for name in [
+        "dictionary.json",
+        "language_profile.json",
+        "privacy.json",
+        "timeline.json",
+        "personalization.json",
+    ] {
         let source = data_dir
             .join(name)
             .exists()
@@ -172,6 +178,7 @@ pub async fn export_user_data(destination: Option<String>) -> Result<String, Str
 settings.json   provider/model/persona; API keys are redacted.\n\
 history.json    execution history, semantic memory and remaining state.\n\
 dictionary.json personal dictionary (if present).\n\
+language_profile.json dictation formatting preferences (if present).\n\
 privacy.json    privacy policy (if present).\n\
 timeline.json   recent activity timeline (if present).\n\n\
 This folder is a user-readable export, not a restorable backup of secrets.\n";
@@ -209,14 +216,19 @@ pub async fn delete_user_data(
     }
 
     let data_dir = dex_data_dir();
-    for name in ["dictionary.json", "timeline.json", "personalization.json"] {
+    for name in [
+        "dictionary.json",
+        "language_profile.json",
+        "timeline.json",
+        "personalization.json",
+    ] {
         let _ = std::fs::remove_file(data_dir.join(name));
     }
-    // Dictionary + timeline actually persist under config_dir/Dex (their
-    // stores resolve config_dir, not data_dir) — delete those copies too,
-    // or both resurrect on restart.
+    // Dictionary, language profile and timeline actually persist under
+    // config_dir/Dex (their stores resolve config_dir, not data_dir) —
+    // delete those copies too, or they resurrect on restart.
     if let Some(config_dir) = dirs::config_dir() {
-        for name in ["dictionary.json", "timeline.json"] {
+        for name in ["dictionary.json", "language_profile.json", "timeline.json"] {
             let _ = std::fs::remove_file(config_dir.join("Dex").join(name));
         }
     }
@@ -241,6 +253,12 @@ pub async fn delete_user_data(
         // matches the wiped store without a restart.
         let _ = crate::privacy::PrivacyGate::shared()
             .update_policy(crate::privacy::PrivacyPolicy::default());
+        // Dictation preferences are settings: reset the live profile under the
+        // pipeline lock so a concurrent update cannot re-persist wiped values.
+        {
+            let mut pipeline = voice.0.lock().await;
+            pipeline.profile = crate::voice::LanguageProfile::default();
+        }
         // Same for personalization: reset the live profile to defaults
         // (persisted as defaults) so the next mapping update cannot
         // resurrect the wiped profile from RAM.

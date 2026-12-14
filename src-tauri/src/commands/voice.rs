@@ -165,7 +165,14 @@ pub async fn update_language_profile(
     voice: State<'_, VoicePipelineHandle>,
 ) -> Result<(), String> {
     let mut pipeline = voice.0.lock().await;
-    pipeline.profile = profile;
+    let previous = pipeline.profile.clone();
+    pipeline.profile = profile.sanitized();
+    // Persist; a failed write must not leave RAM claiming a saved preference
+    // that the next launch will silently discard.
+    if let Err(e) = pipeline.profile.save() {
+        pipeline.profile = previous;
+        return Err(e);
+    }
     Ok(())
 }
 
