@@ -44,6 +44,11 @@ The `SecretRedactor` scans all outbound payloads against high-signal regex patte
 - Private RSA/EC Key Headers (`-----BEGIN PRIVATE KEY-----`)
 - Bearer Tokens
 - Dex bridge tokens (`dex_` + 32 hex characters)
+- Delimiter-embedded secrets: JSON values (`{"api_key":"sk-..."}`),
+  `KEY=value` assignments, URL passwords (`scheme://user:pass@host`), and
+  inline `Bearer` values are detected in the raw payload, not only as
+  standalone whitespace-delimited words. `read_file` output is redacted
+  with the same scanner before it reaches any observation surface.
 
 ---
 
@@ -75,5 +80,8 @@ tokens (`goal` scope, `read` scope).
 | Metadata enumeration is workspace-scoped | `list_directory`, `search_files` and `git_status` are Tier 0 inside the authorized workspace and Tier 3 (approval required) outside it |
 | Bounded enumeration | `list_directory` returns at most 2 000 entries after scanning at most 50 000; `search_files` walks at most 20 000 canonicalized directories |
 | Symlink/junction containment | Search roots are canonicalized before walking, so a link cannot escape the authorized workspace |
-| Sensitive paths | A single `path_is_blocked` policy (raw deny list, trailing dot/space aliases, `bridge.token`/`bridge.goal.token`/`bridge.read.token`, NTFS alternate data streams) guards `read_file`, `write_file`, `code_edit` and `apply_patch` |
+| Sensitive paths | A single `path_is_blocked` policy (raw deny list, trailing dot/space aliases, `bridge.token`/`bridge.goal.token`/`bridge.read.token`, `.env` files except templates, browser secret stores such as `Local State`, any `*.token` file, NTFS alternate data streams) guards `read_file`, `write_file`, `code_edit` and `apply_patch` |
 | Canonical re-check | The resolved path is re-checked after canonicalization, so an alias cannot bypass the deny list |
+| Verification checks obey the same policy | `VerificationSpec::FileExists` refuses protected paths and anything outside the authorized workspace instead of acting as a content oracle |
+| App launch is allowlist-based | Only friendly aliases the launcher maps (Spotify, Chrome, VS Code, ...) are Tier 1. Any explicit path, protocol, quoted/trailing-dot form, executable extension, or unlisted program is Tier 3 — enforced identically for `launch_app`, the `computer_use` `open_app` primitive, voice "open X", and bridge `/api/app` (friendly aliases only) |
+| Loopback fetch needs approval | `fetch_url` to loopback/private/link-local hosts or `.local`/`.lan`/`.internal` names is Tier 3; public URLs stay Tier 0 |

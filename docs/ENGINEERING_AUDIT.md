@@ -101,3 +101,98 @@ remaining logical gaps.
 - **Resource hygiene**: the SOM overlay no longer accumulates expired timer
   handles, and the inspector discards payload responses for a step that is
   no longer selected.
+
+## Hardening Round — Autonomy Parity, Verification Oracle & State Races
+
+Another code-reading audit round (Rust backend, frontend, IPC contracts in
+parallel). IPC verdict: no runtime-breaking drift (95 commands match);
+closed the remaining browser-mock gaps (`start_execution_dry_run`,
+`pause_execution`, `resume_execution`) and the `DevCaseMode`/`DictationMode`
+union gaps (`auto`, `continuous`).
+
+### Autonomy parity (`computer_use/autonomy.rs`, `native/win32.rs`)
+- **App launch is allowlist-based**: only the friendly aliases the launcher
+  maps are Tier 1. Any explicit path/protocol, quoted or trailing-dot form,
+  executable extension (`.exe/.bat/.ps1/.lnk/...`), or unlisted program is
+  Tier 3 — the old finite dangerous-name list missed `regsvr32`, `msbuild`,
+  `evil.exe`, `powershell.` and more. The same rule applies to `launch_app`,
+  the `computer_use` `open_app` primitive, the local bridge `/api/app`
+  endpoint (friendly aliases only; the bridge has no approval UI), and
+  voice "open X" (non-aliases refused by voice).
+- **Primitive parity**: `drag_drop`, `select_text`, `copy_selection` and
+  `resize_move_window` via `computer_use` are Tier 3, matching the
+  standalone tools; `voice_text_edit` delete operations are Tier 3.
+- **Verification oracle closed**: `VerificationSpec::FileExists` now obeys
+  the same policy as `read_file` — protected paths and anything outside
+  the authorized workspace are refused instead of returning a
+  1-bit-per-call content oracle.
+- **Loopback fetch is Tier 3**: `fetch_url` to loopback/private/link-local
+  hosts or `.local/.lan/.internal` names requires approval; public URLs
+  stay Tier 0 observation.
+- **Tier 4 patterns** are matched after stripping quotes/backticks and
+  collapsing whitespace, with token-boundary checks for short verbs (so
+  `Remove-Item "C:\x" -Force -Recurse` matches while benign JS
+  `model / scale` does not).
+
+### Secrets & sensitive paths (`privacy/redaction.rs`, `native/files.rs`)
+- The secret scanner now finds delimiter-embedded credentials
+  (`{"api_key":"sk-..."}`, `API_KEY=...`, URL passwords, inline `Bearer`
+  values) at the egress boundary, and `read_file` output is redacted
+  before it reaches any observation surface.
+- The sensitive-path denylist covers `.env` files (templates stay
+  readable), browser secret stores (`Local State`, `Web Data`), and any
+  `*.token` credential file.
+
+### Execution honesty (`tools/*`, `engine/*`, `models/*`, `native/*`)
+- Non-zero terminal exits fail the step (output included in the error);
+  invalid `cwd`/`repo_path` arguments are rejected instead of silently
+  running in the process directory; planned runs that stop at the step cap
+  with steps still pending, and agent-loop runs that exhaust turns without
+  a final answer, finalize as failed — not completed.
+- `SendInput` insertion counts, foreground-focus verification and
+  `PostMessageW` results are propagated instead of assumed.
+- Model downloads extract into a staging directory and swap into place
+  (with backup-restore on failure) so a failed re-download cannot destroy
+  the working model; provider/Whisper response bodies are read with hard
+  byte caps; the shared HTTP client refuses redirects into local/private
+  hosts.
+- Skills run through one shared `SkillManager` (no per-call catalog copies
+  that could lost-update each other's manifests); execution stats persist
+  best-effort so a manifest failure cannot turn a completed run into a
+  retry-inducing error; approval dialogs for `execute_skill` now show the
+  script path, fingerprint and a redacted excerpt of the code being
+  approved.
+- Log files rotate mid-run at the 5 MB cap (previously only at startup),
+  log lines are secret-redacted before persisting, and crash reports are
+  pruned to the newest 20.
+- Wipes are refused while an execution is live (a live run would re-save
+  its history on finalize), and the DB checkpoints/vacuums after a wipe.
+
+### Frontend races (`src/`)
+- The main window no longer mounts the SOM overlay: it rendered
+  screen-space badges inside the dashboard and its window-sync hid the
+  main window itself on mount. Overlay sync is guarded to the overlay
+  window label, and badge expiry uses a single superseding timer.
+- `loadExecution` is sequence-guarded (post-await hijack re-checked),
+  fails loudly for missing records instead of navigating History to a
+  stale graph, and rebuilds the approval dialog when loading a
+  `waiting_approval` run. A reply arriving after `ExecutionStarted` no
+  longer orphans the run as "failed" — it reconciles against the backend.
+- Chat projections: completion/failure no longer overwrite approval-audit
+  messages, cancelled/paused/resumed runs project correctly, and the graph
+  is bound to its execution id (foreign-run events dropped).
+- Personalization edits are refused until the backend profile has loaded
+  (defaults can no longer be written over stored mappings); store
+  fetch/confirm sequencing was aligned across privacy, voice, attention,
+  models and skills stores; the timeline can no longer resurrect cleared
+  items through the snapshot merge or survive a data wipe.
+- Provider test/validation results are invalidated by credential, model
+  and endpoint edits and by external provider replacement; the voice
+  audition speaks through the exact selected engine (no silent cloud
+  substitution for an explicit local choice); onboarding load/test races
+  and pre-load-editable settings sections (now inert until loaded) were
+  closed; dry-run history entries rerun as dry runs.
+- Accessibility: approval dialog semantics + safe-default focus, real
+  buttons/radio semantics for step cards, skill filters, onboarding
+  providers and voice cards, `aria-label`s on icon controls, and input
+  length bounds matching the backend caps.
