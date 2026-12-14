@@ -34,6 +34,7 @@ export const SettingsView: React.FC = () => {
     require_plan_approval: false,
   });
   const [saved, setSaved] = useState(false);
+  const [egressNotice, setEgressNotice] = useState<string | null>(null);
 
   const {
     dictionary,
@@ -59,10 +60,20 @@ export const SettingsView: React.FC = () => {
 
   const handleSave = async () => {
     await tauriService.saveAppSettings(settings);
-    if (settings.provider !== 'ollama' && settings.api_key.trim().length > 0) {
-      if (policy.local_only_mode || !policy.allow_cloud_egress) {
-        await updatePolicy({ local_only_mode: false, allow_cloud_egress: true });
-      }
+    // Never silently revoke the user's privacy guarantee: saving an unrelated
+    // preference (hotkey, persona) must not flip Strict Local-Only Mode off
+    // just because a provider key happens to be stored. Surface the block and
+    // let the user decide in the Privacy section instead.
+    if (
+      settings.provider !== 'ollama' &&
+      settings.api_key.trim().length > 0 &&
+      (policy.local_only_mode || !policy.allow_cloud_egress)
+    ) {
+      setEgressNotice(
+        'Saved. Cloud egress is currently blocked (Strict Local-Only Mode / cloud egress off), so requests to this provider will fail until you allow cloud egress in "Privacy Gate & Signal Permissions" above.'
+      );
+    } else {
+      setEgressNotice(null);
     }
     setSaved(true);
     setTimeout(() => setSaved(false), 2500);
@@ -140,7 +151,12 @@ export const SettingsView: React.FC = () => {
         </div>
 
         {/* Save Button */}
-        <div className="pt-2">
+        <div className="pt-2 space-y-2">
+          {egressNotice && (
+            <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
+              {egressNotice}
+            </p>
+          )}
           <button
             onClick={handleSave}
             className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium transition-colors shadow-lg shadow-violet-600/30 cursor-pointer"

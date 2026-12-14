@@ -230,6 +230,24 @@ impl Default for AppSettings {
     }
 }
 
+/// Adopt `GROQ_API_KEY` only when the active provider is Groq. A Groq key is
+/// scoped to api.groq.com; sending it to any other provider's endpoint is a
+/// guaranteed 401 and, worse, leaks the credential to a third party.
+fn apply_groq_env_key(settings: &mut AppSettings, env_key: Option<String>) {
+    if !settings.api_key.trim().is_empty() {
+        return;
+    }
+    if !settings.provider.eq_ignore_ascii_case("groq") {
+        return;
+    }
+    if let Some(key) = env_key {
+        let trimmed = key.trim();
+        if !trimmed.is_empty() {
+            settings.api_key = trimmed.to_string();
+        }
+    }
+}
+
 pub fn load_settings() -> AppSettings {
     let mut settings = if let Some(db) = crate::storage::Database::shared() {
         if let Some(json) = db.get_kv("app_settings") {
@@ -248,13 +266,7 @@ pub fn load_settings() -> AppSettings {
     // Keys are encrypted at rest (DPAPI); restore plaintext in memory only.
     map_api_keys(&mut settings, decrypt_api_key);
 
-    if settings.api_key.trim().is_empty() {
-        if let Ok(env_key) = std::env::var("GROQ_API_KEY") {
-            if !env_key.trim().is_empty() {
-                settings.api_key = env_key.trim().to_string();
-            }
-        }
-    }
+    apply_groq_env_key(&mut settings, std::env::var("GROQ_API_KEY").ok());
 
     // Auto-migrate broken, invalid or deprecated default model slugs
     migrate_groq_key_stored_under_xai(&mut settings);
@@ -561,5 +573,33 @@ mod tests {
         migrate_groq_key_stored_under_xai(&mut settings);
         assert_eq!(settings.provider, "grok");
         assert_eq!(settings.model, "grok-2");
+    }
+
+    #[test]
+    fn groq_env_key_never_leaks_to_another_provider() {
+        // Groq credential must not be sent to api.openai.com (or any other
+        // endpoint) just because the process has GROQ_API_KEY exported.
+        let mut openai = AppSettings {
+            provider: "openai".to_string(),
+            ..Default::default()
+        };
+        apply_groq_env_key(&mut openai, Some("gsk_envvalue".to_string()));
+        assert!(openai.api_key.is_empty());
+
+        let mut groq = AppSettings {
+            provider: "groq".to_string(),
+            ..Default::default()
+        };
+        apply_groq_env_key(&mut groq, Some("  gsk_envvalue  ".to_string()));
+        assert_eq!(groq.api_key, "gsk_envvalue");
+
+        // A stored key always wins over the environment.
+        let mut stored = AppSettings {
+            provider: "groq".to_string(),
+            api_key: "gsk_stored".to_string(),
+            ..Default::default()
+        };
+        apply_groq_env_key(&mut stored, Some("gsk_envvalue".to_string()));
+        assert_eq!(stored.api_key, "gsk_stored");
     }
 }
