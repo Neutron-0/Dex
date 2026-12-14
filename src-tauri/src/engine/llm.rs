@@ -147,7 +147,11 @@ impl LlmClient {
         if p == "ollama" {
             true // local ollama doesn't require an api key
         } else if p == "custom" || p == "local" {
-            !self.api_key.trim().is_empty() || !self.base_url.trim().is_empty()
+            // A custom endpoint must be explicit. Accepting a bare API key
+            // here used to resolve the (empty) base URL to the OpenAI
+            // endpoint — shipping the user's key and prompts to a provider
+            // they never selected.
+            !self.base_url.trim().is_empty()
         } else {
             !self.api_key.trim().is_empty()
         }
@@ -218,13 +222,24 @@ impl LlmClient {
             match self.provider.to_lowercase().as_str() {
                 "openrouter" => "https://openrouter.ai/api/v1".to_string(),
                 "nvidia" => "https://integrate.api.nvidia.com/v1".to_string(),
-                "grok" if self.api_key.starts_with("gsk_") => "https://api.groq.com/openai/v1".to_string(),
+                // A Groq key (`gsk_…`) pasted while the xAI/Grok provider is
+                // selected must never be sent to api.x.ai. Model discovery
+                // already reroutes this case to Groq — do the same here so
+                // the chat/completions path cannot leak the key to xAI.
+                "grok" | "xai" if self.api_key.starts_with("gsk_") => {
+                    "https://api.groq.com/openai/v1".to_string()
+                }
                 "grok" | "xai" => "https://api.x.ai/v1".to_string(),
                 "groq" => "https://api.groq.com/openai/v1".to_string(),
                 "gemini" => "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
                 "deepseek" => "https://api.deepseek.com/v1".to_string(),
                 "ollama" => "http://localhost:11434/v1".to_string(),
                 "anthropic" => "https://api.anthropic.com/v1".to_string(),
+                // Never fall back to a cloud default for a custom/local
+                // provider: with no explicit endpoint the request would go
+                // to api.openai.com together with the key the user pasted
+                // for their own proxy.
+                "custom" | "local" => String::new(),
                 _ => "https://api.openai.com/v1".to_string(),
             }
         };
@@ -436,6 +451,15 @@ impl LlmClient {
 
         let provider_lower = self.provider.to_lowercase();
         let base_url = self.resolve_base_url();
+        if base_url.trim().is_empty() {
+            // Custom/local provider without an endpoint: fail with a clear
+            // message instead of building a request against an empty URL
+            // (which would previously resolve to a cloud default).
+            return Err(format!(
+                "No endpoint configured for provider '{}'. Set a base URL (for example http://localhost:1234/v1) in Settings.",
+                self.provider
+            ));
+        }
 
         // Enforce Authoritative Privacy Gate & Outbound Data Egress Policy
         let gate = crate::privacy::PrivacyGate::shared();
@@ -614,6 +638,12 @@ impl LlmClient {
 
         let model_name = self.resolve_model_for_role(TaskRole::Vision);
         let base_url = self.resolve_base_url();
+        if base_url.trim().is_empty() {
+            return Err(format!(
+                "No endpoint configured for provider '{}'. Set a base URL (for example http://localhost:1234/v1) in Settings.",
+                self.provider
+            ));
+        }
 
         // Enforce Privacy Gate for Vision
         let gate = crate::privacy::PrivacyGate::shared();
@@ -767,4 +797,83 @@ fn clean_markdown_code_fences(text: &str) -> String {
         return stripped.strip_suffix("```").unwrap_or(stripped).trim().to_string();
     }
     t.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_provider_without_endpoint_never_resolves_to_a_cloud_url() {
+        let client = LlmClient::new(
+            "custom".to_string(),
+            "my-model".to_string(),
+            "sk-user-pasted-key".to_string(),
+            String::new(),
+        );
+        assert_eq!(
+            client.resolve_base_url(),
+            "",
+            "a custom provider without a base URL must not fall back to api.openai.com"
+        );
+        assert!(
+            !client.is_configured(),
+            "a custom provider without an endpoint is not configured"
+        );
+    }
+
+    #[test]
+    fn custom_provider_with_explicit_endpoint_is_usable() {
+        let client = LlmClient::new(
+            "custom".to_string(),
+            "my-model".to_string(),
+            String::new(),
+            "http://localhost:1234/v1".to_string(),
+        );
+        assert_eq!(client.resolve_base_url(), "http://localhost:1234/v1");
+        assert!(client.is_configured());
+        assert!(
+            client.is_local_endpoint(),
+            "a loopback custom endpoint must be treated as local"
+        );
+    }
+
+    #[test]
+    fn known_cloud_providers_keep_their_documented_endpoint() {
+        let openai = LlmClient::new(
+            "openai".to_string(),
+            "gpt-4o-mini".to_string(),
+            "sk-test".to_string(),
+            String::new(),
+        );
+        assert_eq!(openai.resolve_base_url(), "https://api.openai.com/v1");
+        assert!(openai.is_configured());
+    }
+
+    #[test]
+    fn a_groq_key_under_the_xai_provider_is_never_sent_to_xai() {
+        // Model discovery already reroutes `gsk_…` keys to Groq; the chat
+        // path must agree, or the credential leaks to api.x.ai.
+        for provider in ["grok", "xai"] {
+            let client = LlmClient::new(
+                provider.to_string(),
+                "llama-3.3-70b-versatile".to_string(),
+                "gsk_testvalue".to_string(),
+                String::new(),
+            );
+            assert_eq!(
+                client.resolve_base_url(),
+                "https://api.groq.com/openai/v1",
+                "provider {provider} must route gsk_ keys to Groq"
+            );
+        }
+        // A real xAI key still goes to xAI.
+        let xai = LlmClient::new(
+            "xai".to_string(),
+            "grok-2".to_string(),
+            "xai-test".to_string(),
+            String::new(),
+        );
+        assert_eq!(xai.resolve_base_url(), "https://api.x.ai/v1");
+    }
 }

@@ -160,6 +160,10 @@ pub fn resolve_provider_base_url(provider: &str, base_url: &str) -> String {
             "deepseek" => "https://api.deepseek.com/v1".to_string(),
             "ollama" => "http://localhost:11434/v1".to_string(),
             "anthropic" => "https://api.anthropic.com/v1".to_string(),
+            // A custom provider without an explicit endpoint must not fall
+            // back to a cloud default — the pasted key would be sent to
+            // api.openai.com, a provider the user never selected.
+            "custom" | "local" => String::new(),
             _ => "https://api.openai.com/v1".to_string(),
         }
     };
@@ -375,6 +379,17 @@ pub async fn validate_provider(
         return base_result(
             ProviderValidationStatus::NotConfigured,
             "No API key configured. Paste a key, then validate to discover available models.".to_string(),
+            None,
+            vec![],
+        );
+    }
+
+    if effective_base_url.trim().is_empty() {
+        // No endpoint to talk to (custom provider without a base URL).
+        // Never substitute a cloud default here.
+        return base_result(
+            ProviderValidationStatus::NotConfigured,
+            "No endpoint configured for this provider. Enter a base URL (for example http://localhost:1234/v1) before validating.".to_string(),
             None,
             vec![],
         );
@@ -607,5 +622,42 @@ mod tests {
             resolve_provider_base_url("groq", "https://api.groq.com/openai/v1/models"),
             "https://api.groq.com/openai/v1"
         );
+    }
+
+    #[test]
+    fn custom_provider_never_falls_back_to_a_cloud_endpoint() {
+        // No base URL -> no endpoint. Falling back to api.openai.com would
+        // send the user's pasted key and prompts to a provider they never
+        // selected.
+        assert_eq!(resolve_provider_base_url("custom", ""), "");
+        assert_eq!(resolve_provider_base_url("custom", "   "), "");
+        assert_eq!(resolve_provider_base_url("local", ""), "");
+        // An explicit endpoint is still honoured.
+        assert_eq!(
+            resolve_provider_base_url("custom", "http://localhost:1234/v1"),
+            "http://localhost:1234/v1"
+        );
+        // Known cloud providers keep their documented default.
+        assert_eq!(
+            resolve_provider_base_url("openai", ""),
+            "https://api.openai.com/v1"
+        );
+    }
+
+    #[tokio::test]
+    async fn validating_a_custom_provider_without_endpoint_is_not_configured() {
+        let result = validate_provider(
+            "custom".to_string(),
+            "sk-user-pasted-key".to_string(),
+            String::new(),
+        )
+        .await;
+        assert_eq!(result.status, ProviderValidationStatus::NotConfigured);
+        assert!(
+            result.message.to_lowercase().contains("base url"),
+            "unexpected message: {}",
+            result.message
+        );
+        assert!(result.models.is_empty());
     }
 }
