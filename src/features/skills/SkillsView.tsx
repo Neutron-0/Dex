@@ -84,7 +84,7 @@ export const SkillsView: React.FC = () => {
     try {
       setEngineeringStatus('Executing test run & auto-debugging in sandbox...');
       const learned = await selfEngineerSkill(intentInput.trim(), instructionInput.trim());
-      setEngineeringStatus(`Success! New skill "${learned.name}" has been engineered and tested.`);
+      setEngineeringStatus(`Success! New skill "${learned.name}" has been engineered and registered — it has not run yet. Use Code to review the script, then Run to test it.`);
       if (successTimerRef.current !== null) window.clearTimeout(successTimerRef.current);
       successTimerRef.current = window.setTimeout(() => {
         successTimerRef.current = null;

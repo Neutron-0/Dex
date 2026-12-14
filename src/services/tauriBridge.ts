@@ -404,9 +404,6 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         },
       ] as unknown as T;
 
-    case 'get_model_status':
-      return { status: 'installed' } as unknown as T;
-
     case 'set_active_model':
     case 'warmup_model':
       return 'Model successfully warmed up' as unknown as T;
@@ -448,8 +445,6 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'start_dictation':
     case 'start_assistant':
-    case 'start_continuous_listening':
-    case 'stop_continuous_listening':
     case 'stop_dictation':
     case 'cancel_dictation':
       return undefined as unknown as T;
@@ -473,9 +468,6 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'update_language_profile':
       return undefined as unknown as T;
 
-    case 'check_signal_access':
-      return true as unknown as T;
-
     case 'resolve_feature_flags':
       return {
         dictation_enabled: true,
@@ -483,9 +475,6 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         coding_agent_observation: true,
         cloud_egress_permitted: false,
       } as unknown as T;
-
-    case 'validate_egress_payload':
-      return { allowed: true } as unknown as T;
 
     case 'complete_onboarding':
     case 'reset_onboarding':
@@ -570,23 +559,6 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'read_skill_code':
       return 'rundll32.exe user32.dll,LockWorkStation' as unknown as T;
 
-    case 'get_skill': {
-      const skillId = (args.skillId as string) || (args.skill_id as string) || 'lock_pc';
-      return {
-        id: skillId,
-        name: skillId.replace(/_/g, ' ').toUpperCase(),
-        description: `Executable automation skill for ${skillId}`,
-        triggers: [skillId.replace(/_/g, ' ')],
-        script_path: `skills/presets/${skillId}.ps1`,
-        script_type: 'powershell',
-        created_by: 'system',
-        created_at_ms: Date.now(),
-        last_executed_ms: Date.now(),
-        execution_count: 1,
-        is_favorite: true,
-      } as unknown as T;
-    }
-
     case 'learn_new_skill':
     case 'self_engineer_skill':
       return {
@@ -657,14 +629,6 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'test_laya_connection':
       return 'Laya Decision Engine operational (Browser Mock)' as unknown as T;
 
-    case 'evaluate_laya_decision':
-      return {
-        intent: 'snap_window',
-        confidence: 0.92,
-        is_confident: true,
-        source: 'laya_system_1_mock'
-      } as unknown as T;
-
     case 'list_native_voices':
       return [
         { id: 'Microsoft David Desktop', name: 'David (US Male)', gender: 'Male', lang: 'en-US', description: 'Deep male' },
@@ -703,27 +667,10 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       throw new Error('Browser preview: no backend available to test the connection. Use the desktop app.');
 
     case 'show_main_window':
-    case 'hide_main_window':
-    case 'show_pet_window':
     case 'hide_pet_window':
     case 'pet_drag_start':
     case 'pet_drag_end':
       return undefined as unknown as T;
-
-    case 'toggle_main_window':
-    case 'toggle_pet_window':
-      return true as unknown as T;
-
-    case 'get_pet_window_info':
-      return {
-        exists: true,
-        visible: true,
-        always_on_top: true,
-        x: 1600,
-        y: 700,
-        width: 260,
-        height: 320,
-      } as unknown as T;
 
     default:
       // Fail loud instead of fake-succeeding with undefined: callers that
