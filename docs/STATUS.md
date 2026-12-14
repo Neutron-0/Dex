@@ -1,5 +1,7 @@
 # DEX — System Capabilities & Verification Status
 
+> New session? Start with [AI_HANDOFF.md](AI_HANDOFF.md) (rules, architecture, verification, residuals), then this matrix.
+
 > **Release Version**: `v0.3.0 Hands-Free Zero-Touch Computing Release`  
 > **Rust Unit & Integration Tests**: 315 Passed, 0 Failed, 1 Ignored (316 defined across 25 Test Suites: lib unit tests + 24 integration files)  
 > **Frontend TypeScript**: Clean Build (0 Errors, Vite Production Bundle)  

@@ -1864,6 +1864,7 @@ scripts/check-secrets.ps1  # Zero credential leaks
 | [SECURITY.md](docs/SECURITY.md) | PrivacyGate, SecretRedactor, DataEgressPolicy |
 | [ACTIVITY.md](docs/ACTIVITY.md) | Activity bus, 3000ms dedup, 500-item timeline |
 | [STATUS.md](docs/STATUS.md) | 19 subsystems verified, 316 tests, 0 failures |
+| [AI_HANDOFF.md](docs/AI_HANDOFF.md) | Single-entry AI/session handoff: rules, architecture map, safety invariants, verification, residuals |
 | [BASELINE.md](docs/BASELINE.md) | Performance benchmarks across operational phases |
 | [AGENT_INTEGRATIONS.md](docs/AGENT_INTEGRATIONS.md) | Cursor & Claude Code non-invasive monitoring |
 | [ATTENTION.md](docs/ATTENTION.md) | Attention policy state machine (4 modes) |
