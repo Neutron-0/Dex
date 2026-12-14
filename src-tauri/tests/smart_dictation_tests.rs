@@ -16,7 +16,9 @@ fn test_filler_removal() {
 fn test_spoken_punctuation_transformations() {
     let text = "hello comma world period are you ready question mark yes exclamation point";
     let formatted = DictationFormatter::replace_spoken_punctuation(text);
-    assert_eq!(formatted, "hello , world . are you ready ? yes !");
+    // Punctuation replacements glue to the preceding word (no leading
+    // space) — the spaced form was the old split/join artifact.
+    assert_eq!(formatted, "hello, world. are you ready? yes!");
 }
 
 #[test]

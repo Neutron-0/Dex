@@ -216,6 +216,37 @@ impl LlmClient {
 
     /// Resolve effective base URL for current provider
     pub fn resolve_base_url(&self) -> String {
+        // Groq-key reroute must also fire when a preset xAI base URL was
+        // saved by the provider switch (the common case): the empty-URL
+        // arm below never sees it, and the key would leak to api.x.ai on
+        // the chat path even though model discovery reroutes it.
+        {
+            let p = self.provider.to_lowercase();
+            if (p == "grok" || p == "xai") && self.api_key.trim().starts_with("gsk_") {
+                let host = self
+                    .base_url
+                    .split("://")
+                    .nth(1)
+                    .unwrap_or(&self.base_url)
+                    .split(['/', '?', '#'])
+                    .next()
+                    .unwrap_or("")
+                    .rsplit('@')
+                    .next()
+                    .unwrap_or("")
+                    .trim_start_matches('[')
+                    .split(']')
+                    .next()
+                    .unwrap_or("")
+                    .split(':')
+                    .next()
+                    .unwrap_or("")
+                    .to_ascii_lowercase();
+                if host != "groq.com" && host != "api.groq.com" {
+                    return Self::clean_base_url("https://api.groq.com/openai/v1");
+                }
+            }
+        }
         let raw = if !self.base_url.trim().is_empty() {
             self.base_url.clone()
         } else {
@@ -875,5 +906,37 @@ mod tests {
             String::new(),
         );
         assert_eq!(xai.resolve_base_url(), "https://api.x.ai/v1");
+    }
+
+    #[test]
+    fn groq_key_reroutes_even_with_preset_xai_base_url() {
+        // Provider switching in Settings saves the xAI endpoint into
+        // base_url; the reroute must not depend on the URL being empty.
+        for preset in [
+            "https://api.x.ai/v1",
+            "https://api.x.ai/v1/chat/completions",
+            "https://groq.com.evil.example/v1",
+            "http://localhost:11434/v1",
+        ] {
+            let client = LlmClient::new(
+                "grok".to_string(),
+                "llama-3.3-70b-versatile".to_string(),
+                "gsk_testvalue".to_string(),
+                preset.to_string(),
+            );
+            assert_eq!(
+                client.resolve_base_url(),
+                "https://api.groq.com/openai/v1",
+                "preset {preset:?} must not receive a gsk_ key"
+            );
+        }
+        // An explicit Groq endpoint is respected as-is.
+        let groq = LlmClient::new(
+            "grok".to_string(),
+            "llama-3.3-70b-versatile".to_string(),
+            "gsk_testvalue".to_string(),
+            "https://api.groq.com/openai/v1".to_string(),
+        );
+        assert_eq!(groq.resolve_base_url(), "https://api.groq.com/openai/v1");
     }
 }

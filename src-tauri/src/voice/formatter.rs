@@ -37,18 +37,21 @@ impl DictationFormatter {
             text = Self::replace_spoken_punctuation(&text);
         }
 
-        // 3. Developer mode casing transformation (if configured)
-        if profile.dev_case_mode != DevCaseMode::Normal && profile.dev_case_mode != DevCaseMode::Auto {
+        // 3. Developer mode casing transformation (if configured). The
+        // dictionary step below still runs afterwards (the old early
+        // return skipped vocabulary corrections entirely in dev modes).
+        let dev_case_applied =
+            profile.dev_case_mode != DevCaseMode::Normal && profile.dev_case_mode != DevCaseMode::Auto;
+        if dev_case_applied {
             text = Self::apply_dev_case(&text, profile.dev_case_mode);
-            return text;
-        }
+        } else {
+            // 4. Polish spacing around punctuation marks
+            text = Self::clean_punctuation_spacing(&text);
 
-        // 4. Polish spacing around punctuation marks
-        text = Self::clean_punctuation_spacing(&text);
-
-        // 5. Capitalize sentences
-        if profile.auto_capitalize {
-            text = Self::capitalize_sentences(&text);
+            // 5. Capitalize sentences
+            if profile.auto_capitalize {
+                text = Self::capitalize_sentences(&text);
+            }
         }
 
         // 6. Apply Personal Dictionary custom vocabulary and proper nouns
@@ -92,8 +95,20 @@ impl DictationFormatter {
         for word in words {
             let stripped = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
             if fillers.contains(&stripped.as_str()) {
-                // If the word had trailing punctuation attached (e.g. "um,"), preserve the punctuation on the previous word if possible
-                let trailing: String = word.chars().filter(|c| !c.is_alphanumeric()).collect();
+                // Preserve only the TRAILING punctuation suffix ("um," -> ","
+                // moves to the previous word). Collecting every non-alnum
+                // char also dragged leading punctuation like "(um)" parens
+                // onto the previous word.
+                // Only sentence punctuation carries over ("um," -> ",");
+                // brackets around a filler ("(um)") are dropped with it.
+                let trailing: String = word
+                    .chars()
+                    .rev()
+                    .take_while(|c| matches!(c, '.' | ',' | '!' | '?' | ';' | ':'))
+                    .collect::<String>()
+                    .chars()
+                    .rev()
+                    .collect();
                 if !trailing.is_empty() {
                     if let Some(prev) = clean_words.last_mut() {
                         prev.push_str(&trailing);
@@ -160,58 +175,139 @@ impl DictationFormatter {
         result
     }
 
-    /// Helper to replace whole words only (case-insensitive) while protecting derived words
+    /// Split a word token into (leading punctuation, core, trailing
+    /// punctuation) at alphanumeric boundaries.
+    fn split_word_punct(word: &str) -> (String, String, String) {
+        let first = word.find(|c: char| c.is_alphanumeric());
+        let last = word.rfind(|c: char| c.is_alphanumeric());
+        match (first, last) {
+            (Some(f), Some(l)) if f <= l => (
+                word[..f].to_string(),
+                word[f..=l].to_string(),
+                word[l + 1..].to_string(),
+            ),
+            _ => (String::new(), String::new(), word.to_string()),
+        }
+    }
+
+    /// Helper to replace whole words only (case-insensitive) while protecting derived words.
+    ///
+    /// Whitespace separators are preserved verbatim (including the
+    /// newlines inserted by earlier "new paragraph"/"new line"
+    /// replacements, which the old split_whitespace+join destroyed).
+    /// Leading punctuation of a matched word/phrase and trailing
+    /// punctuation of its last word are kept around the replacement.
     fn replace_word_boundary_phrase(text: &str, phrase: &str, replacement: &str) -> String {
-        let words: Vec<&str> = text.split_whitespace().collect();
-        if words.is_empty() {
+        // Tokenize into alternating word / whitespace-separator parts.
+        let mut parts: Vec<(bool, String)> = Vec::new(); // (is_word, text)
+        let mut cur = String::new();
+        let mut cur_is_word: Option<bool> = None;
+        for ch in text.chars() {
+            let is_word = !ch.is_whitespace();
+            match cur_is_word {
+                Some(w) if w == is_word => cur.push(ch),
+                Some(w) => {
+                    parts.push((w, std::mem::take(&mut cur)));
+                    cur_is_word = Some(is_word);
+                    cur.push(ch);
+                }
+                None => {
+                    cur_is_word = Some(is_word);
+                    cur.push(ch);
+                }
+            }
+        }
+        if let Some(w) = cur_is_word {
+            parts.push((w, cur));
+        }
+        if parts.is_empty() {
             return text.to_string();
         }
 
         let phrase_parts: Vec<&str> = phrase.split_whitespace().collect();
         let phrase_len = phrase_parts.len();
+        // Word-part indices in order.
+        let word_indices: Vec<usize> = parts
+            .iter()
+            .enumerate()
+            .filter(|(_, (is_word, _))| *is_word)
+            .map(|(i, _)| i)
+            .collect();
+        let core_of = |part_idx: usize| -> String {
+            Self::split_word_punct(&parts[part_idx].1).1.to_lowercase()
+        };
 
-        if phrase_len == 1 {
-            let target = phrase_parts[0];
-            let mut result_words = Vec::with_capacity(words.len());
-
-            for word in words {
-                let stripped = word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-                if stripped == target {
-                    let mut rep = replacement.to_string();
-                    let trailing: String = word.chars().filter(|c| !c.is_alphanumeric() && *c != '-' && *c != '_').collect();
-                    rep.push_str(&trailing);
-                    result_words.push(rep);
-                } else {
-                    result_words.push(word.to_string());
+        let mut matched_word_positions: Vec<usize> = Vec::new(); // word_indices positions consumed
+        let mut wi = 0usize;
+        let mut replacements: std::collections::HashMap<usize, String> = std::collections::HashMap::new();
+        while wi < word_indices.len() {
+            let matches = wi + phrase_len <= word_indices.len()
+                && (0..phrase_len).all(|off| {
+                    core_of(word_indices[wi + off]) == phrase_parts[off].to_lowercase()
+                });
+            if matches {
+                let first_lead = Self::split_word_punct(&parts[word_indices[wi]].1).0;
+                let last_trail_full = Self::split_word_punct(&parts[word_indices[wi + phrase_len - 1]].1).2;
+                let trail = last_trail_full
+                    .strip_prefix(replacement)
+                    .map(|s| s.to_string())
+                    .unwrap_or(last_trail_full);
+                replacements.insert(
+                    wi,
+                    format!("{first_lead}{replacement}{trail}"),
+                );
+                for off in 1..phrase_len {
+                    matched_word_positions.push(wi + off);
                 }
+                wi += phrase_len;
+            } else {
+                wi += 1;
             }
-
-            result_words.join(" ")
-        } else {
-            // Multi-word phrase matching
-            let mut i = 0;
-            let mut result_words = Vec::new();
-
-            while i < words.len() {
-                if i + phrase_len <= words.len() {
-                    let slice_matches = (0..phrase_len).all(|offset| {
-                        let word_clean = words[i + offset].trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
-                        word_clean == phrase_parts[offset]
-                    });
-
-                    if slice_matches {
-                        result_words.push(replacement.to_string());
-                        i += phrase_len;
-                        continue;
-                    }
-                }
-
-                result_words.push(words[i].to_string());
-                i += 1;
-            }
-
-            result_words.join(" ")
         }
+        let mut final_out = String::with_capacity(text.len());
+        let mut word_pos = 0usize;
+        for (is_word, part_text) in parts.iter() {
+            if *is_word {
+                if let Some(rep) = replacements.get(&word_pos) {
+                    final_out.push_str(rep);
+                } else if !matched_word_positions.contains(&word_pos) {
+                    final_out.push_str(part_text);
+                }
+                word_pos += 1;
+            } else {
+                // Preserve separator unless it lies strictly INSIDE a
+                // matched phrase (between its first word and a consumed
+                // following word).
+                let inside_phrase = {
+                    let mut inside = false;
+                    if word_pos >= 1 {
+                        // separator following word (word_pos-1): inside a
+                        // phrase iff that word was a phrase START and more
+                        // phrase words follow, i.e. the next word position
+                        // is a consumed continuation.
+                        if replacements.contains_key(&(word_pos - 1))
+                            && matched_word_positions.contains(&word_pos)
+                        {
+                            inside = true;
+                        }
+                    }
+                    inside
+                };
+                // Glue punctuation replacements to the previous word: the
+                // separator before a replacement that STARTS with sentence
+                // punctuation (".", ",", "!", "?", ":", ";") is dropped, so
+                // "end period." becomes "end." not "end .".
+                let glue_punct = !inside_phrase
+                    && part_text.chars().all(|c| c != '\n')
+                    && replacements.get(&word_pos).is_some_and(|rep| {
+                        rep.starts_with(['.', ',', '!', '?', ':', ';'])
+                    });
+                if !inside_phrase && !glue_punct {
+                    final_out.push_str(part_text);
+                }
+            }
+        }
+        final_out
     }
 
     /// Clean up awkward whitespace around punctuation marks
@@ -233,20 +329,41 @@ impl DictationFormatter {
         cleaned
     }
 
-    /// Capitalize the first letter of each sentence
+    /// Capitalize the first letter of each sentence.
+    ///
+    /// Exceptions so common text is not mangled: a period followed by a
+    /// digit is a decimal (`3.14 is` stays lowercase), and a period after
+    /// a single-letter abbreviation segment (`e.g. this`, `i.e. that`)
+    /// does not start a new sentence.
     pub fn capitalize_sentences(text: &str) -> String {
+        let chars: Vec<char> = text.chars().collect();
         let mut result = String::with_capacity(text.len());
         let mut capitalize_next = true;
 
-        for ch in text.chars() {
+        for (i, &ch) in chars.iter().enumerate() {
             if capitalize_next && ch.is_alphabetic() {
                 result.extend(ch.to_uppercase());
                 capitalize_next = false;
-            } else {
-                result.push(ch);
-                if ch == '.' || ch == '!' || ch == '?' || ch == '\n' {
+                continue;
+            }
+            result.push(ch);
+            if ch == '.' {
+                let next_is_digit = chars.get(i + 1).is_some_and(|c| c.is_ascii_digit());
+                // Abbreviation/initial: a dot right after a SINGLE letter
+                // ("e.g.", "i.e.", "U.S.A.") does not end a sentence. A
+                // full word before the dot ("world.") does.
+                let mut run = 0usize;
+                let mut j = i;
+                while j > 0 && chars[j - 1].is_alphabetic() {
+                    run += 1;
+                    j -= 1;
+                }
+                let abbrev = run == 1;
+                if !next_is_digit && !abbrev {
                     capitalize_next = true;
                 }
+            } else if ch == '!' || ch == '?' || ch == '\n' {
+                capitalize_next = true;
             }
         }
 
@@ -305,5 +422,57 @@ impl DictationFormatter {
             }
             DevCaseMode::Normal | DevCaseMode::Auto => text.to_string(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn profile() -> LanguageProfile {
+        LanguageProfile {
+            spoken_punctuation: true,
+            remove_fillers: true,
+            auto_capitalize: true,
+            dev_case_mode: DevCaseMode::Normal,
+            language: "en".to_string(),
+        }
+    }
+
+    #[test]
+    fn new_paragraph_newline_survives_formatting() {
+        let out = DictationFormatter::format(
+            "first part new paragraph second part period",
+            &profile(),
+            None,
+        );
+        assert!(out.contains("\n\n"), "paragraph break lost: {out:?}");
+        assert!(out.ends_with('.'), "final period expected: {out:?}");
+    }
+
+    #[test]
+    fn spoken_period_does_not_double_punctuation() {
+        let out = DictationFormatter::replace_spoken_punctuation("end period.");
+        assert_eq!(out, "end..".replace("..", "."));
+        let out2 = DictationFormatter::replace_spoken_punctuation("hello comma, world");
+        assert_eq!(out2, "hello, world");
+    }
+
+    #[test]
+    fn capitalize_skips_decimals_and_abbreviations() {
+        assert_eq!(
+            DictationFormatter::capitalize_sentences("pi is 3.14 and e.g. this stays"),
+            "Pi is 3.14 and e.g. this stays"
+        );
+        assert_eq!(
+            DictationFormatter::capitalize_sentences("hello world. next sentence"),
+            "Hello world. Next sentence"
+        );
+    }
+
+    #[test]
+    fn filler_leading_punct_not_dragged_to_previous_word() {
+        let out = DictationFormatter::remove_fillers("hello (um) world");
+        assert_eq!(out, "hello world");
     }
 }

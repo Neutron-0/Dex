@@ -21,6 +21,7 @@ pub enum ActivityStatus {
     Failed,
     WaitingApproval,
     Cancelled,
+    Idle,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

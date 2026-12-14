@@ -27,6 +27,10 @@ impl VoskEngine {
         }
     }
 
+    pub fn model_path(&self) -> &PathBuf {
+        &self.model_path
+    }
+
     pub fn is_available(&self) -> bool {
         self.model.lock().map(|m| m.is_some()).unwrap_or(false)
             || (self.model_path.exists() && self.model_path.join("am").exists())
@@ -122,7 +126,7 @@ impl AsrEngine for VoskEngine {
     fn transcribe(
         &self,
         samples: &[f32],
-        _options: &AsrOptions,
+        options: &AsrOptions,
     ) -> Result<Transcript, String> {
         let start = Instant::now();
         self.cancel_flag.store(false, Ordering::SeqCst);
@@ -141,19 +145,28 @@ impl AsrEngine for VoskEngine {
             .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
             .collect();
 
+        // Chunked decode (0.5 s slices) so cancel is observed DURING a
+        // long utterance instead of only after the whole decode ran.
+        const CHUNK: usize = 8000;
+        for chunk in pcm_samples.chunks(CHUNK) {
+            if self.cancel_flag.load(Ordering::SeqCst) {
+                return Err("Transcription cancelled".to_string());
+            }
+            let _ = recognizer.accept_waveform(chunk);
+        }
         if self.cancel_flag.load(Ordering::SeqCst) {
             return Err("Transcription cancelled".to_string());
         }
-
-        let _ = recognizer.accept_waveform(&pcm_samples);
         let result = recognizer.final_result();
         let text = result.single().map(|s| s.text).unwrap_or_default();
 
         Ok(Transcript {
             text: text.to_string(),
-            confidence: Some(0.9),
+            // Honest metadata: Vosk gives no calibrated confidence here;
+            // language comes from the caller's options, not a hardcoded "en".
+            confidence: None,
             duration: start.elapsed(),
-            language: Some("en".to_string()),
+            language: options.language.clone(),
         })
     }
 }

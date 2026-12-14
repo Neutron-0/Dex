@@ -23,8 +23,8 @@ use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::broadcast;
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_BACK, VK_CONTROL,
-    VK_Z,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_A, VK_BACK,
+    VK_CONTROL, VK_DELETE, VK_Z,
 };
 
 pub struct VoicePipeline {
@@ -42,6 +42,10 @@ pub struct VoicePipeline {
     current_type: Arc<std::sync::Mutex<VoiceSessionType>>,
     silence_detector: Option<SilenceDetector>,
     cancel_requested: Arc<AtomicBool>,
+    /// Foreground HWND captured at session start: dictation injection is
+    /// refused if focus moved to another window during ASR (alt-tab would
+    /// otherwise paste the text into the wrong application).
+    inject_bound_hwnd: Arc<std::sync::Mutex<Option<isize>>>,
     vad_threshold_db: f32,
     hangover_ms: u32,
     last_injected_len: usize,
@@ -83,6 +87,7 @@ impl VoicePipeline {
             current_type: Arc::new(std::sync::Mutex::new(VoiceSessionType::Dictation)),
             silence_detector: None,
             cancel_requested: Arc::new(AtomicBool::new(false)),
+            inject_bound_hwnd: Arc::new(std::sync::Mutex::new(None)),
             vad_threshold_db,
             hangover_ms,
             last_injected_len: 0,
@@ -136,6 +141,16 @@ impl VoicePipeline {
         let session_id = uuid::Uuid::new_v4().to_string();
         self.cancel_requested.store(false, Ordering::SeqCst);
 
+        // A stream that died in a previous session stays dead on the same
+        // handle (dead flag latched): drop and recreate it instead of
+        // starting every later session on a corpse.
+        if self
+            .recorder
+            .as_ref()
+            .is_some_and(|r| r.is_stream_dead())
+        {
+            self.recorder = None;
+        }
         if self.recorder.is_none() {
             self.recorder = AudioCaptureHandle::new(None).ok();
         }
@@ -146,6 +161,10 @@ impl VoicePipeline {
             .ok_or_else(|| "No microphone or audio input device available".to_string())?;
 
         recorder.start()?;
+
+        // Bind injection to the window focused at session start.
+        *self.inject_bound_hwnd.lock().unwrap_or_else(|e| e.into_inner()) =
+            crate::native::win32::foreground_window().map(|b| b.hwnd);
 
         *state_guard = VoiceState::Listening;
         *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session_id.clone());
@@ -176,13 +195,23 @@ impl VoicePipeline {
             return false;
         }
 
+        // Dead/capped stream finalizes in EVERY mode (previously only
+        // Toggle, via the detector branch — PTT/Continuous silently
+        // truncated on a dead stream until manual stop).
+        if let Some(recorder) = &self.recorder {
+            if recorder.is_stream_dead() {
+                log::warn!(target: "voice", "Audio capture stream disconnected or died; finalizing session.");
+                return true;
+            }
+            if recorder.is_capped() {
+                log::warn!(target: "voice", "Recording reached the maximum duration cap; finalizing session.");
+                return true;
+            }
+        }
+
         if let (Some(ref mut recorder), Some(ref mut detector)) =
             (&mut self.recorder, &mut self.silence_detector)
         {
-            if recorder.is_stream_dead() {
-                eprintln!("[VoicePipeline] Audio capture stream disconnected or died; finalizing session.");
-                return true;
-            }
             let chunk = recorder.drain_new();
             if !chunk.is_empty() {
                 let (db, level) = recorder.get_live_level();
@@ -224,6 +253,7 @@ impl VoicePipeline {
             current_mode: Arc::clone(&self.current_mode),
             current_type: Arc::clone(&self.current_type),
             cancel_requested: Arc::clone(&self.cancel_requested),
+            inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: self.last_injected_len,
             laya_engine: Arc::clone(&self.laya_engine),
@@ -278,6 +308,7 @@ impl VoicePipeline {
             current_mode: Arc::clone(&self.current_mode),
             current_type: Arc::clone(&self.current_type),
             cancel_requested: Arc::clone(&self.cancel_requested),
+            inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: std::mem::take(&mut self.last_injected_len),
             laya_engine: Arc::clone(&self.laya_engine),
@@ -315,6 +346,20 @@ impl VoicePipeline {
         self.cancel_requested.store(true, Ordering::SeqCst);
         *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::CancellationRequested;
 
+        // A StopContext is processing this utterance lock-free right now.
+        // Do NOT reset state here: clearing the cancel flag + session
+        // (the old behavior) let the in-flight process sail past its
+        // cancellation checks, clobber a newer session, and inject after
+        // the user pressed cancel. The context observes the flag at its
+        // checkpoints and unwinds through its own handle_cancelled.
+        if matches!(
+            current_state,
+            VoiceState::Transcribing | VoiceState::Routing | VoiceState::Stopping
+        ) {
+            self.asr.cancel();
+            return;
+        }
+
         if let Some(ref mut rec) = self.recorder {
             let _ = rec.stop();
         }
@@ -342,8 +387,26 @@ impl VoicePipeline {
         *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.current_mode.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = VoiceSessionType::Dictation;
+        *self.inject_bound_hwnd.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.silence_detector = None;
         self.cancel_requested.store(false, Ordering::SeqCst);
+    }
+
+    /// Ownership-checked reset after a processing panic: only clears
+    /// state if the panicked session is still the current one, so a
+    /// stale context can never clobber a newer session.
+    pub fn fail_stop_panic(&mut self, session_id: &str, err: String) {
+        let owned = matches!(
+            self.current_session.lock().unwrap_or_else(|e| e.into_inner()).as_deref(),
+            Some(id) if id == session_id
+        );
+        if owned {
+            self.reset_state();
+        }
+        let _ = self.event_tx.send(VoiceEvent::Error {
+            session_id: Some(session_id.to_string()),
+            error: err,
+        });
     }
 
     /// Reset state, emit a VoiceEvent::Error, and return the error string
@@ -380,18 +443,47 @@ pub struct StopContext {
     current_mode: Arc<std::sync::Mutex<Option<DictationMode>>>,
     current_type: Arc<std::sync::Mutex<VoiceSessionType>>,
     cancel_requested: Arc<AtomicBool>,
+    inject_bound_hwnd: Arc<std::sync::Mutex<Option<isize>>>,
     vad_threshold_db: f32,
     last_injected_len: usize,
     laya_engine: Arc<crate::engine::LayaEngine>,
 }
 
 impl StopContext {
+    /// Session id this context owns (for panic-path recovery in callers).
+    pub fn session_id(&self) -> &str {
+        &self.session_id
+    }
+
     fn reset_state(&mut self) {
+        // Ownership check: a stale context finishing late must never
+        // clear a NEWER session's state (the cross-session clobber the
+        // cancel race used to enable).
+        let owned = matches!(
+            self.current_session.lock().unwrap_or_else(|e| e.into_inner()).as_deref(),
+            Some(id) if id == self.session_id
+        );
+        if !owned {
+            return;
+        }
         *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Idle;
         *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.current_mode.lock().unwrap_or_else(|e| e.into_inner()) = None;
         *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = VoiceSessionType::Dictation;
+        *self.inject_bound_hwnd.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.cancel_requested.store(false, Ordering::SeqCst);
+    }
+
+    /// True when the foreground window moved away from the session-start
+    /// binding (dictation would land in the wrong application).
+    fn foreground_changed(&self) -> bool {
+        let bound = *self.inject_bound_hwnd.lock().unwrap_or_else(|e| e.into_inner());
+        match bound {
+            Some(hwnd) => crate::native::win32::foreground_window()
+                .map(|b| b.hwnd != hwnd)
+                .unwrap_or(true),
+            None => false,
+        }
     }
 
     fn fail_session(&mut self, session_id: &str, err: String) -> String {
@@ -460,11 +552,21 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         let audio_vec = trimmed_audio.to_vec();
         let cancel_flag = Arc::clone(&self.cancel_requested);
 
+        let lang = self.profile.language.clone();
         let transcript_result = match tokio::task::spawn_blocking(move || {
             if cancel_flag.load(Ordering::SeqCst) {
                 return Err("Cancelled before ASR decode".to_string());
             }
-            let opts = AsrOptions::default();
+            // The persisted language profile must actually reach ASR
+            // (it was previously dropped: options were always default).
+            let opts = AsrOptions {
+                language: if lang.trim().is_empty() {
+                    None
+                } else {
+                    Some(lang)
+                },
+                ..AsrOptions::default()
+            };
             asr_engine.transcribe(&audio_vec, &opts)
         })
         .await
@@ -503,6 +605,14 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 session_id: session_id.clone(),
                 reason: "No recognizable speech in utterance".to_string(),
             });
+            return Ok(None);
+        }
+
+        // Cancellation checkpoint before any routing/injection work: a
+        // cancel pressed during ASR must stop the utterance here, not
+        // after tools ran or text was pasted.
+        if self.cancel_requested.load(Ordering::SeqCst) {
+            self.handle_cancelled(&session_id, "User requested cancellation");
             return Ok(None);
         }
 
@@ -560,9 +670,17 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                             };
 
                             let mut completion: Option<String> = None;
+                            let mut failure: Option<String> = None;
                             let wait_start = Instant::now();
 
                             while wait_start.elapsed().as_secs() < 12 {
+                                // Voice cancel must also stop the STARTED
+                                // execution, not just abandon the wait.
+                                if self.cancel_requested.load(Ordering::SeqCst) {
+                                    let _ = runtime.cancel_execution(&exec_id).await;
+                                    self.handle_cancelled(&session_id, "User requested cancellation");
+                                    return Ok(None);
+                                }
                                 match tokio::time::timeout(tokio::time::Duration::from_millis(500), rx.recv()).await {
                                     Ok(Ok(crate::engine::ExecutionEvent::ExecutionCompleted {
                                         execution_id,
@@ -577,7 +695,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                                         error,
                                         ..
                                     })) if execution_id == exec_id => {
-                                        completion = Some(format!("Command failed: {error}"));
+                                        failure = Some(error);
                                         break;
                                     }
                                     Ok(Err(tokio::sync::broadcast::error::RecvError::Lagged(_))) => {
@@ -587,6 +705,18 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                                     }
                                     _ => {}
                                 }
+                            }
+
+                            // A FAILED run is not a completion: emit an
+                            // Error event (spoken text still returned below
+                            // so the user hears what happened).
+                            if let Some(error) = failure {
+                                let _ = self.event_tx.send(VoiceEvent::Error {
+                                    session_id: Some(session_id.clone()),
+                                    error: format!("Command failed: {error}"),
+                                });
+                                self.reset_state();
+                                return Ok(Some(format!("Command failed: {error}")));
                             }
 
                             // Timeout without a terminal event is NOT
@@ -638,21 +768,39 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
 
                     let mut answered = false;
                     let mut final_response = String::new();
+                    let mut llm_error: Option<String> = None;
 
                     if llm.is_configured() {
-                        if let Ok(answer) = llm.answer_conversational_query(&prompt, &context_info).await {
-                            let duration_ms = route_start.elapsed().as_millis() as u64;
-                            let clean_answer = answer.trim().to_string();
+                        match llm.answer_conversational_query(&prompt, &context_info).await {
+                            Ok(answer) => {
+                                let duration_ms = route_start.elapsed().as_millis() as u64;
+                                let clean_answer = answer.trim().to_string();
 
-                            let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
-                                session_id: session_id.clone(),
-                                action_text: prompt.clone(),
-                                result_summary: clean_answer.clone(),
-                                duration_ms,
-                            });
+                                let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
+                                    session_id: session_id.clone(),
+                                    action_text: prompt.clone(),
+                                    result_summary: clean_answer.clone(),
+                                    duration_ms,
+                                });
 
-                            final_response = clean_answer;
-                            answered = true;
+                                final_response = clean_answer;
+                                answered = true;
+                            }
+                            Err(e) => {
+                                llm_error = Some(e);
+                            }
+                        }
+                    }
+
+                    // A configured LLM that ERRORED must not silently fall
+                    // through to starting a full execution for what was a
+                    // conversational question.
+                    if !answered {
+                        if let Some(e) = llm_error {
+                            return Err(self.fail_session(
+                                &session_id,
+                                format!("Assistant query failed: {e}"),
+                            ));
                         }
                     }
 
@@ -689,12 +837,28 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         // BRANCH B: UNIVERSAL DICTATION MODE
         // -------------------------------------------------------------
 
+        // Foreground + cancellation gates before ANY edit/injection: the
+        // user may have alt-tabbed during ASR, and backspaces/pastes must
+        // never land in the wrong window.
+        if self.cancel_requested.load(Ordering::SeqCst) {
+            self.handle_cancelled(&session_id, "User requested cancellation");
+            return Ok(None);
+        }
+        if self.foreground_changed() {
+            return Err(self.fail_session(
+                &session_id,
+                "Focus changed during dictation; refusing to edit the wrong window".to_string(),
+            ));
+        }
+
         // 3. Command Parsing (scratch that, undo, clear)
         let parse_result = CommandParser::parse(&transcript.text);
 
         match parse_result.command {
             SpokenCommand::ScratchThat => {
-                self.perform_scratch_that();
+                if let Err(e) = self.perform_scratch_that() {
+                    return Err(self.fail_session(&session_id, e));
+                }
                 let _ = self.event_tx.send(VoiceEvent::DictationInserted {
                     session_id: session_id.clone(),
                     inserted_text: "[Scratched]".to_string(),
@@ -704,13 +868,29 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 self.reset_state();
                 return Ok(Some("[Scratched]".to_string()));
             }
+            SpokenCommand::DiscardUtterance => {
+                // Trailing "..., scratch that": discard THIS utterance
+                // only — no backspaces into the previous dictation.
+                let _ = self.event_tx.send(VoiceEvent::DictationInserted {
+                    session_id: session_id.clone(),
+                    inserted_text: "[Discarded]".to_string(),
+                    method: "discard_action".to_string(),
+                    metrics,
+                });
+                self.reset_state();
+                return Ok(Some("[Discarded]".to_string()));
+            }
             SpokenCommand::Undo => {
-                self.perform_undo();
+                if let Err(e) = self.perform_undo() {
+                    return Err(self.fail_session(&session_id, e));
+                }
                 self.reset_state();
                 return Ok(Some("[Undo]".to_string()));
             }
             SpokenCommand::ClearAll => {
-                self.perform_clear_all();
+                if let Err(e) = self.perform_clear_all() {
+                    return Err(self.fail_session(&session_id, e));
+                }
                 self.reset_state();
                 return Ok(Some("[ClearAll]".to_string()));
             }
@@ -725,6 +905,22 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             Some(&self.dictionary),
         );
         metrics.formatting_ms = format_start.elapsed().as_millis() as u64;
+
+        // Empty after formatting (e.g. filler-only utterance): there is
+        // nothing to insert — do not emit an inserted-success for "".
+        if formatted_text.trim().is_empty() {
+            self.reset_state();
+            let _ = self.event_tx.send(VoiceEvent::Cancelled {
+                session_id: session_id.clone(),
+                reason: "No speech content after formatting".to_string(),
+            });
+            return Ok(None);
+        }
+
+        if self.cancel_requested.load(Ordering::SeqCst) {
+            self.handle_cancelled(&session_id, "User requested cancellation");
+            return Ok(None);
+        }
 
         let _ = self.event_tx.send(VoiceEvent::TranscriptionReady {
             session_id: session_id.clone(),
@@ -812,7 +1008,22 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Active windows: {}", res.summary))
             }
-            DeterministicAction::OpenApp { app_name } | DeterministicAction::FocusApp { app_name } => {
+            DeterministicAction::FocusApp { app_name } => {
+                // Focus means FOCUS: never launch. (The combined arm used
+                // to launch whenever the window was absent, so "focus X"
+                // silently started X.)
+                match self
+                    .tools
+                    .execute_approved("focus_window", json!({ "title": app_name }))
+                    .await
+                {
+                    Ok(res) => Ok(format!("Focused {app_name}: {}", res.summary)),
+                    Err(_) => Ok(format!(
+                        "{app_name} isn't running, so there's nothing to focus. Say \"open {app_name}\" to launch it."
+                    )),
+                }
+            }
+            DeterministicAction::OpenApp { app_name } => {
                 // First try to focus existing window (canonical key is
                 // "title"; "title_query" was rejected by the tool, which
                 // silently degraded every focus into a fresh launch).
@@ -1054,12 +1265,21 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         }
     }
 
-    fn perform_scratch_that(&mut self) {
-        let count = if self.last_injected_len > 0 && self.last_injected_len < 200 {
-            self.last_injected_len
-        } else {
-            1
-        };
+    fn perform_scratch_that(&mut self) -> Result<(), String> {
+        // Backspace exactly what the previous dictation injected. With
+        // nothing injected there is nothing to scratch — never guess a
+        // backspace into whatever the user is editing.
+        if self.last_injected_len == 0 {
+            return Err("Nothing to scratch: no dictation has been inserted yet".to_string());
+        }
+        const MAX_SCRATCH: usize = 2000;
+        if self.last_injected_len > MAX_SCRATCH {
+            return Err(format!(
+                "Last dictation is {} chars, too long to scratch reliably (max {MAX_SCRATCH})",
+                self.last_injected_len
+            ));
+        }
+        let count = self.last_injected_len;
 
         unsafe {
             for _ in 0..count {
@@ -1075,72 +1295,84 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                         },
                     },
                 };
-                let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                let pressed = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
                 input.Anonymous.ki.dwFlags = KEYEVENTF_KEYUP;
-                let _ = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                let released = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
+                if pressed != 1 || released != 1 {
+                    return Err(format!(
+                        "SendInput backspace partially inserted (down={pressed}, up={released})"
+                    ));
+                }
             }
         }
         self.last_injected_len = 0;
+        Ok(())
     }
 
-    fn perform_undo(&self) {
+    fn send_keys_checked(&self, inputs: &[INPUT], expected: u32) -> Result<(), String> {
         unsafe {
-            let inputs = [
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VK_CONTROL,
-                            wScan: 0,
-                            dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
+            let sent = SendInput(inputs, std::mem::size_of::<INPUT>() as i32);
+            if sent < expected {
+                // Best-effort keyups so modifiers cannot stick.
+                for input in inputs.iter().rev() {
+                    if input.Anonymous.ki.dwFlags.0 & KEYEVENTF_KEYUP.0 == 0 {
+                        let mut up = *input;
+                        up.Anonymous.ki.dwFlags = KEYEVENTF_KEYUP;
+                        let _ = SendInput(&[up], std::mem::size_of::<INPUT>() as i32);
+                    }
+                }
+                return Err(format!(
+                    "SendInput inserted {sent}/{expected} events (input blocked?)"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn key_input(
+        vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY,
+        up: bool,
+    ) -> INPUT {
+        INPUT {
+            r#type: INPUT_KEYBOARD,
+            Anonymous: INPUT_0 {
+                ki: KEYBDINPUT {
+                    wVk: vk,
+                    wScan: 0,
+                    dwFlags: if up {
+                        KEYEVENTF_KEYUP
+                    } else {
+                        windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0)
                     },
+                    time: 0,
+                    dwExtraInfo: 0,
                 },
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VK_Z,
-                            wScan: 0,
-                            dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                },
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VK_Z,
-                            wScan: 0,
-                            dwFlags: KEYEVENTF_KEYUP,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                },
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VK_CONTROL,
-                            wScan: 0,
-                            dwFlags: KEYEVENTF_KEYUP,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                },
-            ];
-            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+            },
         }
     }
 
-    fn perform_clear_all(&self) {
-        self.perform_undo();
+    fn perform_undo(&self) -> Result<(), String> {
+        let inputs = [
+            Self::key_input(VK_CONTROL, false),
+            Self::key_input(VK_Z, false),
+            Self::key_input(VK_Z, true),
+            Self::key_input(VK_CONTROL, true),
+        ];
+        self.send_keys_checked(&inputs, 4)
+    }
+
+    /// "Clear all" means clear the field (Ctrl+A, Delete) — the old body
+    /// was a single Ctrl+Z undo mislabeled as clearing.
+    fn perform_clear_all(&self) -> Result<(), String> {
+        let inputs = [
+            Self::key_input(VK_CONTROL, false),
+            Self::key_input(VK_A, false),
+            Self::key_input(VK_A, true),
+            Self::key_input(VK_CONTROL, true),
+            Self::key_input(VK_DELETE, false),
+            Self::key_input(VK_DELETE, true),
+        ];
+        self.send_keys_checked(&inputs, 6)
     }
 
 }

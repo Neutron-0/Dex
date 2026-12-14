@@ -16,6 +16,5 @@ pub async fn get_timeline_snapshot(
 pub async fn clear_timeline(
     timeline: State<'_, Arc<TimelineStore>>,
 ) -> Result<(), String> {
-    timeline.clear();
-    Ok(())
+    timeline.clear()
 }

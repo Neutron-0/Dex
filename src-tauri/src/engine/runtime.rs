@@ -410,7 +410,7 @@ impl ExecutionRuntime {
         } else {
             // Offline fallback planner
             let plan = if self.offline_only {
-                self.planner.create_offline_plan(&goal)
+                self.planner.create_offline_plan(&goal, Some(&self.tools))
             } else {
                 self.planner.create_plan(&goal, &self.tools).await
             };
@@ -1504,7 +1504,7 @@ mod tests {
     async fn park_plan_gated_run(rt: &ExecutionRuntime, gate: bool) -> String {
         let mut exec = Execution::new("plan-gated".to_string(), "cpu stats".to_string());
         exec.plan_gate_required = gate;
-        let plan = rt.planner.create_offline_plan("cpu stats");
+        let plan = rt.planner.create_offline_plan("cpu stats", Some(&rt.tools));
         exec.set_plan(plan);
         let id = exec.id.clone();
         rt.active_executions.write().await.insert(id.clone(), exec);

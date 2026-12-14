@@ -45,6 +45,9 @@ fn validate_provider_id(provider: &str) -> Result<String, String> {
 pub struct OnboardingManager {
     status: RwLock<OnboardingStatus>,
     storage_path: PathBuf,
+    /// Serializes complete/reset so concurrent IPC calls cannot interleave
+    /// DB/file writes into a split-brain state.
+    op_lock: std::sync::Mutex<()>,
 }
 
 impl OnboardingManager {
@@ -53,29 +56,36 @@ impl OnboardingManager {
             .map(|p| p.join("Dex").join("onboarding.json"))
             .unwrap_or_else(|| PathBuf::from("onboarding.json"));
 
-        let initial_status = if let Ok(db) = crate::storage::Database::open_default() {
-            if let Some(json) = db.get_kv("onboarding_status") {
-                serde_json::from_str::<OnboardingStatus>(&json).unwrap_or_default()
-            } else if storage_path.exists() {
-                fs::read_to_string(&storage_path)
-                    .ok()
-                    .and_then(|json| serde_json::from_str::<OnboardingStatus>(&json).ok())
-                    .unwrap_or_default()
-            } else {
-                OnboardingStatus::default()
-            }
-        } else if storage_path.exists() {
-            fs::read_to_string(&storage_path)
-                .ok()
-                .and_then(|json| serde_json::from_str::<OnboardingStatus>(&json).ok())
-                .unwrap_or_default()
-        } else {
-            OnboardingStatus::default()
-        };
+        // DB (authoritative) first; a corrupt DB value falls through to
+        // the JSON file instead of silently defaulting to "not completed"
+        // (which resurrects the wizard over a valid file state).
+        let from_db = crate::storage::Database::shared()
+            .and_then(|db| db.get_kv("onboarding_status"))
+            .and_then(|json| {
+                match serde_json::from_str::<OnboardingStatus>(&json) {
+                    Ok(s) => Some(s),
+                    Err(e) => {
+                        log::warn!(target: "onboarding", "corrupt onboarding_status in DB ({e}); falling back to file");
+                        None
+                    }
+                }
+            });
+        let initial_status = from_db
+            .or_else(|| {
+                if storage_path.exists() {
+                    fs::read_to_string(&storage_path)
+                        .ok()
+                        .and_then(|json| serde_json::from_str::<OnboardingStatus>(&json).ok())
+                } else {
+                    None
+                }
+            })
+            .unwrap_or_default();
 
         Self {
             status: RwLock::new(initial_status),
             storage_path,
+            op_lock: std::sync::Mutex::new(()),
         }
     }
 
@@ -88,7 +98,30 @@ impl OnboardingManager {
             .unwrap_or_else(|e| e.into_inner().clone())
     }
 
+    /// Atomically write the JSON mirror (temp file in the same directory +
+    /// rename): a crash mid-write must not truncate the only fallback copy.
+    fn write_status_file(&self, status: &OnboardingStatus) -> Result<(), String> {
+        use std::io::Write;
+        if let Some(parent) = self.storage_path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("Failed to create the onboarding directory: {e}"))?;
+        }
+        let json = serde_json::to_string_pretty(status).map_err(|e| e.to_string())?;
+        let tmp_path = self.storage_path.with_extension("json.tmp");
+        {
+            let mut f = fs::File::create(&tmp_path)
+                .map_err(|e| format!("Failed to write the onboarding status file: {e}"))?;
+            f.write_all(json.as_bytes())
+                .and_then(|_| f.sync_all())
+                .map_err(|e| format!("Failed to write the onboarding status file: {e}"))?;
+        }
+        fs::rename(&tmp_path, &self.storage_path)
+            .map_err(|e| format!("Failed to write the onboarding status file: {e}"))?;
+        Ok(())
+    }
+
     pub fn complete_onboarding(&self, default_provider: String) -> Result<(), String> {
+        let _op = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
         let default_provider = validate_provider_id(&default_provider)?;
         let now = Utc::now().to_rfc3339();
         let new_status = OnboardingStatus {
@@ -97,44 +130,59 @@ impl OnboardingManager {
             current_step: 6,
             default_provider,
         };
+        let previous = self.get_status();
 
-        // Persist before reporting success: a status that cannot be stored
-        // must not be shown as "onboarding complete" when the next launch
-        // brings the wizard back.
-        if let Ok(db) = crate::storage::Database::open_default() {
-            let json = serde_json::to_string(&new_status).map_err(|e| e.to_string())?;
-            db.set_kv("onboarding_status", &json)
-                .map_err(|e| format!("Failed to persist onboarding status: {e}"))?;
+        // File first (atomic), then DB. If the DB write fails, restore the
+        // previous file state so the two stores cannot split-brain into
+        // "DB says incomplete, file says complete" (or vice versa). When
+        // no DB is reachable at all this is logged as degraded instead of
+        // silently skipped.
+        self.write_status_file(&new_status)?;
+        match crate::storage::Database::shared() {
+            Some(db) => {
+                let json = serde_json::to_string(&new_status).map_err(|e| e.to_string())?;
+                if let Err(e) = db.set_kv("onboarding_status", &json) {
+                    let _ = self.write_status_file(&previous);
+                    return Err(format!("Failed to persist onboarding status: {e}"));
+                }
+            }
+            None => {
+                log::warn!(target: "onboarding", "onboarding status persisted to file only (database unavailable)");
+            }
         }
-        if let Some(parent) = self.storage_path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Failed to create the onboarding directory: {e}"))?;
-        }
-        let json = serde_json::to_string_pretty(&new_status).map_err(|e| e.to_string())?;
-        fs::write(&self.storage_path, json)
-            .map_err(|e| format!("Failed to write the onboarding status file: {e}"))?;
 
         {
-            let mut guard = self.status.write().map_err(|e| e.to_string())?;
+            let mut guard = self.status.write().unwrap_or_else(|e| e.into_inner());
             *guard = new_status;
         }
         Ok(())
     }
 
     pub fn reset_onboarding(&self) -> Result<(), String> {
+        let _op = self.op_lock.lock().unwrap_or_else(|e| e.into_inner());
         let new_status = OnboardingStatus::default();
+        let previous = self.get_status();
 
-        if let Ok(db) = crate::storage::Database::open_default() {
-            db.delete_kv("onboarding_status")
-                .map_err(|e| format!("Failed to clear the onboarding status: {e}"))?;
-        }
         if self.storage_path.exists() {
             fs::remove_file(&self.storage_path)
                 .map_err(|e| format!("Failed to remove the onboarding status file: {e}"))?;
         }
+        match crate::storage::Database::shared() {
+            Some(db) => {
+                if let Err(e) = db.delete_kv("onboarding_status") {
+                    // Restore the file copy so the surviving DB row and
+                    // the file stay consistent with the pre-reset state.
+                    let _ = self.write_status_file(&previous);
+                    return Err(format!("Failed to clear the onboarding status: {e}"));
+                }
+            }
+            None => {
+                log::warn!(target: "onboarding", "onboarding reset applied to file only (database unavailable)");
+            }
+        }
 
         {
-            let mut guard = self.status.write().map_err(|e| e.to_string())?;
+            let mut guard = self.status.write().unwrap_or_else(|e| e.into_inner());
             *guard = new_status;
         }
         Ok(())

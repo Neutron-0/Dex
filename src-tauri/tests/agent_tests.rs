@@ -77,7 +77,8 @@ fn test_claude_adapter_contract() {
 fn test_resolver_confidence_scoring() {
     let now = Utc::now();
 
-    // 1. Process only -> low confidence Working
+    // 1. Process only -> Idle (present but not demonstrably working; the
+    // old Working mapping made an idle open editor report Working forever)
     let ev_proc = vec![Evidence {
         source: EvidenceSource::Process,
         observed_at: now,
@@ -86,7 +87,7 @@ fn test_resolver_confidence_scoring() {
         expires_at: Some(now + ChronoDuration::seconds(10)),
     }];
     let s1 = AgentStateResolver::resolve(&ev_proc);
-    assert_eq!(s1.state, AgentState::Working);
+    assert_eq!(s1.state, AgentState::Idle);
     assert!((s1.confidence - 0.35).abs() < f32::EPSILON);
 
     // 2. Active generation -> medium-high confidence Working

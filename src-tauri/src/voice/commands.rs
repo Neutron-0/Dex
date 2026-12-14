@@ -7,6 +7,9 @@
 pub enum SpokenCommand {
     /// Delete the last dictated phrase or emit backspaces
     ScratchThat,
+    /// Trailing "..., scratch that": discard THIS utterance only
+    /// (nothing was injected yet, so no backspaces into prior text)
+    DiscardUtterance,
     /// Clear entire current field / input
     ClearAll,
     /// Undo last action
@@ -35,9 +38,13 @@ impl CommandParser {
             "scratch that",
             "scratch that.",
             "scratch that!",
+            "scratch that?",
+            "scratch that,",
             "delete that",
             "delete that.",
             "delete that!",
+            "delete that?",
+            "delete that,",
         ];
 
         if exact_phrases.contains(&lower.as_str()) {
@@ -47,14 +54,20 @@ impl CommandParser {
             };
         }
 
-        if lower == "clear all" || lower == "clear field" || lower == "clear text" {
+        if matches!(
+            lower.as_str(),
+            "clear all" | "clear all." | "clear field" | "clear field." | "clear text" | "clear text."
+        ) {
             return CommandParseResult {
                 command: SpokenCommand::ClearAll,
                 remaining_text: String::new(),
             };
         }
 
-        if lower == "undo that" || lower == "undo" {
+        if matches!(
+            lower.as_str(),
+            "undo that" | "undo that." | "undo that?" | "undo" | "undo." | "undo?"
+        ) {
             return CommandParseResult {
                 command: SpokenCommand::Undo,
                 remaining_text: String::new(),
@@ -62,14 +75,13 @@ impl CommandParser {
         }
 
         // 2. Trailing "scratch that": e.g. "meeting at noon, scratch that"
-        if lower.ends_with(", scratch that")
-            || lower.ends_with(". scratch that")
-            || lower.ends_with(" scratch that")
-        {
-            // Only trigger if it's explicitly separated or standalone
-            if lower.ends_with(", scratch that") || lower.ends_with(". scratch that") {
+        // Discards THIS utterance (not yet injected) — never backspaces
+        // into the previous dictation.
+        let trailing = [", scratch that", ". scratch that"];
+        for suffix in trailing {
+            if lower.ends_with(suffix) && lower.len() > suffix.len() {
                 return CommandParseResult {
-                    command: SpokenCommand::ScratchThat,
+                    command: SpokenCommand::DiscardUtterance,
                     remaining_text: String::new(),
                 };
             }
@@ -131,8 +143,14 @@ mod tests {
 
     #[test]
     fn test_trailing_scratch_that() {
+        // Trailing form discards THIS utterance only (not yet injected) —
+        // it must not backspace into the previous dictation.
         let res = CommandParser::parse("hello world, scratch that");
-        assert_eq!(res.command, SpokenCommand::ScratchThat);
+        assert_eq!(res.command, SpokenCommand::DiscardUtterance);
+        assert!(res.remaining_text.is_empty());
+
+        let res2 = CommandParser::parse("Scratch that?");
+        assert_eq!(res2.command, SpokenCommand::ScratchThat);
     }
 
     #[test]

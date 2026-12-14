@@ -39,6 +39,7 @@ windows = { version = "0.58", features = [
     "Win32_Graphics_Dwm",
     "Win32_Foundation",
     "Win32_System_Registry",
+    "Win32_System_DataExchange",
     "Win32_Storage_FileSystem",
     "Win32_System_Threading",
     "Win32_System_Com",
@@ -78,5 +79,9 @@ incremental = true
 codegen-units = 1
 lto = true
 opt-level = 3
-panic = "abort"
+# panic = "unwind" (the default): the runtime's catch_unwind panic
+# recovery, the agent-monitor watchdog supervision, and registry panic
+# isolation are all inert under panic="abort" — a single tool panic would
+# kill the whole app in release builds.
+panic = "unwind"
 strip = true

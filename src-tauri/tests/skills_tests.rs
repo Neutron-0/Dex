@@ -84,7 +84,9 @@ fn test_groq_whisper_disabled_enforcement() {
     if asr.is_offline_ready() {
         // Real Vosk model is present on disk: transcribes 100% offline with zero cloud APIs!
         assert!(res.is_ok(), "Local Vosk model should succeed offline");
-        assert_eq!(asr.name(), "vosk_offline");
+        // Composite engine label (per-utterance selection is cloud-first,
+        // Vosk fallback — naming it after one engine misreported events).
+        assert_eq!(asr.name(), "multi_asr");
     } else {
         // No offline model: must NOT call Groq Whisper, but return free Web Speech / Vosk guidance
         assert!(res.is_err());

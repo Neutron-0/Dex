@@ -110,12 +110,9 @@ impl LanguageProfile {
     }
 
     fn save_to(&self, path: &Path) -> Result<(), String> {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|e| format!("Cannot create profile directory: {e}"))?;
-        }
         let json = serde_json::to_string_pretty(self).map_err(|e| e.to_string())?;
-        fs::write(path, json).map_err(|e| format!("Cannot write language profile: {e}"))
+        crate::utils::write_atomic(path, &json)
+            .map_err(|e| format!("Cannot write language profile: {e}"))
     }
 
     /// Bound the language code so a huge IPC string cannot be persisted.

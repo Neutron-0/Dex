@@ -74,8 +74,10 @@ pub fn clamp_position_to_monitors(
     };
 
     let visible_on_any = monitors.iter().any(|m| {
-        let overlap_x = (x + pet_width).min(m.right) - x.max(m.left);
-        let overlap_y = (y + pet_height).min(m.bottom) - y.max(m.top);
+        // Saturating: corrupt saved coordinates near i32 extremes must not
+        // wrap into a false "visible" (or panic in debug/profile-abort).
+        let overlap_x = x.saturating_add(pet_width).min(m.right) - x.max(m.left);
+        let overlap_y = y.saturating_add(pet_height).min(m.bottom) - y.max(m.top);
         overlap_x >= MIN_VISIBLE_OVERLAP_PX && overlap_y >= MIN_VISIBLE_OVERLAP_PX
     });
 
@@ -109,7 +111,13 @@ pub fn reclamp_pet_window(app: &AppHandle) -> Option<(i32, i32)> {
         &monitors,
     );
     if (x, y) != (pos.x, pos.y) {
-        let _ = win.set_position(PhysicalPosition::new(x, y));
+        // Persist/report only AFTER the move actually succeeded: the old
+        // code saved the target position and logged success even when
+        // set_position failed, poisoning the saved coordinates.
+        if let Err(e) = win.set_position(PhysicalPosition::new(x, y)) {
+            log::warn!(target: "pet", "pet re-clamp move failed: {e}");
+            return Some((pos.x, pos.y));
+        }
         save_pet_position(x, y);
         log::info!(
             target: "pet",
@@ -127,6 +135,18 @@ fn monitor_signature(monitors: &[WorkArea]) -> String {
         .map(|m| format!("{}:{}:{}x{}", m.left, m.top, m.width(), m.height()))
         .collect::<Vec<_>>()
         .join("|")
+}
+
+/// True while a native drag thread owns the window (watchdog must not
+/// reclamp mid-drag and fight the user's cursor).
+#[cfg(target_os = "windows")]
+fn drag_active() -> bool {
+    matches!(drag_stop_cell().lock(), Ok(slot) if slot.is_some())
+}
+
+#[cfg(not(target_os = "windows"))]
+fn drag_active() -> bool {
+    false
 }
 
 /// Watch for monitor/DPI topology changes and keep the pet reachable.
@@ -154,7 +174,13 @@ pub fn spawn_topology_watchdog(app: AppHandle) {
                     return;
                 }
                 if last_ref.is_empty() {
+                    // First sample: establish the baseline AND reclamp —
+                    // the window may already be off-screen (monitor
+                    // removed while Dex was closed).
                     *last_ref = signature;
+                    if !drag_active() {
+                        reclamp_pet_window(app_ref);
+                    }
                     return;
                 }
                 if signature != *last_ref {
@@ -163,7 +189,9 @@ pub fn spawn_topology_watchdog(app: AppHandle) {
                         "display topology changed ({} work areas)", monitors.len()
                     );
                     *last_ref = signature;
-                    reclamp_pet_window(app_ref);
+                    if !drag_active() {
+                        reclamp_pet_window(app_ref);
+                    }
                 }
             }))
             .is_err();
@@ -175,6 +203,10 @@ pub fn spawn_topology_watchdog(app: AppHandle) {
 }
 
 pub fn save_pet_position(x: i32, y: i32) {
+    if Database::shared().is_none() {
+        log::warn!(target: "pet", "pet position not persisted (database unavailable)");
+        return;
+    }
     if let Some(db) = Database::shared() {
         match serde_json::to_string(&SavedPosition { x, y }) {
             Ok(json) => {
@@ -257,7 +289,8 @@ fn ensure_hwnd_visible_topmost(win: &tauri::WebviewWindow) {
                 &mut cloaked as *mut u32 as *mut core::ffi::c_void,
                 std::mem::size_of::<u32>() as u32,
             );
-            eprintln!(
+            log::debug!(
+                target: "pet",
                 "[Dex][pet_hwnd] hwnd={:?} visible={} iconic={} cloaked={} rect=({},{})..({},{}) style=0x{:08x} ex_style=0x{:08x}",
                 raw_hwnd.0, vis, iconic, cloaked, rect.left, rect.top, rect.right, rect.bottom, style, ex_style
             );
@@ -290,12 +323,14 @@ pub fn init_pet_window(app: &AppHandle) -> Result<PetWindowInfo, String> {
     };
 
     if win.is_minimized().unwrap_or(false) {
-        let _ = win.unminimize();
+        win.unminimize().map_err(|e| format!("Failed to unminimize pet window: {e}"))?;
     }
-    let _ = win.set_position(PhysicalPosition::new(target_x, target_y));
-    let _ = win.set_always_on_top(true);
+    win.set_position(PhysicalPosition::new(target_x, target_y))
+        .map_err(|e| format!("Failed to position pet window: {e}"))?;
+    win.set_always_on_top(true)
+        .map_err(|e| format!("Failed to set pet window always-on-top: {e}"))?;
     let _ = win.set_skip_taskbar(true);
-    let _ = win.show();
+    win.show().map_err(|e| format!("Failed to show pet window: {e}"))?;
     ensure_hwnd_visible_topmost(&win);
 
     get_pet_window_info(app)
@@ -306,12 +341,16 @@ pub fn show_pet_window(app: &AppHandle) -> Result<(), String> {
         .get_webview_window("widget")
         .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
     if win.is_minimized().unwrap_or(false) {
-        let _ = win.unminimize();
+        win.unminimize().map_err(|e| format!("Failed to unminimize pet window: {e}"))?;
     }
-    let _ = win.set_always_on_top(true);
+    win.set_always_on_top(true)
+        .map_err(|e| format!("Failed to set pet window always-on-top: {e}"))?;
     let _ = win.set_skip_taskbar(true);
-    let _ = win.show();
+    win.show().map_err(|e| format!("Failed to show pet window: {e}"))?;
     ensure_hwnd_visible_topmost(&win);
+    if !win.is_visible().unwrap_or(false) {
+        return Err("Pet window show did not take effect".to_string());
+    }
     Ok(())
 }
 
@@ -319,8 +358,7 @@ pub fn hide_pet_window(app: &AppHandle) -> Result<(), String> {
     let win = app
         .get_webview_window("widget")
         .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
-    let _ = win.hide();
-    Ok(())
+    win.hide().map_err(|e| format!("Failed to hide pet window: {e}"))
 }
 
 pub fn toggle_pet_window(app: &AppHandle) -> Result<bool, String> {
@@ -328,12 +366,11 @@ pub fn toggle_pet_window(app: &AppHandle) -> Result<bool, String> {
         .get_webview_window("widget")
         .ok_or_else(|| "Desktop pet window ('widget') not found".to_string())?;
     if win.is_visible().unwrap_or(false) {
-        let _ = win.hide();
-        Ok(false)
+        win.hide().map_err(|e| format!("Failed to hide pet window: {e}"))?;
+        Ok(win.is_visible().unwrap_or(true))
     } else {
-        let _ = win.set_always_on_top(true);
-        let _ = win.show();
-        Ok(true)
+        show_pet_window(app)?;
+        Ok(win.is_visible().unwrap_or(false))
     }
 }
 
@@ -350,8 +387,14 @@ pub fn get_pet_window_info(app: &AppHandle) -> Result<PetWindowInfo, String> {
         });
     };
 
-    let pos = win.outer_position().unwrap_or(PhysicalPosition::new(0, 0));
-    let size = win.outer_size().unwrap_or(tauri::PhysicalSize::new(260, 320));
+    // Query failures are errors, not fabricated (0,0)/(260x320) values
+    // presented as the real geometry.
+    let pos = win
+        .outer_position()
+        .map_err(|e| format!("Failed to read pet window position: {e}"))?;
+    let size = win
+        .outer_size()
+        .map_err(|e| format!("Failed to read pet window size: {e}"))?;
 
     Ok(PetWindowInfo {
         exists: true,
@@ -372,6 +415,13 @@ pub fn get_pet_window_info(app: &AppHandle) -> Result<PetWindowInfo, String> {
 #[cfg(target_os = "windows")]
 fn drag_stop_cell() -> &'static std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>> {
     static CELL: std::sync::OnceLock<std::sync::Mutex<Option<std::sync::Arc<std::sync::atomic::AtomicBool>>>> =
+        std::sync::OnceLock::new();
+    CELL.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+#[cfg(target_os = "windows")]
+fn drag_thread_cell() -> &'static std::sync::Mutex<Option<std::thread::JoinHandle<()>>> {
+    static CELL: std::sync::OnceLock<std::sync::Mutex<Option<std::thread::JoinHandle<()>>>> =
         std::sync::OnceLock::new();
     CELL.get_or_init(|| std::sync::Mutex::new(None))
 }
@@ -402,18 +452,45 @@ pub fn start_pet_drag(app: &AppHandle) -> Result<(), String> {
     };
 
     let stop = Arc::new(AtomicBool::new(false));
-    if let Ok(mut slot) = drag_stop_cell().lock() {
-        *slot = Some(stop.clone());
+    match drag_stop_cell().lock() {
+        Ok(mut slot) => {
+            *slot = Some(stop.clone());
+        }
+        Err(_) => {
+            stop.store(true, Ordering::SeqCst);
+            return Err("Drag thread slot unavailable".to_string());
+        }
     }
     let hwnd_raw = hwnd.0 as isize;
+    let stop_in_thread = stop.clone();
 
-    std::thread::spawn(move || {
+    let handle = std::thread::spawn(move || {
+        let stop = stop_in_thread;
         let hwnd = HWND(hwnd_raw as *mut core::ffi::c_void);
         // Safety bound: auto-stop after 30s so a missed mouse-up (focus
         // loss) cannot leave a polling thread moving the window forever.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        let mut iteration: u32 = 0;
         while !stop.load(Ordering::SeqCst) && std::time::Instant::now() < deadline {
+            iteration += 1;
             unsafe {
+                // Window destroyed/recreated mid-drag: never move a stale
+                // (possibly reused) HWND.
+                if !windows::Win32::UI::WindowsAndMessaging::IsWindow(hwnd).as_bool() {
+                    break;
+                }
+                // Missed mouse-up: once the button is released the drag is
+                // over even if the stop IPC never arrived (grace period
+                // lets the initial pointerdown settle).
+                if iteration > 5
+                    && (windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState(
+                        windows::Win32::UI::Input::KeyboardAndMouse::VK_LBUTTON.0 as i32,
+                    ) as u16
+                        & 0x8000)
+                        == 0
+                {
+                    break;
+                }
                 let mut cursor = POINT::default();
                 if GetCursorPos(&mut cursor).is_ok() {
                     let _ = SetWindowPos(
@@ -429,7 +506,29 @@ pub fn start_pet_drag(app: &AppHandle) -> Result<(), String> {
             }
             std::thread::sleep(std::time::Duration::from_millis(8));
         }
+        // Final position persistence on EVERY exit path (stop flag, button
+        // release, deadline, window gone): the throttled Moved-event save
+        // loses the last ≤500ms of drag movement otherwise.
+        unsafe {
+            if windows::Win32::UI::WindowsAndMessaging::IsWindow(hwnd).as_bool() {
+                let mut rect = windows::Win32::Foundation::RECT::default();
+                if GetWindowRect(hwnd, &mut rect).is_ok() {
+                    save_pet_position(rect.left, rect.top);
+                }
+            }
+        }
     });
+    match drag_thread_cell().lock() {
+        Ok(mut slot) => {
+            *slot = Some(handle);
+        }
+        Err(_) => {
+            // Handle lost: stop the orphan immediately; it exits on its
+            // next iteration and still saves the final position.
+            stop.store(true, Ordering::SeqCst);
+            return Err("Drag thread handle could not be stored".to_string());
+        }
+    }
     Ok(())
 }
 
@@ -440,9 +539,21 @@ pub fn start_pet_drag(_app: &AppHandle) -> Result<(), String> {
 
 pub fn end_pet_drag() {
     #[cfg(target_os = "windows")]
-    if let Ok(mut slot) = drag_stop_cell().lock() {
-        if let Some(stop) = slot.take() {
-            stop.store(true, std::sync::atomic::Ordering::SeqCst);
+    {
+        if let Ok(mut slot) = drag_stop_cell().lock() {
+            if let Some(stop) = slot.take() {
+                stop.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+        }
+        // Join so the old thread cannot overlap a new drag (both calling
+        // SetWindowPos), and so its final-position save has completed
+        // before end_pet_drag returns.
+        let handle = drag_thread_cell()
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(handle) = handle {
+            let _ = handle.join();
         }
     }
 }

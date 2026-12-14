@@ -34,62 +34,55 @@ impl AgentStateResolver {
             .cloned()
             .cloned();
 
-        // 2. Evaluate explicit state markers in order of precedence:
-        // A. Completion marker (highest precedence)
-        for ev in &active_evidence {
-            let desc = ev.description.to_lowercase();
+        // 2. Recency-first resolution: walk evidence newest-first (later
+        // batch index wins ties — adapters emit in log order) and let the
+        // newest categorized marker decide. The old whole-batch precedence
+        // (any "completed" anywhere beat a newer error/working marker)
+        // reported stale completions as current forever.
+        let mut ordered: Vec<(usize, &Evidence)> =
+            active_evidence.iter().copied().enumerate().collect();
+        ordered.sort_by_key(|(idx, e)| (e.observed_at, *idx));
+        ordered.reverse();
+
+        let categorized = |desc: &str| -> Option<AgentState> {
             if desc.contains("completed") || desc.contains("done") || desc.contains("finished") {
-                return AgentStatus {
-                    state: AgentState::Completed,
-                    confidence: ev.strength,
-                    last_evidence: Some((*ev).clone()),
-                };
+                Some(AgentState::Completed)
+            } else if desc.contains("error") || desc.contains("failed") {
+                Some(AgentState::Failed)
+            } else if desc.contains("waiting")
+                || desc.contains("prompt_user")
+                || desc.contains("confirmation")
+            {
+                Some(AgentState::Waiting)
+            } else if desc.contains("generation")
+                || desc.contains("tool")
+                || desc.contains("thinking")
+            {
+                Some(AgentState::Working)
+            } else {
+                None
             }
-        }
+        };
 
-        // B. Failure / Error marker
-        for ev in &active_evidence {
+        for (_, ev) in &ordered {
             let desc = ev.description.to_lowercase();
-            if desc.contains("error") || desc.contains("failed") {
+            if let Some(state) = categorized(&desc) {
                 return AgentStatus {
-                    state: AgentState::Failed,
+                    state,
                     confidence: ev.strength,
                     last_evidence: Some((*ev).clone()),
                 };
             }
         }
 
-        // C. Waiting for user input / permission marker
-        for ev in &active_evidence {
-            let desc = ev.description.to_lowercase();
-            if desc.contains("waiting") || desc.contains("prompt_user") || desc.contains("confirmation") {
-                return AgentStatus {
-                    state: AgentState::Waiting,
-                    confidence: ev.strength,
-                    last_evidence: Some((*ev).clone()),
-                };
-            }
-        }
-
-        // D. Active tool execution / generation log evidence
-        for ev in &active_evidence {
-            let desc = ev.description.to_lowercase();
-            if desc.contains("generation") || desc.contains("tool") || desc.contains("thinking") {
-                return AgentStatus {
-                    state: AgentState::Working,
-                    confidence: ev.strength,
-                    last_evidence: Some((*ev).clone()),
-                };
-            }
-        }
-
-        // E. Process only evidence (low confidence)
-        for ev in &active_evidence {
+        // 3. Process-only evidence means "installed and open", not
+        // "working": an idle editor used to report Working indefinitely.
+        for (_, ev) in &ordered {
             let desc = ev.description.to_lowercase();
             if desc.contains("process") {
                 return AgentStatus {
-                    state: AgentState::Working,
-                    confidence: ev.strength, // ~0.35 - 0.40
+                    state: AgentState::Idle,
+                    confidence: ev.strength,
                     last_evidence: Some((*ev).clone()),
                 };
             }
@@ -100,5 +93,45 @@ impl AgentStateResolver {
             confidence: 0.1,
             last_evidence: last_ev,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agents::types::EvidenceSource;
+    use chrono::Duration;
+
+    fn ev(desc: &str, age_secs: i64) -> Evidence {
+        Evidence {
+            source: EvidenceSource::LogFile,
+            observed_at: Utc::now() - Duration::seconds(age_secs),
+            description: desc.to_string(),
+            strength: 0.8,
+            expires_at: Some(Utc::now() + Duration::seconds(60)),
+        }
+    }
+
+    #[test]
+    fn newest_marker_wins_over_older_completion() {
+        // Older "completed", newer "error": recency decides Failed.
+        let status = AgentStateResolver::resolve(&[
+            ev("task completed", 30),
+            ev("execution error", 5),
+        ]);
+        assert_eq!(status.state, AgentState::Failed);
+
+        // Older error, newer completion: Completed.
+        let status = AgentStateResolver::resolve(&[
+            ev("execution error", 30),
+            ev("task completed", 5),
+        ]);
+        assert_eq!(status.state, AgentState::Completed);
+    }
+
+    #[test]
+    fn process_only_evidence_is_idle_not_working() {
+        let status = AgentStateResolver::resolve(&[ev("Cursor process actively running", 0)]);
+        assert_eq!(status.state, AgentState::Idle);
     }
 }

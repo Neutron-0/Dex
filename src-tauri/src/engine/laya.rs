@@ -82,10 +82,30 @@ pub struct LayaEngine {
 
 /// Shared unreachable-server cooldown across all LayaEngine instances
 /// (commands construct a fresh engine per call, so per-instance state
-/// would never survive between calls).
-fn laya_cooldown_cell() -> &'static std::sync::Mutex<std::time::Instant> {
-    static CELL: std::sync::OnceLock<std::sync::Mutex<std::time::Instant>> = std::sync::OnceLock::new();
-    CELL.get_or_init(|| std::sync::Mutex::new(std::time::Instant::now()))
+/// would never survive between calls), keyed BY ENDPOINT: after an
+/// endpoint switch in Settings the new server must not inherit the old
+/// one's 30 s cooldown.
+fn laya_cooldown_cell(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>> {
+    static CELL: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    > = std::sync::OnceLock::new();
+    CELL.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn cooldown_until(endpoint: &str) -> Option<std::time::Instant> {
+    laya_cooldown_cell()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .get(endpoint)
+        .copied()
+}
+
+fn set_cooldown(endpoint: &str, until: std::time::Instant) {
+    laya_cooldown_cell()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(endpoint.to_string(), until);
 }
 
 /// How the most recent decision was produced: 0=none yet, 1=live server,
@@ -115,11 +135,14 @@ impl LayaEngine {
         // Redirects disabled: the egress gate approves the configured
         // endpoint only — a 307 to a remote URL must not carry the
         // goal/transcript state off-loopback past that gate.
+        // Fail loud on build failure instead of falling back to a default
+        // client (no timeout, redirects followed) that silently loses the
+        // 350 ms budget and the redirect-refusal the egress gate relies on.
         let client = reqwest::Client::builder()
             .timeout(Duration::from_millis(350))
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .unwrap_or_else(|_| reqwest::Client::new());
+            .expect("Laya HTTP client must build (TLS backend unavailable?)");
 
         Self {
             endpoint: endpoint.trim_end_matches('/').to_string(),
@@ -182,10 +205,11 @@ impl LayaEngine {
         // Server unreachable recently: go straight to calibrated fallback
         // instead of paying the request timeout on every call.
         {
-            let until = *laya_cooldown_cell().lock().unwrap_or_else(|e| e.into_inner());
-            if std::time::Instant::now() < until {
-                mark_fallback_outcome();
-                return (self.fallback_calibrate(&state, &questions), "laya_fallback_heuristics");
+            if let Some(until) = cooldown_until(&self.endpoint) {
+                if std::time::Instant::now() < until {
+                    mark_fallback_outcome();
+                    return (self.fallback_calibrate(&state, &questions), "laya_fallback_heuristics");
+                }
             }
         }
 
@@ -216,6 +240,7 @@ impl LayaEngine {
                 if let Ok(bytes) = bytes {
                     if let Ok(data) = serde_json::from_slice::<LayaDecisionResponse>(&bytes) {
                         LAYA_LAST_OUTCOME.store(1, std::sync::atomic::Ordering::Relaxed);
+                        set_cooldown(&self.endpoint, std::time::Instant::now());
                         return (data.predictions, "laya_server");
                     }
                 }
@@ -223,9 +248,10 @@ impl LayaEngine {
             _ => {}
         }
 
-        if let Ok(mut until) = laya_cooldown_cell().lock() {
-            *until = std::time::Instant::now() + Duration::from_secs(30);
-        }
+        set_cooldown(
+            &self.endpoint,
+            std::time::Instant::now() + Duration::from_secs(30),
+        );
         mark_fallback_outcome();
 
         // Calibrated zero-cost fallback
@@ -254,15 +280,25 @@ impl LayaEngine {
             ));
         }
 
-        let resp = self
-            .client
-            .post(&self.endpoint)
-            .json(&request_body)
-            .send()
-            .await
-            .map_err(|e| format!("Laya endpoint '{}' unreachable: {e}", self.endpoint))?;
+        let resp = match self.client.post(&self.endpoint).json(&request_body).send().await {
+            Ok(r) => r,
+            Err(e) => {
+                // Unreachable: start the same per-endpoint cooldown the
+                // decide path uses, so subsequent calls don't each pay
+                // the full timeout against a dead server.
+                set_cooldown(
+                    &self.endpoint,
+                    std::time::Instant::now() + Duration::from_secs(30),
+                );
+                return Err(format!("Laya endpoint '{}' unreachable: {e}", self.endpoint));
+            }
+        };
 
         if !resp.status().is_success() {
+            set_cooldown(
+                &self.endpoint,
+                std::time::Instant::now() + Duration::from_secs(30),
+            );
             return Err(format!("Laya endpoint '{}' returned HTTP {}", self.endpoint, resp.status()));
         }
 
@@ -377,15 +413,17 @@ impl LayaEngine {
                         if text.contains("snap") || text.contains("side of screen") || text.contains("split screen") || text.contains("half") {
                             best_option = "snap_window".to_string();
                             confidence = 0.88;
+                        } else if text.contains("screenshot") || text.contains("snip") || text.contains("capture screen") {
+                            // Before system_stats: "photo" contains "hot",
+                            // which used to steal screenshot utterances.
+                            best_option = "take_screenshot".to_string();
+                            confidence = 0.94;
                         } else if text.contains("cpu") || text.contains("ram") || text.contains("usage") || text.contains("hot") || text.contains("temperature") {
                             best_option = "system_stats".to_string();
                             confidence = 0.91;
                         } else if text.contains("volume") || text.contains("louder") || text.contains("quieter") || text.contains("mute") {
                             best_option = "control_hardware".to_string();
                             confidence = 0.92;
-                        } else if text.contains("screenshot") || text.contains("snip") || text.contains("capture screen") {
-                            best_option = "take_screenshot".to_string();
-                            confidence = 0.94;
                         } else if text.contains("research") || text.contains("find out everything about") || text.contains("deep search") {
                             best_option = "deep_research".to_string();
                             confidence = 0.89;

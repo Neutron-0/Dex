@@ -11,13 +11,18 @@ use super::vosk::VoskEngine;
 use super::{AsrCapabilities, AsrEngine, AsrOptions, Transcript};
 use crate::state::settings::load_settings;
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 
 pub struct MultiAsrEngine {
-    vosk: Arc<VoskEngine>,
-    /// Resolved once at construction: probing the filesystem on every
-    /// transcribe/status call was unnecessary disk work per utterance.
-    offline_ready: bool,
+    vosk: Mutex<Arc<VoskEngine>>,
+    /// Resolved at construction and re-probed lazily: a model downloaded
+    /// AFTER startup (Local Models tab) must become usable without a
+    /// restart (the old resolve-once flag stayed false forever).
+    offline_ready: AtomicBool,
+    /// Shared cancellation flag handed to each per-call cloud engine, so
+    /// MultiAsrEngine::cancel reaches the in-flight cloud request path.
+    cloud_cancel: Arc<AtomicBool>,
 }
 
 impl MultiAsrEngine {
@@ -26,8 +31,29 @@ impl MultiAsrEngine {
         let offline_ready = resolved.exists() && resolved.join("am").exists();
         let vosk = Arc::new(VoskEngine::new(resolved));
         Self {
-            vosk,
-            offline_ready,
+            vosk: Mutex::new(vosk),
+            offline_ready: AtomicBool::new(offline_ready),
+            cloud_cancel: Arc::new(AtomicBool::new(false)),
+        }
+    }
+
+    fn vosk_engine(&self) -> Arc<VoskEngine> {
+        self.vosk.lock().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Re-probe for a Vosk model downloaded after startup; swap the engine
+    /// when the resolved path changed.
+    fn reload_if_needed(&self) {
+        if self.offline_ready.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(path) = Self::find_vosk_model_path() {
+            let mut guard = self.vosk.lock().unwrap_or_else(|e| e.into_inner());
+            if guard.model_path() != &path {
+                *guard = Arc::new(VoskEngine::new(path));
+            }
+            drop(guard);
+            self.offline_ready.store(true, Ordering::SeqCst);
         }
     }
 
@@ -71,17 +97,16 @@ impl MultiAsrEngine {
     }
 
     pub fn is_offline_ready(&self) -> bool {
-        self.offline_ready
+        self.offline_ready.load(Ordering::Relaxed)
     }
 }
 
 impl AsrEngine for MultiAsrEngine {
     fn name(&self) -> &'static str {
-        if self.is_offline_ready() {
-            "vosk_offline"
-        } else {
-            "cloud_whisper"
-        }
+        // Honest label: engine selection is per-utterance (cloud first,
+        // Vosk fallback), so reporting the construction-time guess here
+        // mislabeled every transcript event.
+        "multi_asr"
     }
 
     fn capabilities(&self) -> AsrCapabilities {
@@ -95,8 +120,9 @@ impl AsrEngine for MultiAsrEngine {
     }
 
     fn warmup(&self) -> Result<(), String> {
-        if self.offline_ready {
-            self.vosk.warmup()
+        self.reload_if_needed();
+        if self.is_offline_ready() {
+            self.vosk_engine().warmup()
         } else {
             let settings = load_settings();
             if !settings.api_key.trim().is_empty() {
@@ -108,10 +134,13 @@ impl AsrEngine for MultiAsrEngine {
     }
 
     fn cancel(&self) {
-        self.vosk.cancel();
+        self.vosk_engine().cancel();
+        self.cloud_cancel.store(true, Ordering::SeqCst);
     }
 
     fn transcribe(&self, audio: &[f32], options: &AsrOptions) -> Result<Transcript, String> {
+        self.cloud_cancel.store(false, Ordering::SeqCst);
+        self.reload_if_needed();
         let settings = load_settings();
         let active_provider = settings.provider.to_lowercase();
         let top_key = settings.api_key.trim().to_string();
@@ -178,6 +207,9 @@ impl AsrEngine for MultiAsrEngine {
         // Priority 1: High-accuracy Cloud Whisper if permitted by privacy policy & key exists.
         // Uses the exact model assigned to the speech-recognition role for the
         // provider (discovered live from the provider catalogue in Settings).
+        // Cloud failures are logged + retained for the final error instead
+        // of being silently masked by the next fallback tier.
+        let mut first_cloud_error: Option<String> = None;
         if cloud_asr_permitted {
             if let Some(key) = groq_key {
                 let groq_cfg = settings.providers.get("groq");
@@ -197,10 +229,19 @@ impl AsrEngine for MultiAsrEngine {
                     .map(|c| c.base_url.clone())
                     .filter(|b| !b.trim().is_empty())
                     .unwrap_or_else(|| "https://api.groq.com/openai/v1".to_string());
-                let engine = CloudWhisperEngine::for_groq_with_model(key, groq_model, &groq_base);
+                let engine = CloudWhisperEngine::for_groq_with_model(key, groq_model, &groq_base)
+                    .with_cancel_flag(Arc::clone(&self.cloud_cancel));
                 match engine.transcribe(audio, &cloud_opts) {
                     Ok(t) if !t.text.trim().is_empty() => return Ok(t),
-                    _ => {} // Fall through to local Vosk if network error or empty
+                    Ok(_) => {
+                        log::debug!(target: "voice", "Groq Whisper returned empty transcript; falling through");
+                    }
+                    Err(e) => {
+                        log::warn!(target: "voice", "Groq Whisper ASR failed, falling through: {e}");
+                        if first_cloud_error.is_none() {
+                            first_cloud_error = Some(format!("Groq: {e}"));
+                        }
+                    }
                 }
             }
 
@@ -214,23 +255,33 @@ impl AsrEngine for MultiAsrEngine {
                     .map(|c| c.base_url.clone())
                     .filter(|b| !b.trim().is_empty())
                     .unwrap_or_else(|| "https://api.openai.com/v1".to_string());
-                let engine = CloudWhisperEngine::for_openai_with_model(key, openai_model, &openai_base);
+                let engine = CloudWhisperEngine::for_openai_with_model(key, openai_model, &openai_base)
+                    .with_cancel_flag(Arc::clone(&self.cloud_cancel));
                 match engine.transcribe(audio, &cloud_opts) {
                     Ok(t) if !t.text.trim().is_empty() => return Ok(t),
-                    _ => {} // Fall through to local Vosk if network error or empty
+                    Ok(_) => {
+                        log::debug!(target: "voice", "OpenAI Whisper returned empty transcript; falling through");
+                    }
+                    Err(e) => {
+                        log::warn!(target: "voice", "OpenAI Whisper ASR failed, falling through: {e}");
+                        if first_cloud_error.is_none() {
+                            first_cloud_error = Some(format!("OpenAI: {e}"));
+                        }
+                    }
                 }
             }
         }
 
         // Priority 2: Local offline Vosk Kaldi acoustic model (loaded lazily
         // on this first offline transcription, not at app startup).
-        if self.offline_ready {
-            return self.vosk.transcribe(audio, options);
+        if self.is_offline_ready() {
+            return self.vosk_engine().transcribe(audio, options);
         }
 
-        Err(
-            "Speech recognition: Enter a free Groq or OpenAI API key in Settings for high-accuracy Whisper transcription, or download Vosk in Local Models for offline speech recognition."
-                .to_string(),
-        )
+        let guidance = "Speech recognition: Enter a free Groq or OpenAI API key in Settings for high-accuracy Whisper transcription, or download Vosk in Local Models for offline speech recognition.";
+        Err(match first_cloud_error {
+            Some(e) => format!("{guidance} (cloud ASR also failed: {e})"),
+            None => guidance.to_string(),
+        })
     }
 }

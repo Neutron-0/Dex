@@ -391,24 +391,27 @@ pub fn run() {
                 })
                 .on_tray_icon_event(|tray, event| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        // Reuse the pet toggle helper: it unminimizes,
+                        // reasserts topmost, and does NOT steal keyboard
+                        // focus the way a raw show()+set_focus() did.
                         let app = tray.app_handle();
-                        if let Some(win) = app.get_webview_window("widget") {
-                            if let Ok(is_visible) = win.is_visible() {
-                                if is_visible {
-                                    let _ = win.hide();
-                                } else {
-                                    let _ = win.show();
-                                    let _ = win.set_focus();
-                                }
-                            }
+                        match crate::native::pet_window::toggle_pet_window(app) {
+                            Ok(_) => {}
+                            Err(e) => log::warn!(target: "tray", "pet toggle from tray failed: {e}"),
                         }
                     }
                 });
 
-            if let Some(icon) = app.default_window_icon() {
-                let _ = tray_builder.icon(icon.clone()).build(app);
+            let tray_result = if let Some(icon) = app.default_window_icon() {
+                tray_builder.icon(icon.clone()).build(app)
             } else {
-                let _ = tray_builder.build(app);
+                tray_builder.build(app)
+            };
+            if let Err(e) = tray_result {
+                // A missing tray icon also removes the only visible quit
+                // path (the dashboard close button hides instead) — log
+                // loudly instead of swallowing the build failure.
+                log::error!(target: "tray", "failed to build tray icon: {e}");
             }
 
             if let Some(overlay_win) = app.get_webview_window("overlay") {
@@ -425,37 +428,53 @@ pub fn run() {
             let app_handle_f9 = app.handle().clone();
             let app_handle_dashboard = app.handle().clone();
 
+            let mut f8_ok = false;
             for key in &["F8", "Alt+V"] {
                 if let Ok(sc) = key.parse::<Shortcut>() {
                     let handle = app_handle_f8.clone();
-                    let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                    match app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
                         if event.state == ShortcutState::Pressed {
                             let _ = handle.emit("hotkey:trigger", "dictation");
                         }
-                    });
+                    }) {
+                        Ok(()) => f8_ok = true,
+                        Err(e) => log::warn!(target: "hotkeys", "failed to register dictation hotkey {key}: {e}"),
+                    }
                 }
             }
 
+            let mut f9_ok = false;
             for key in &["F9", "Alt+A", "Ctrl+Shift+A"] {
                 if let Ok(sc) = key.parse::<Shortcut>() {
                     let handle = app_handle_f9.clone();
-                    let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                    match app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
                         if event.state == ShortcutState::Pressed {
                             let _ = handle.emit("hotkey:trigger", "assistant");
                         }
-                    });
+                    }) {
+                        Ok(()) => f9_ok = true,
+                        Err(e) => log::warn!(target: "hotkeys", "failed to register assistant hotkey {key}: {e}"),
+                    }
                 }
             }
 
+            let mut dashboard_ok = false;
             if let Ok(sc) = "Ctrl+Shift+D".parse::<Shortcut>() {
                 let handle = app_handle_dashboard.clone();
-                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                match app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
                         // Creates the dashboard on first press, then toggles it.
                         crate::native::app_windows::toggle_main_window(&handle);
                     }
-                });
+                }) {
+                    Ok(()) => dashboard_ok = true,
+                    Err(e) => log::warn!(target: "hotkeys", "failed to register dashboard hotkey: {e}"),
+                }
             }
+            // Diagnostics must reflect the real registration outcome.
+            crate::onboarding::diagnostics::record_hotkey_registration(
+                f8_ok && f9_ok && dashboard_ok,
+            );
 
             Ok(())
         })
@@ -580,7 +599,9 @@ pub fn run() {
                 // Timeline writes are debounced; flush the pending entries so
                 // the last minutes of activity survive the shutdown.
                 let timeline = app_handle.state::<Arc<TimelineStore>>();
-                timeline.flush();
+                if let Err(e) = timeline.flush() {
+                    log::warn!(target: "activity", "final timeline flush on exit failed: {e}");
+                }
             }
         });
 }

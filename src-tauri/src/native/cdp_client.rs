@@ -249,7 +249,10 @@ impl CdpClient {
             }
 
             if launched {
-                for _ in 0..15 {
+                // ~10s: a cold browser start under machine load routinely
+                // exceeds the old 4.5s budget, which raced the first CDP
+                // call against a half-initialized browser.
+                for _ in 0..33 {
                     tokio::time::sleep(Duration::from_millis(300)).await;
                     if self.is_available().await {
                         return Ok(());

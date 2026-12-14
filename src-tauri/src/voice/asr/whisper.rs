@@ -14,14 +14,43 @@ use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextPar
 pub struct WhisperEngine {
     model_path: PathBuf,
     cancel_flag: Arc<AtomicBool>,
+    /// Cached model context: constructing WhisperContext per utterance
+    /// reloaded the full model every call. State is still created fresh
+    /// per transcription from the shared context.
+    #[cfg(feature = "whisper")]
+    ctx_cache: std::sync::Mutex<Option<Arc<WhisperContext>>>,
 }
 
 impl WhisperEngine {
     pub fn new(model_path: PathBuf) -> Self {
-        Self {
+        let engine = Self {
             model_path,
             cancel_flag: Arc::new(AtomicBool::new(false)),
+            #[cfg(feature = "whisper")]
+            ctx_cache: std::sync::Mutex::new(None),
+        };
+        engine
+    }
+
+    #[cfg(feature = "whisper")]
+    fn context(&self) -> Result<Arc<WhisperContext>, String> {
+        {
+            let guard = self.ctx_cache.lock().map_err(|e| e.to_string())?;
+            if let Some(ctx) = guard.as_ref() {
+                return Ok(Arc::clone(ctx));
+            }
         }
+        let ctx = WhisperContext::new_with_params(
+            self.model_path.to_str().unwrap_or_default(),
+            WhisperContextParameters::default(),
+        )
+        .map_err(|e| format!("Failed to create Whisper context: {e}"))?;
+        let ctx = Arc::new(ctx);
+        let mut guard = self.ctx_cache.lock().map_err(|e| e.to_string())?;
+        if guard.is_none() {
+            *guard = Some(Arc::clone(&ctx));
+        }
+        Ok(guard.as_ref().map(Arc::clone).unwrap_or(ctx))
     }
 }
 
@@ -42,13 +71,18 @@ impl AsrEngine for WhisperEngine {
 
     fn warmup(&self) -> Result<(), String> {
         if !self.model_path.exists() {
-            Err(format!(
+            return Err(format!(
                 "Whisper model file not found at {}",
                 self.model_path.display()
-            ))
-        } else {
-            Ok(())
+            ));
         }
+        // Honest warmup: actually load (and cache) the model context
+        // instead of only checking the file exists.
+        #[cfg(feature = "whisper")]
+        {
+            self.context()?;
+        }
+        Ok(())
     }
 
     fn cancel(&self) {
@@ -60,11 +94,7 @@ impl AsrEngine for WhisperEngine {
         let start = Instant::now();
         self.cancel_flag.store(false, Ordering::SeqCst);
 
-        let ctx = WhisperContext::new_with_params(
-            self.model_path.to_str().unwrap_or_default(),
-            WhisperContextParameters::default(),
-        )
-        .map_err(|e| format!("Failed to create Whisper context: {e}"))?;
+        let ctx = self.context()?;
 
         let mut state = ctx
             .create_state()

@@ -65,7 +65,11 @@ async fn test_laya_3tier_voice_router_integration() {
                 action,
                 DeterministicAction::SnapWindow { direction: "right".to_string() }
             );
-            assert!(confirmation_message.contains("Laya:"));
+            // No fabricated confidence: without a live Laya server the
+            // fallback heuristics must not present an invented "(Laya: %)"
+            // label. (With a server running the label legitimately appears,
+            // so only assert the action wording here.)
+            assert!(confirmation_message.contains("Snapping window"));
         }
         RoutingDecision::ExecutionEngine { .. } => {
             panic!("Expected Laya Tier 2 deterministic dispatch for natural snap command");

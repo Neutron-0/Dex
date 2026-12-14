@@ -168,7 +168,10 @@ fn test_environment_inspector_and_effective_capabilities() {
     let policy = PrivacyPolicy::default();
     let report = EnvironmentInspector::inspect(&policy);
 
-    assert!(report.hotkeys_registered);
+    // Honest by default: no hotkey registration happens in the test
+    // process, so the report must not claim they are registered. (The app
+    // records the real outcome via record_hotkey_registration at startup.)
+    assert!(!report.hotkeys_registered);
     assert!(report.effective_capabilities.local_planning_available);
     assert!(report.effective_capabilities.offline_guaranteed);
     assert!(!report.effective_capabilities.cloud_planning_available); // false because local_only_mode is true

@@ -165,11 +165,11 @@ impl Planner {
         }
 
         // 2. Offline Deterministic Pattern Matcher Fallback
-        self.create_offline_plan(goal)
+        self.create_offline_plan(goal, Some(tools))
     }
 
     /// Deterministic offline pattern-matcher planner (zero-latency, no network/LLM calls).
-    pub fn create_offline_plan(&self, goal: &str) -> ExecutionPlan {
+    pub fn create_offline_plan(&self, goal: &str, tools: Option<&ToolRegistry>) -> ExecutionPlan {
         let plan_version = 1;
         let trimmed = goal.trim().to_lowercase();
         let mut steps = Vec::new();
@@ -192,18 +192,7 @@ impl Planner {
                 Some(json!({ "topic": topic })),
                 false,
             ));
-        } else if trimmed.contains("memory") || trimmed.contains("cpu") || trimmed.contains("system stat") || trimmed.contains("battery") {
-            steps.push(ExecutionStep::new(
-                uuid::Uuid::new_v4().to_string(),
-                1,
-                plan_version,
-                "Inspect system hardware and resource usage".to_string(),
-                "Querying Win32 kernel metrics for CPU, RAM, and battery state.".to_string(),
-                Some("get_system_stats".to_string()),
-                Some(json!({})),
-                false,
-            ));
-        } else if trimmed.contains("screenshot") || trimmed.contains("screen") || trimmed.contains("look at") {
+        } else if trimmed.contains("screenshot") || trimmed.contains("screen capture") || trimmed.contains("capture screen") || trimmed.contains("look at the screen") || trimmed.contains("look at my screen") {
             steps.push(ExecutionStep::new(
                 uuid::Uuid::new_v4().to_string(),
                 1,
@@ -211,6 +200,17 @@ impl Planner {
                 "Capture desktop screenshot".to_string(),
                 "Capturing GDI screen buffer to observe visible applications.".to_string(),
                 Some("take_screenshot".to_string()),
+                Some(json!({})),
+                false,
+            ));
+        } else if trimmed.contains("cpu") || trimmed.contains("ram usage") || trimmed.contains("memory usage") || trimmed.contains("system stat") || trimmed.contains("battery") {
+            steps.push(ExecutionStep::new(
+                uuid::Uuid::new_v4().to_string(),
+                1,
+                plan_version,
+                "Inspect system hardware and resource usage".to_string(),
+                "Querying Win32 kernel metrics for CPU, RAM, and battery state.".to_string(),
+                Some("get_system_stats".to_string()),
                 Some(json!({})),
                 false,
             ));
@@ -228,7 +228,8 @@ impl Planner {
         } else if trimmed == "play" || trimmed.starts_with("play the song") || trimmed.starts_with("play music") || trimmed.starts_with("play song")
             || trimmed == "pause" || trimmed.starts_with("pause music") || trimmed.starts_with("pause the song")
             || trimmed == "resume" || trimmed.starts_with("resume music")
-            || trimmed == "skip" || trimmed.starts_with("next track") || trimmed.starts_with("next song") {
+            || trimmed == "skip" || trimmed.starts_with("next track") || trimmed.starts_with("next song")
+            || trimmed.starts_with("prev") || trimmed.starts_with("previous") {
             let action = if trimmed.contains("skip") || trimmed.contains("next") {
                 "media_next"
             } else if trimmed.contains("prev") {
@@ -278,7 +279,7 @@ impl Planner {
                 Some(json!({ "app_name": app })),
                 false,
             ));
-        } else if trimmed.starts_with("list files") || trimmed.starts_with("ls") || trimmed.contains("directory") {
+        } else if trimmed.starts_with("list files") || trimmed == "ls" || trimmed.starts_with("ls ") || trimmed.starts_with("ls -") || trimmed.contains("directory") {
             steps.push(ExecutionStep::new(
                 uuid::Uuid::new_v4().to_string(),
                 1,
@@ -326,7 +327,18 @@ impl Planner {
             ));
         } else if trimmed.starts_with("remember ") {
             let rest = trimmed.strip_prefix("remember ").unwrap_or("").trim();
-            let (k, v) = rest.split_once(" that ").or_else(|| rest.split_once(':')).or_else(|| rest.split_once(' ')).unwrap_or(("fact", rest));
+            // Explicit forms only: "<key>: <value>", "<key> is <value>", or
+            // "remember that <value>" (key "fact"). The old split-on-first-
+            // space made "remember that X" store under the garbage key "that".
+            let (k, v) = if let Some((k, v)) = rest.split_once(':') {
+                (k.trim(), v.trim())
+            } else if let Some(after_that) = rest.strip_prefix("that ") {
+                ("fact", after_that.trim())
+            } else if let Some((k, v)) = rest.split_once(" is ") {
+                (k.trim(), v.trim())
+            } else {
+                ("fact", rest)
+            };
             steps.push(ExecutionStep::new(
                 uuid::Uuid::new_v4().to_string(),
                 1,
@@ -335,6 +347,25 @@ impl Planner {
                 format!("Writing '{k}' -> '{v}' into persistent long-term storage."),
                 Some("remember".to_string()),
                 Some(json!({ "key": k, "value": v })),
+                false,
+            ));
+        } else if trimmed.starts_with("close ") && (trimmed.contains("window") || trimmed.contains("app")) {
+            let target = trimmed
+                .strip_prefix("close ")
+                .unwrap_or("")
+                .trim()
+                .trim_end_matches(" window")
+                .trim_end_matches(" windows")
+                .trim_end_matches(" app")
+                .trim();
+            steps.push(ExecutionStep::new(
+                uuid::Uuid::new_v4().to_string(),
+                1,
+                plan_version,
+                format!("Close window '{target}'"),
+                format!("Closing the window matching '{target}' (the app may prompt to save unsaved work)."),
+                Some("computer_use".to_string()),
+                Some(json!({ "primitive": "close_app", "title": target })),
                 false,
             ));
         } else if trimmed.contains("windows") || trimmed.contains("active window") {
@@ -383,6 +414,20 @@ impl Planner {
                             step.status = super::state::StepStatus::WaitingApproval;
                         }
                         _ => {}
+                    }
+                    // Tool-level approval declaration is authoritative too
+                    // (the LLM planner ORs it in; the offline path used to
+                    // skip it and let the executor refuse at dispatch
+                    // instead of parking for approval here).
+                    if step.status != super::state::StepStatus::Cancelled {
+                        let tool_requires = tools
+                            .and_then(|reg| reg.get(&tool_id))
+                            .map(|t| t.requires_approval(&args))
+                            .unwrap_or(false);
+                        if tool_requires {
+                            step.requires_approval = true;
+                            step.status = super::state::StepStatus::WaitingApproval;
+                        }
                     }
                 }
             }

@@ -28,7 +28,11 @@ pub async fn get_environment_report(
     gate: State<'_, Arc<PrivacyGate>>,
 ) -> Result<EnvironmentReport, String> {
     let policy = gate.get_policy();
-    Ok(EnvironmentInspector::inspect(&policy))
+    // inspect() enumerates audio devices + loads settings: keep that
+    // blocking work off the async runtime workers.
+    tokio::task::spawn_blocking(move || EnvironmentInspector::inspect(&policy))
+        .await
+        .map_err(|e| format!("Environment inspection task failed: {e}"))
 }
 
 #[tauri::command]
@@ -41,7 +45,11 @@ pub async fn reset_onboarding(
 /// Interactive hardware/OS preflight used by onboarding and Settings.
 #[tauri::command]
 pub async fn run_preflight() -> Result<PreflightReport, String> {
-    Ok(EnvironmentInspector::preflight())
+    // preflight() does full System/disk scans — blocking work that must
+    // not stall async runtime workers.
+    tokio::task::spawn_blocking(EnvironmentInspector::preflight)
+        .await
+        .map_err(|e| format!("Preflight task failed: {e}"))
 }
 
 #[tauri::command]

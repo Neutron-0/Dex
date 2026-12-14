@@ -6,7 +6,7 @@
 //! Features instant interruption (barge-in) and installed voice discovery.
 
 use base64::Engine;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::Arc;
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -21,6 +21,12 @@ pub struct NativeVoiceInfo {
 pub struct NativeTtsEngine {
     is_speaking: Arc<AtomicBool>,
     current_pid: Arc<AtomicU32>,
+    /// Bumped by every speak() and stop(): a synthesis/playback started
+    /// under an older generation must not resurrect after barge-in.
+    generation: Arc<std::sync::atomic::AtomicU64>,
+    /// Serializes concurrent speak() calls (second caller queues instead
+    /// of clobbering the first playback's PID/state).
+    speak_lock: Arc<tokio::sync::Mutex<()>>,
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
@@ -135,6 +141,8 @@ impl NativeTtsEngine {
         Self {
             is_speaking: Arc::new(AtomicBool::new(false)),
             current_pid: Arc::new(AtomicU32::new(0)),
+            generation: Arc::new(AtomicU64::new(0)),
+            speak_lock: Arc::new(tokio::sync::Mutex::new(())),
         }
     }
 
@@ -183,8 +191,16 @@ impl NativeTtsEngine {
         ]
     }
 
-    /// Stop any ongoing speech immediately (Acoustic Barge-in)
+    /// Stop any ongoing speech immediately (Acoustic Barge-in). Bumps the
+    /// generation so an in-flight synthesis cannot resurrect playback.
     pub async fn stop(&self) {
+        self.generation.fetch_add(1, Ordering::SeqCst);
+        self.stop_playback().await;
+    }
+
+    /// Kill the current playback/synthesis process without bumping the
+    /// generation (used internally when a new speak() supersedes).
+    async fn stop_playback(&self) {
         self.is_speaking.store(false, Ordering::SeqCst);
         let pid = self.current_pid.swap(0, Ordering::SeqCst);
         if pid > 0 {
@@ -218,16 +234,22 @@ impl NativeTtsEngine {
         if clean_text.is_empty() {
             return Ok(());
         }
+        // Serialize speaks: a second speak queues behind the first instead
+        // of clobbering its tracked PID (which made the first playback
+        // unstoppable). Barge-in still works: stop() kills the tracked
+        // process and bumps the generation checked after synthesis.
+        let _speak_guard = self.speak_lock.lock().await;
+        let generation = self.generation.fetch_add(1, Ordering::SeqCst) + 1;
         let engine = engine.unwrap_or("auto").to_lowercase();
         match engine.as_str() {
-            "piper" => self.piper_speak(clean_text, requested_voice, rate).await,
-            "windows" | "sapi" => self.sapi_speak(clean_text, requested_voice, rate).await,
+            "piper" => self.piper_speak(clean_text, requested_voice, rate, generation).await,
+            "windows" | "sapi" => self.sapi_speak(clean_text, requested_voice, rate, generation).await,
             "edge" => Err("Edge Neural TTS is handled by the frontend synthesizer".to_string()),
             _ => {
                 if find_piper().is_some() && !available_piper_voices().is_empty() {
-                    self.piper_speak(clean_text, requested_voice, rate).await
+                    self.piper_speak(clean_text, requested_voice, rate, generation).await
                 } else {
-                    self.sapi_speak(clean_text, requested_voice, rate).await
+                    self.sapi_speak(clean_text, requested_voice, rate, generation).await
                 }
             }
         }
@@ -235,7 +257,7 @@ impl NativeTtsEngine {
 
     /// Local neural synthesis via the Piper CLI, then WAV playback.
     /// Stop() terminates the playback process (barge-in).
-    async fn piper_speak(&self, clean_text: &str, requested_voice: Option<&str>, rate: Option<f32>) -> Result<(), String> {
+    async fn piper_speak(&self, clean_text: &str, requested_voice: Option<&str>, rate: Option<f32>, generation: u64) -> Result<(), String> {
         let piper_exe = find_piper().ok_or_else(|| {
             "Piper TTS is not installed. Run scripts/setup-piper.ps1 or choose another voice engine.".to_string()
         })?;
@@ -248,7 +270,7 @@ impl NativeTtsEngine {
             .find(|p| p.exists())
             .ok_or_else(|| format!("Piper voice model {voice_file} not found"))?;
 
-        self.stop().await;
+        self.stop_playback().await;
         self.is_speaking.store(true, Ordering::SeqCst);
 
         let unique = format!(
@@ -277,6 +299,11 @@ impl NativeTtsEngine {
                 return Err(format!("Failed to spawn Piper TTS: {e}"));
             }
         };
+        // Track the SYNTHESIS pid too: stop() during synthesis must be
+        // able to kill it instead of letting it finish and start playing.
+        if let Some(pid) = child.id() {
+            self.current_pid.store(pid, Ordering::SeqCst);
+        }
         if let Some(mut stdin) = child.stdin.take() {
             use tokio::io::AsyncWriteExt;
             let _ = stdin.write_all(clean_text.as_bytes()).await;
@@ -299,6 +326,12 @@ impl NativeTtsEngine {
             self.is_speaking.store(false, Ordering::SeqCst);
             let _ = tokio::fs::remove_file(&wav_path).await;
             return Err("Piper TTS synthesis failed (empty output)".to_string());
+        }
+
+        // Superseded/stopped during synthesis: never resurrect playback.
+        if self.generation.load(Ordering::SeqCst) != generation {
+            let _ = tokio::fs::remove_file(&wav_path).await;
+            return Ok(());
         }
 
         // Play the WAV through Windows Media Foundation via PowerShell; the
@@ -344,8 +377,11 @@ impl NativeTtsEngine {
     }
 
     /// Speak text using the most appropriate Windows SAPI voice persona (fallback engine).
-    async fn sapi_speak(&self, clean_text: &str, requested_voice: Option<&str>, rate_override: Option<f32>) -> Result<(), String> {
-        self.stop().await;
+    async fn sapi_speak(&self, clean_text: &str, requested_voice: Option<&str>, rate_override: Option<f32>, generation: u64) -> Result<(), String> {
+        self.stop_playback().await;
+        if self.generation.load(Ordering::SeqCst) != generation {
+            return Ok(());
+        }
         self.is_speaking.store(true, Ordering::SeqCst);
 
         let voice_target = requested_voice.unwrap_or("en-US-ChristopherNeural");

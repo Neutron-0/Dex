@@ -197,39 +197,61 @@ impl Tool for ControlHardwareSettingTool {
             }
         };
 
-        unsafe {
-            let inputs = [
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: vk,
-                            wScan: 0,
-                            dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                },
-                INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: vk,
-                            wScan: 0,
-                            dwFlags: KEYEVENTF_KEYUP,
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                },
-            ];
+        // Volume actions honor `value` as a percentage step (10% ≈ 1 key
+        // press on most stacks): presses = ceil(value/10), clamped 1..=10.
+        // Previously the value was silently ignored (always one press).
+        let presses: usize = if matches!(action, "volume_up" | "volume_down" | "increase" | "decrease" | "louder" | "quieter") {
+            args.get("value")
+                .and_then(|v| v.as_i64())
+                .map(|v| ((v + 9) / 10).clamp(1, 10) as usize)
+                .unwrap_or(1)
+        } else {
+            1
+        };
 
-            let _ = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+        unsafe {
+            for _ in 0..presses {
+                let inputs = [
+                    INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: vk,
+                                wScan: 0,
+                                dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
+                                time: 0,
+                                dwExtraInfo: 0,
+                            },
+                        },
+                    },
+                    INPUT {
+                        r#type: INPUT_KEYBOARD,
+                        Anonymous: INPUT_0 {
+                            ki: KEYBDINPUT {
+                                wVk: vk,
+                                wScan: 0,
+                                dwFlags: KEYEVENTF_KEYUP,
+                                time: 0,
+                                dwExtraInfo: 0,
+                            },
+                        },
+                    },
+                ];
+                let sent = SendInput(&inputs, std::mem::size_of::<INPUT>() as i32);
+                if sent != 2 {
+                    return Err(ToolError::ExecutionFailed(format!(
+                        "SendInput inserted {sent}/2 hardware key events (input blocked?)"
+                    )));
+                }
+            }
         }
 
-        let summary = format!("Executed hardware setting control: '{}'", action);
-        Ok(ToolOutput::with_data(summary, json!({ "action": action })))
+        let summary = if presses > 1 {
+            format!("Executed hardware setting control: '{}' (x{presses} presses)", action)
+        } else {
+            format!("Executed hardware setting control: '{}'", action)
+        };
+        Ok(ToolOutput::with_data(summary, json!({ "action": action, "presses": presses })))
     }
 }
 

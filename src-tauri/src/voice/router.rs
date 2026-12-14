@@ -87,8 +87,28 @@ impl VoiceRouter {
         let lower = cleaned.to_lowercase();
 
         // 0. MID-TASK CONTINUITY / INTERRUPTION DIRECTIVES
+        // (before the raw meta-check below: "explain what you're doing" is
+        // a continuity directive, not a meta question for the engine)
         if let Some(decision) = Self::match_continuity_directive(raw, &lower) {
             return decision;
+        }
+
+        // Meta/question check on the RAW utterance BEFORE cleaning takes
+        // effect: cleaning strips courtesy prefixes, which previously
+        // turned "tell me how to take a screenshot" into the command
+        // "take a screenshot". Questions go to the engine, never shortcuts.
+        {
+            let raw_lower = raw.to_lowercase();
+            if Self::is_meta_or_explanatory_question(&raw_lower)
+                || raw_lower.starts_with("tell me how to")
+                || raw_lower.starts_with("how to ")
+                || raw_lower.starts_with("how do i")
+                || raw_lower.starts_with("how can i")
+            {
+                return RoutingDecision::ExecutionEngine {
+                    prompt: raw.to_string(),
+                };
+            }
         }
 
         // 1. COMPOUND / CONDITIONAL INTENT CHECK
@@ -270,10 +290,12 @@ impl VoiceRouter {
         }
 
         // Hardware Controls ("mute", "unmute", "volume up", "volume down", "play", "pause", "resume", "skip", "next song")
+        // NOTE: "stop music" is deliberately NOT here — VK_MEDIA_PLAY_PAUSE
+        // toggles, so it would RESUME playback when already paused.
         if lower == "play" || lower == "play the song" || lower == "play music" || lower == "play song"
             || lower == "resume" || lower == "resume music" || lower == "resume the song"
             || lower == "pause" || lower == "pause the song" || lower == "pause music"
-            || lower == "stop music" || lower == "toggle playback" || lower == "media play"
+            || lower == "toggle playback" || lower == "media play"
         {
             return RoutingDecision::Deterministic {
                 action: DeterministicAction::ControlHardware {
@@ -318,13 +340,13 @@ impl VoiceRouter {
         }
         if lower == "volume up" || lower == "turn volume up" || lower == "louder" {
             return RoutingDecision::Deterministic {
-                action: DeterministicAction::ControlHardware { setting: "volume".to_string(), action: "increase".to_string(), value: Some(10) },
+                action: DeterministicAction::ControlHardware { setting: "volume".to_string(), action: "volume_up".to_string(), value: Some(10) },
                 confirmation_message: "Increasing volume.".to_string(),
             };
         }
         if lower == "volume down" || lower == "turn volume down" || lower == "quieter" {
             return RoutingDecision::Deterministic {
-                action: DeterministicAction::ControlHardware { setting: "volume".to_string(), action: "decrease".to_string(), value: Some(10) },
+                action: DeterministicAction::ControlHardware { setting: "volume".to_string(), action: "volume_down".to_string(), value: Some(10) },
                 confirmation_message: "Decreasing volume.".to_string(),
             };
         }
@@ -551,7 +573,10 @@ impl VoiceRouter {
         let mut cur = s.trim();
         let prefixes = [
             "dex, ", "dex ", "hey dex, ", "hey dex ", "please ", "can you ", "could you ",
-            "would you ", "i want you to ", "i want to ", "i'd like to ", "tell me how to ",
+            "would you ", "i want you to ", "i want to ", "i'd like to ",
+            // "tell me how to " deliberately NOT stripped: it marks a
+            // question ("tell me how to take a screenshot" must not
+            // become the command "take a screenshot").
             "just ", "go ahead and ", "can we ",
         ];
         let suffixes = [
@@ -692,8 +717,17 @@ impl VoiceRouter {
                     return RoutingDecision::ExecutionEngine { prompt: prompt.clone() };
                 }
 
-                // Query Laya System 1 Decision Engine
-                if let Some((intent, confidence)) = laya_engine.classify_voice_intent(raw).await {
+                // Query Laya System 1 Decision Engine (source-aware: the
+                // offline fallback invents confidences, so only a real
+                // server prediction may be shown as a percentage).
+                if let Some((intent, confidence, source)) =
+                    laya_engine.classify_voice_intent_with_source(raw).await
+                {
+                    let conf_label = if source == "laya_server" {
+                        format!(" (Laya: {:.0}%)", confidence * 100.0)
+                    } else {
+                        String::new()
+                    };
                     match intent.as_str() {
                         "snap_window" => {
                             let direction = if lower.contains("left") {
@@ -715,23 +749,33 @@ impl VoiceRouter {
                                 action: DeterministicAction::SnapWindow {
                                     direction: direction.to_string(),
                                 },
-                                confirmation_message: format!("Snapping window to {} (Laya: {:.0}%).", direction, confidence * 100.0),
+                                confirmation_message: format!("Snapping window to {}{}.", direction, conf_label),
                             };
                         }
                         "system_stats" => {
                             return RoutingDecision::Deterministic {
                                 action: DeterministicAction::GetSystemStats,
-                                confirmation_message: format!("Gathering system stats (Laya: {:.0}%).", confidence * 100.0),
+                                confirmation_message: format!("Gathering system stats{}.", conf_label),
                             };
                         }
                         "take_screenshot" => {
                             return RoutingDecision::Deterministic {
                                 action: DeterministicAction::TakeScreenshot,
-                                confirmation_message: format!("Capturing screenshot (Laya: {:.0}%).", confidence * 100.0),
+                                confirmation_message: format!("Capturing screenshot{}.", conf_label),
                             };
                         }
                         "control_hardware" => {
-                            if lower.contains("mute") {
+                            // "unmute" contains "mute": check it FIRST.
+                            if lower.contains("unmute") {
+                                return RoutingDecision::Deterministic {
+                                    action: DeterministicAction::ControlHardware {
+                                        setting: "volume".to_string(),
+                                        action: "unmute".to_string(),
+                                        value: None,
+                                    },
+                                    confirmation_message: "Unmuting audio.".to_string(),
+                                };
+                            } else if lower.contains("mute") {
                                 return RoutingDecision::Deterministic {
                                     action: DeterministicAction::ControlHardware {
                                         setting: "volume".to_string(),
@@ -744,8 +788,8 @@ impl VoiceRouter {
                                 return RoutingDecision::Deterministic {
                                     action: DeterministicAction::ControlHardware {
                                         setting: "volume".to_string(),
-                                        action: "up".to_string(),
-                                        value: None,
+                                        action: "volume_up".to_string(),
+                                        value: Some(10),
                                     },
                                     confirmation_message: "Increasing volume.".to_string(),
                                 };
@@ -753,8 +797,8 @@ impl VoiceRouter {
                                 return RoutingDecision::Deterministic {
                                     action: DeterministicAction::ControlHardware {
                                         setting: "volume".to_string(),
-                                        action: "down".to_string(),
-                                        value: None,
+                                        action: "volume_down".to_string(),
+                                        value: Some(10),
                                     },
                                     confirmation_message: "Decreasing volume.".to_string(),
                                 };
@@ -770,7 +814,7 @@ impl VoiceRouter {
                             if !topic.is_empty() {
                                 return RoutingDecision::Deterministic {
                                     action: DeterministicAction::DeepResearch { topic: topic.clone() },
-                                    confirmation_message: format!("Initiating autonomous deep research on '{}' (Laya: {:.0}%)...", topic, confidence * 100.0),
+                                    confirmation_message: format!("Initiating autonomous deep research on '{}'{}...", topic, conf_label),
                                 };
                             }
                         }

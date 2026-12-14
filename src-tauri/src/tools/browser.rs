@@ -364,8 +364,19 @@ impl Tool for BrowserActuateTool {
                         300.0
                     };
                     let script = format!("window.scrollBy({{ top: {delta_y}, behavior: 'smooth' }});");
-                    cdp.evaluate(&ws_url, &script).await.map_err(ToolError::ExecutionFailed)?;
-                    return Ok(ToolOutput::text(format!("Scrolled page by {}px", delta_y)));
+                    match cdp.evaluate(&ws_url, &script).await {
+                        Ok(_) => {
+                            return Ok(ToolOutput::text(format!("Scrolled page by {}px", delta_y)));
+                        }
+                        Err(e) => {
+                            // CDP transport/tab races (browser still
+                            // starting, tab closed mid-flight) must not fail
+                            // a plain scroll: the native bridge wheel-scroll
+                            // is equivalent for this action.
+                            log::warn!(target: "browser", "CDP scroll failed ({e}); falling back to native wheel scroll");
+                            return fallback_browser_actuation(action_type, &arguments);
+                        }
+                    }
                 }
                 _ => unreachable!("action shape validated above"),
             }

@@ -28,36 +28,51 @@ impl ClaudeCodeAdapter {
         adapter
     }
 
+    /// Resolve the current Claude log target (pure; no state change).
+    /// `history.jsonl` is deliberately NOT a candidate: it is the user's
+    /// prompt history, and scanning prompt text for done/thinking/confirm
+    /// keywords fabricated Completed/Waiting states from user prose (and
+    /// violated the adapter's own full_prompt prohibition).
+    fn resolve_log_target() -> Option<PathBuf> {
+        let home = dirs::home_dir()?;
+        let claude_dir = home.join(".claude");
+        if !claude_dir.exists() {
+            return None;
+        }
+        let daemon_log = claude_dir.join("daemon.log");
+        if daemon_log.exists() {
+            return Some(daemon_log);
+        }
+        let logs_dir = claude_dir.join("logs");
+        if !logs_dir.exists() {
+            return None;
+        }
+        // Newest .log file only (declared contract), mtime-descending.
+        let entries = std::fs::read_dir(&logs_dir).ok()?;
+        let mut files: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|de| de.path()))
+            .filter(|p| {
+                p.is_file()
+                    && p.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("log"))
+            })
+            .collect();
+        files.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+        files.pop()
+    }
+
     fn init_log_path(&mut self) {
-        if let Some(home) = dirs::home_dir() {
-            let claude_dir = home.join(".claude");
-            if claude_dir.exists() {
-                // Check daemon.log, history.jsonl, or logs/ directory
-                let daemon_log = claude_dir.join("daemon.log");
-                let history_log = claude_dir.join("history.jsonl");
-                let logs_dir = claude_dir.join("logs");
+        if let Some(log_file) = Self::resolve_log_target() {
+            self.log_tailer = Some(LogTailer::new(&log_file));
+            self.log_path = Some(log_file);
+        }
+    }
 
-                let target = if daemon_log.exists() {
-                    Some(daemon_log)
-                } else if history_log.exists() {
-                    Some(history_log)
-                } else if logs_dir.exists() {
-                    std::fs::read_dir(&logs_dir).ok().and_then(|entries| {
-                        let mut files: Vec<PathBuf> = entries
-                            .filter_map(|e| e.ok().map(|de| de.path()))
-                            .filter(|p| p.is_file())
-                            .collect();
-                        files.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
-                        files.pop()
-                    })
-                } else {
-                    None
-                };
-
-                if let Some(log_file) = target {
-                    self.log_tailer = Some(LogTailer::new(&log_file));
-                    self.log_path = Some(log_file);
-                }
+    /// Rebind when the resolved target changed (daemon restart/rotation).
+    fn refresh_log_path(&mut self) {
+        if let Some(target) = Self::resolve_log_target() {
+            if self.log_path.as_ref() != Some(&target) {
+                self.log_tailer = Some(LogTailer::new(&target));
+                self.log_path = Some(target);
             }
         }
     }
@@ -69,10 +84,15 @@ impl ClaudeCodeAdapter {
             if name == "claude" || name == "claude.exe" {
                 return true;
             }
-            // Check cmdline if node was spawned as claude
-            let cmdline = proc.cmd().join(" ").to_lowercase();
-            if cmdline.contains("@anthropic-ai/claude-code") || cmdline.contains("claude-code") || cmdline.contains("claude.js") {
-                return true;
+            // Node-spawned Claude: only count processes whose EXECUTABLE
+            // is node and whose command line references the claude-code
+            // package. Matching any process's free-form cmdline counted
+            // editors, greps, and even Dex's own arguments.
+            if name == "node" || name == "node.exe" {
+                let cmdline = proc.cmd().join(" ").to_lowercase();
+                if cmdline.contains("@anthropic-ai/claude-code") || cmdline.contains("claude.js") {
+                    return true;
+                }
             }
         }
         false
@@ -92,7 +112,12 @@ impl AgentAdapter for ClaudeCodeAdapter {
 
     fn data_contract(&self) -> AdapterDataContract {
         let allowed_log_locations = dirs::home_dir()
-            .map(|p| vec![p.join(".claude").join("daemon.log"), p.join(".claude").join("history.jsonl")])
+            .map(|p| {
+                vec![
+                    p.join(".claude").join("daemon.log"),
+                    p.join(".claude").join("logs"),
+                ]
+            })
             .unwrap_or_default();
 
         AdapterDataContract {
@@ -130,16 +155,9 @@ impl AgentAdapter for ClaudeCodeAdapter {
             }
         }
 
-        // 2. Check ~/.claude configuration presence
-        if !is_installed {
-            if let Some(home) = dirs::home_dir() {
-                let claude_dir = home.join(".claude");
-                if claude_dir.exists() {
-                    is_installed = true;
-                    exe_path = Some("~/.claude (CLI Configuration)".to_string());
-                }
-            }
-        }
+        // NOTE: ~/.claude directory existence alone does not prove an
+        // install (config outlives uninstall) and must not invent an
+        // executable path. Installed == a shim/executable exists.
 
         Ok(Some(AgentInstallation {
             agent_type: AgentType::ClaudeCode,
@@ -154,7 +172,7 @@ impl AgentAdapter for ClaudeCodeAdapter {
         let mut evidence = Vec::new();
         let now = Utc::now();
 
-        // 1. Process Evidence
+        // 1. Process evidence (presence only — resolver maps it to Idle).
         let is_running = self.is_claude_process_running();
         if is_running {
             evidence.push(Evidence {
@@ -164,53 +182,68 @@ impl AgentAdapter for ClaudeCodeAdapter {
                 strength: 0.40,
                 expires_at: Some(now + ChronoDuration::seconds(10)),
             });
-        } else {
-            return Ok(evidence);
         }
 
-        // 2. Refresh log path if needed
-        if self.log_tailer.is_none() {
-            self.init_log_path();
-        }
-
-        // 3. Log Marker Evidence
+        // 2. Drain the tailer even when the process is gone (exit backlog
+        // belongs to the ending session); rebind on log rotation.
+        self.refresh_log_path();
         if let Some(ref mut tailer) = self.log_tailer {
-            if let Ok(lines) = tailer.read_new_lines() {
-                for line in lines {
-                    let lower = line.to_lowercase();
-                    if lower.contains("running tool") || lower.contains("executing") || lower.contains("thinking") {
-                        evidence.push(Evidence {
-                            source: EvidenceSource::LogFile,
-                            observed_at: now,
-                            description: "Claude Code executing tool / thinking".to_string(),
-                            strength: 0.80,
-                            expires_at: Some(now + ChronoDuration::seconds(8)),
-                        });
-                    } else if lower.contains("waiting for user") || lower.contains("input required") || lower.contains("confirm") {
-                        evidence.push(Evidence {
-                            source: EvidenceSource::LogFile,
-                            observed_at: now,
-                            description: "Claude Code waiting for user confirmation".to_string(),
-                            strength: 0.85,
-                            expires_at: Some(now + ChronoDuration::seconds(15)),
-                        });
-                    } else if lower.contains("task completed") || lower.contains("finished") || lower.contains("done") {
-                        evidence.push(Evidence {
-                            source: EvidenceSource::LogFile,
-                            observed_at: now,
-                            description: "Claude Code task completed".to_string(),
-                            strength: 0.90,
-                            expires_at: Some(now + ChronoDuration::seconds(20)),
-                        });
-                    } else if lower.contains("error:") || lower.contains("failed to execute") {
-                        evidence.push(Evidence {
-                            source: EvidenceSource::LogFile,
-                            observed_at: now,
-                            description: "Claude Code execution error".to_string(),
-                            strength: 0.80,
-                            expires_at: Some(now + ChronoDuration::seconds(15)),
-                        });
+            match tailer.read_new_lines() {
+                Ok(lines) => {
+                    // One evidence per marker kind per poll.
+                    let (mut seen_working, mut seen_waiting, mut seen_completed, mut seen_error) =
+                        (false, false, false, false);
+                    for line in lines {
+                        let lower = line.to_lowercase();
+                        if !seen_working
+                            && (lower.contains("running tool") || lower.contains("executing") || lower.contains("thinking"))
+                        {
+                            seen_working = true;
+                            evidence.push(Evidence {
+                                source: EvidenceSource::LogFile,
+                                observed_at: now,
+                                description: "Claude Code executing tool / thinking".to_string(),
+                                strength: 0.80,
+                                expires_at: Some(now + ChronoDuration::seconds(8)),
+                            });
+                        } else if !seen_waiting
+                            && (lower.contains("waiting for user") || lower.contains("input required") || lower.contains("confirm"))
+                        {
+                            seen_waiting = true;
+                            evidence.push(Evidence {
+                                source: EvidenceSource::LogFile,
+                                observed_at: now,
+                                description: "Claude Code waiting for user confirmation".to_string(),
+                                strength: 0.85,
+                                expires_at: Some(now + ChronoDuration::seconds(15)),
+                            });
+                        } else if !seen_completed
+                            && (lower.contains("task completed") || lower.contains("finished") || lower.contains("done"))
+                        {
+                            seen_completed = true;
+                            evidence.push(Evidence {
+                                source: EvidenceSource::LogFile,
+                                observed_at: now,
+                                description: "Claude Code task completed".to_string(),
+                                strength: 0.90,
+                                expires_at: Some(now + ChronoDuration::seconds(20)),
+                            });
+                        } else if !seen_error
+                            && (lower.contains("error:") || lower.contains("failed to execute"))
+                        {
+                            seen_error = true;
+                            evidence.push(Evidence {
+                                source: EvidenceSource::LogFile,
+                                observed_at: now,
+                                description: "Claude Code execution error".to_string(),
+                                strength: 0.80,
+                                expires_at: Some(now + ChronoDuration::seconds(15)),
+                            });
+                        }
                     }
+                }
+                Err(e) => {
+                    log::warn!(target: "agents", "Claude log tail read failed: {e}");
                 }
             }
         }

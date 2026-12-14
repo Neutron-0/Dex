@@ -279,11 +279,13 @@ pub async fn delete_user_data(
     // resurrect from RAM (get_history merges memory over DB). A live
     // execution is left running by clear_finished_caches.
     runtime.clear_finished_caches().await;
-    timeline.clear();
+    let mut failures: Vec<String> = Vec::new();
+    if let Err(e) = timeline.clear() {
+        failures.push(format!("timeline: {e}"));
+    }
 
     // Clear the live pipeline's in-memory dictionary as well, or the next
     // add_term would re-persist every wiped term.
-    let mut failures: Vec<String> = Vec::new();
     {
         let pipeline = voice.0.lock().await;
         if let Err(e) = pipeline.dictionary.clear() {

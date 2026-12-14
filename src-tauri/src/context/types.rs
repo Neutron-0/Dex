@@ -46,11 +46,13 @@ impl ContextSnapshot {
         }
     }
 
-    /// Check if this context snapshot has expired based on its TTL
+    /// Check if this context snapshot has expired based on its TTL.
+    /// A future timestamp (clock moved backward) is stale, not fresh:
+    /// negative elapsed previously satisfied `< ttl` forever.
     pub fn is_fresh(&self) -> bool {
         if let Ok(captured) = DateTime::parse_from_rfc3339(&self.captured_at_utc) {
             let elapsed = Utc::now().signed_duration_since(captured.with_timezone(&Utc));
-            elapsed.num_seconds() < self.ttl_seconds as i64
+            elapsed.num_seconds() >= 0 && elapsed.num_seconds() < self.ttl_seconds as i64
         } else {
             false
         }

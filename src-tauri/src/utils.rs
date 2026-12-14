@@ -215,6 +215,38 @@ pub fn is_local_url(destination: &str) -> bool {
     )
 }
 
+/// Atomically write text to `path` (temp file in the same directory +
+/// sync + rename): a crash or power loss mid-write leaves either the old
+/// or the new file, never a truncated one. The temp name is per-process
+/// unique so concurrent writers cannot collide.
+pub fn write_atomic(path: &std::path::Path, contents: &str) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)
+            .map_err(|e| format!("Failed to create directory {}: {e}", parent.display()))?;
+    }
+    let tmp_name = format!(
+        ".{}.tmp{}",
+        path.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "file".to_string()),
+        std::process::id()
+    );
+    let tmp_path = path
+        .parent()
+        .map(|p| p.join(&tmp_name))
+        .unwrap_or_else(|| std::path::PathBuf::from(&tmp_name));
+    {
+        let mut f = std::fs::File::create(&tmp_path)
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+        f.write_all(contents.as_bytes())
+            .and_then(|_| f.sync_all())
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))?;
+    }
+    std::fs::rename(&tmp_path, path)
+        .map_err(|e| format!("Failed to write {}: {e}", path.display()))
+}
+
 /// Spawn a loopback HTTP server that serves `response` to every
 /// connection inside a bounded time window.
 ///

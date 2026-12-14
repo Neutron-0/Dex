@@ -19,6 +19,13 @@ pub struct CloudWhisperEngine {
 }
 
 impl CloudWhisperEngine {
+    /// Share an external cancellation flag (multi-engine cancel must reach
+    /// the per-call cloud engine instance).
+    pub fn with_cancel_flag(mut self, flag: Arc<AtomicBool>) -> Self {
+        self.cancel_flag = flag;
+        self
+    }
+
     pub fn new(api_key: String, endpoint: String, model: String) -> Self {
         Self {
             api_key,
@@ -138,7 +145,12 @@ impl AsrEngine for CloudWhisperEngine {
 
     fn transcribe(&self, audio: &[f32], options: &AsrOptions) -> Result<Transcript, String> {
         let start = Instant::now();
-        self.cancel_flag.store(false, Ordering::SeqCst);
+        // NOTE: intentionally no reset of cancel_flag here — the multi
+        // engine owns the shared flag lifecycle (reset at call start), so
+        // a cancel issued just before dispatch is honored, not erased.
+        if self.cancel_flag.load(Ordering::SeqCst) {
+            return Err("Transcription cancelled".to_string());
+        }
 
         if self.api_key.trim().is_empty() {
             return Err("Missing API key for Cloud Whisper speech recognition".to_string());
@@ -150,6 +162,39 @@ impl AsrEngine for CloudWhisperEngine {
         crate::privacy::PrivacyGate::shared()
             .validate_egress("", &self.endpoint)
             .map_err(|e| format!("Privacy policy blocked cloud ASR egress: {e}"))?;
+
+        // Never send the API key + audio over plaintext HTTP to a remote
+        // host. Loopback endpoints (local proxies/Ollama-style) are exempt.
+        {
+            let ep = self.endpoint.trim().to_ascii_lowercase();
+            if let Some(rest) = ep.strip_prefix("http://") {
+                let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+                let host = authority
+                    .rsplit('@')
+                    .next()
+                    .unwrap_or(authority)
+                    .trim_start_matches('[')
+                    .split(']')
+                    .next()
+                    .unwrap_or("")
+                    .split(':')
+                    .next()
+                    .unwrap_or("");
+                let is_loopback = host == "127.0.0.1"
+                    || host == "localhost"
+                    || host == "::1"
+                    || host.ends_with(".local");
+                if !is_loopback {
+                    return Err(format!(
+                        "Refusing plaintext HTTP cloud ASR endpoint '{host}': the API key and audio would be sent unencrypted. Use an https:// endpoint."
+                    ));
+                }
+            }
+        }
+
+        if self.cancel_flag.load(Ordering::SeqCst) {
+            return Err("Transcription cancelled".to_string());
+        }
 
         if audio.is_empty() {
             return Ok(Transcript {

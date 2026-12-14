@@ -28,41 +28,56 @@ impl CursorAdapter {
         adapter
     }
 
-    fn init_log_path(&mut self) {
+    /// Resolve the current Cursor log target (pure; no state change).
+    fn resolve_log_target() -> Option<PathBuf> {
         // Look for Cursor log directory in standard Windows user paths
-        if let Some(appdata) = dirs::data_dir() {
-            let cursor_logs = appdata.join("Cursor").join("logs");
-            if cursor_logs.exists() {
-                if let Ok(entries) = std::fs::read_dir(&cursor_logs) {
-                    let mut session_dirs: Vec<PathBuf> = entries
-                        .filter_map(|e| e.ok().map(|de| de.path()))
-                        .filter(|p| p.is_dir())
-                        .collect();
-                    session_dirs.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+        let appdata = dirs::data_dir()?;
+        let cursor_logs = appdata.join("Cursor").join("logs");
+        if !cursor_logs.exists() {
+            return None;
+        }
+        let entries = std::fs::read_dir(&cursor_logs).ok()?;
+        let mut session_dirs: Vec<PathBuf> = entries
+            .filter_map(|e| e.ok().map(|de| de.path()))
+            .filter(|p| p.is_dir())
+            .collect();
+        session_dirs.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
 
-                    if let Some(latest_dir) = session_dirs.last() {
-                        let candidate_main = latest_dir.join("main.log");
-                        let candidate_renderer = latest_dir.join("window1").join("renderer.log");
+        let latest_dir = session_dirs.last()?;
+        let candidate_main = latest_dir.join("main.log");
+        let candidate_renderer = latest_dir.join("window1").join("renderer.log");
+        if candidate_main.exists() {
+            return Some(candidate_main);
+        }
+        if candidate_renderer.exists() {
+            return Some(candidate_renderer);
+        }
+        // Fallback: newest .log file in the session dir (mtime-descending,
+        // not arbitrary read_dir order).
+        let files = std::fs::read_dir(latest_dir).ok()?;
+        let mut logs: Vec<PathBuf> = files
+            .filter_map(|f| f.ok().map(|de| de.path()))
+            .filter(|p| p.extension().is_some_and(|ext| ext == "log"))
+            .collect();
+        logs.sort_by_key(|p| p.metadata().and_then(|m| m.modified()).ok());
+        logs.pop()
+    }
 
-                        let target = if candidate_main.exists() {
-                            Some(candidate_main)
-                        } else if candidate_renderer.exists() {
-                            Some(candidate_renderer)
-                        } else {
-                            // Find any .log file in the directory
-                            std::fs::read_dir(latest_dir).ok().and_then(|files| {
-                                files
-                                    .filter_map(|f| f.ok().map(|de| de.path()))
-                                    .find(|p| p.extension().is_some_and(|ext| ext == "log"))
-                            })
-                        };
+    fn init_log_path(&mut self) {
+        if let Some(log_file) = Self::resolve_log_target() {
+            self.log_tailer = Some(LogTailer::new(&log_file));
+            self.log_path = Some(log_file);
+        }
+    }
 
-                        if let Some(log_file) = target {
-                            self.log_tailer = Some(LogTailer::new(&log_file));
-                            self.log_path = Some(log_file);
-                        }
-                    }
-                }
+    /// Rebind the tailer when the resolved log target changed (new Cursor
+    /// session directory). Called every poll: the old code resolved once
+    /// at startup and tailed a dead file forever after rotation.
+    fn refresh_log_path(&mut self) {
+        if let Some(target) = Self::resolve_log_target() {
+            if self.log_path.as_ref() != Some(&target) {
+                self.log_tailer = Some(LogTailer::new(&target));
+                self.log_path = Some(target);
             }
         }
     }
@@ -134,15 +149,9 @@ impl AgentAdapter for CursorAdapter {
             }
         }
 
-        // If Cursor AppData exists, it was installed on this machine
-        if !is_installed {
-            if let Some(appdata) = dirs::data_dir() {
-                if appdata.join("Cursor").exists() {
-                    is_installed = true;
-                    exe_path = Some("Cursor (User Profile)".to_string());
-                }
-            }
-        }
+        // NOTE: an AppData\Cursor directory alone does NOT prove an
+        // install (stale profiles outlive uninstalls) and must not invent
+        // an executable path string. Installed == executable exists.
 
         Ok(Some(AgentInstallation {
             agent_type: AgentType::Cursor,
@@ -157,7 +166,7 @@ impl AgentAdapter for CursorAdapter {
         let mut evidence = Vec::new();
         let now = Utc::now();
 
-        // 1. Process Evidence
+        // 1. Process evidence (presence only — resolver maps it to Idle).
         let is_running = self.is_cursor_process_running();
         if is_running {
             evidence.push(Evidence {
@@ -167,53 +176,72 @@ impl AgentAdapter for CursorAdapter {
                 strength: 0.35,
                 expires_at: Some(now + ChronoDuration::seconds(10)),
             });
-        } else {
-            return Ok(evidence);
         }
 
-        // 2. Refresh log path if not yet discovered
-        if self.log_tailer.is_none() {
-            self.init_log_path();
-        }
-
-        // 3. Log Marker Evidence
+        // 2. Drain the log tailer even when the process is gone, so the
+        // exit backlog (final completed/error markers) is not attributed
+        // to the next session. Rebind first if the session dir rotated.
+        self.refresh_log_path();
         if let Some(ref mut tailer) = self.log_tailer {
-            if let Ok(lines) = tailer.read_new_lines() {
-                for line in lines {
-                    let lower = line.to_lowercase();
-                    if lower.contains("generating") || lower.contains("tool_call") || lower.contains("agent_working") {
-                        evidence.push(Evidence {
-                            source: EvidenceSource::LogFile,
-                            observed_at: now,
-                            description: "Cursor active generation / tool execution".to_string(),
-                            strength: 0.75,
-                            expires_at: Some(now + ChronoDuration::seconds(8)),
-                        });
-                    } else if lower.contains("waiting_for_user") || lower.contains("prompt_user") || lower.contains("permission_request") {
-                        evidence.push(Evidence {
-                            source: EvidenceSource::LogFile,
-                            observed_at: now,
-                            description: "Cursor waiting for user response".to_string(),
-                            strength: 0.85,
-                            expires_at: Some(now + ChronoDuration::seconds(15)),
-                        });
-                    } else if lower.contains("task_completed") || lower.contains("agent_done") || lower.contains("finished generation") {
-                        evidence.push(Evidence {
-                            source: EvidenceSource::LogFile,
-                            observed_at: now,
-                            description: "Cursor completed task generation".to_string(),
-                            strength: 0.90,
-                            expires_at: Some(now + ChronoDuration::seconds(20)),
-                        });
-                    } else if lower.contains("error") && (lower.contains("agent") || lower.contains("execution")) {
-                        evidence.push(Evidence {
-                            source: EvidenceSource::LogFile,
-                            observed_at: now,
-                            description: "Cursor reported agent execution error".to_string(),
-                            strength: 0.80,
-                            expires_at: Some(now + ChronoDuration::seconds(15)),
-                        });
+            match tailer.read_new_lines() {
+                Ok(lines) => {
+                    // One evidence per marker kind per poll (first wins):
+                    // a 64 KB chunk of repeated lines must not flood the
+                    // resolver with dozens of identical stamps.
+                    let (mut seen_working, mut seen_waiting, mut seen_completed, mut seen_error) =
+                        (false, false, false, false);
+                    for line in lines {
+                        let lower = line.to_lowercase();
+                        if !seen_working
+                            && (lower.contains("generating") || lower.contains("tool_call") || lower.contains("agent_working"))
+                        {
+                            seen_working = true;
+                            evidence.push(Evidence {
+                                source: EvidenceSource::LogFile,
+                                observed_at: now,
+                                description: "Cursor active generation / tool execution".to_string(),
+                                strength: 0.75,
+                                expires_at: Some(now + ChronoDuration::seconds(8)),
+                            });
+                        } else if !seen_waiting
+                            && (lower.contains("waiting_for_user") || lower.contains("prompt_user") || lower.contains("permission_request"))
+                        {
+                            seen_waiting = true;
+                            evidence.push(Evidence {
+                                source: EvidenceSource::LogFile,
+                                observed_at: now,
+                                description: "Cursor waiting for user response".to_string(),
+                                strength: 0.85,
+                                expires_at: Some(now + ChronoDuration::seconds(15)),
+                            });
+                        } else if !seen_completed
+                            && (lower.contains("task_completed") || lower.contains("agent_done") || lower.contains("finished generation"))
+                        {
+                            seen_completed = true;
+                            evidence.push(Evidence {
+                                source: EvidenceSource::LogFile,
+                                observed_at: now,
+                                description: "Cursor completed task generation".to_string(),
+                                strength: 0.90,
+                                expires_at: Some(now + ChronoDuration::seconds(20)),
+                            });
+                        } else if !seen_error
+                            && lower.contains("error")
+                            && (lower.contains("agent") || lower.contains("execution"))
+                        {
+                            seen_error = true;
+                            evidence.push(Evidence {
+                                source: EvidenceSource::LogFile,
+                                observed_at: now,
+                                description: "Cursor reported agent execution error".to_string(),
+                                strength: 0.80,
+                                expires_at: Some(now + ChronoDuration::seconds(15)),
+                            });
+                        }
                     }
+                }
+                Err(e) => {
+                    log::warn!(target: "agents", "Cursor log tail read failed: {e}");
                 }
             }
         }

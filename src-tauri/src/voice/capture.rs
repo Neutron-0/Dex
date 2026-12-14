@@ -25,7 +25,11 @@ impl StreamResampler {
         let step = if from_hz == 0 || to_hz == 0 {
             1.0
         } else {
-            (from_hz as f64 / to_hz as f64).clamp(0.1, 10.0)
+            // Wide clamp: 192 kHz -> 16 kHz needs step 12 (the old 10.0 cap
+            // pitched audio ~17% fast). Iteration count shrinks with step,
+            // so a large finite ratio is safe; garbage rates just yield
+            // very few output samples per chunk.
+            (from_hz as f64 / to_hz as f64).clamp(0.02, 100.0)
         };
         Self {
             step,
@@ -70,6 +74,12 @@ impl StreamResampler {
     }
 }
 
+/// Hard recording cap: 10 minutes at 16 kHz f32 (~38 MB). Beyond this the
+/// buffer stops growing and `capped` latches so the pipeline finalizes
+/// the session with the audio captured so far instead of growing forever
+/// (~230 MB/hour uncapped).
+const MAX_SAMPLES: usize = SAMPLE_RATE as usize * 600;
+
 struct SharedAudioBuffer {
     samples: Vec<f32>,
     drained: usize,
@@ -77,6 +87,7 @@ struct SharedAudioBuffer {
     mono_scratch: Vec<f32>,
     latest_db: f32,
     latest_level: f32,
+    capped: bool,
 }
 
 impl SharedAudioBuffer {
@@ -88,6 +99,7 @@ impl SharedAudioBuffer {
             mono_scratch: Vec::new(),
             latest_db: -100.0,
             latest_level: 0.0,
+            capped: false,
         }
     }
 
@@ -106,6 +118,10 @@ impl SharedAudioBuffer {
         self.latest_db = db;
         self.latest_level = db_to_level(db, -60.0, 0.0);
 
+        if self.capped || self.samples.len() >= MAX_SAMPLES {
+            self.capped = true;
+            return;
+        }
         let SharedAudioBuffer {
             resampler,
             samples,
@@ -113,6 +129,9 @@ impl SharedAudioBuffer {
             ..
         } = self;
         resampler.process(mono_scratch, samples);
+        if samples.len() > MAX_SAMPLES {
+            samples.truncate(MAX_SAMPLES);
+        }
     }
 }
 
@@ -183,18 +202,27 @@ impl AudioCaptureHandle {
             .map_err(|e| format!("Audio worker did not respond to stop: {e}"))?
     }
 
+    /// Peek at samples captured since the last drain WITHOUT consuming
+    /// them (stop() still needs the full recording for ASR). The old code
+    /// never advanced `drained`, so every 40 ms poll returned the entire
+    /// history — O(n²) detector work over a long toggle recording.
     pub fn drain_new(&self) -> Vec<f32> {
         if let Ok(mut guard) = self.shared.lock() {
             let drained = guard.drained.min(guard.samples.len());
             let new = guard.samples[drained..].to_vec();
-            // Actually drop the drained prefix: previously samples only
-            // grew (~230 MB/hour of recording) because drained moved but
-            // the Vec was never truncated until stop.
-            guard.samples.drain(..drained);
-            guard.drained = 0;
+            guard.drained = guard.samples.len();
             new
         } else {
             Vec::new()
+        }
+    }
+
+    /// True once the recording hit MAX_SAMPLES (pipeline should finalize).
+    pub fn is_capped(&self) -> bool {
+        if let Ok(guard) = self.shared.lock() {
+            guard.capped
+        } else {
+            false
         }
     }
 
@@ -285,8 +313,11 @@ fn run_audio_worker(
 
     let stream = match sample_format {
         SampleFormat::F32 => build_stream!(f32),
+        SampleFormat::F64 => build_stream!(f64),
         SampleFormat::I16 => build_stream!(i16),
+        SampleFormat::I32 => build_stream!(i32),
         SampleFormat::U16 => build_stream!(u16),
+        SampleFormat::U32 => build_stream!(u32),
         other => {
             let _ = init_tx.send(Err(format!("Unsupported sample format: {other:?}")));
             return;
@@ -310,11 +341,15 @@ fn run_audio_worker(
                 if let Ok(mut guard) = shared.lock() {
                     guard.samples.clear();
                     guard.drained = 0;
+                    guard.capped = false;
                     guard.resampler.reset();
                 }
                 let play_res = stream.play().map_err(|e| format!("Stream play failed: {e}"));
                 if play_res.is_ok() {
                     recording.store(true, Ordering::Relaxed);
+                    // A successful (re)start revives a previously dead
+                    // stream handle instead of keeping it bricked forever.
+                    stream_dead.store(false, Ordering::Relaxed);
                 }
                 let _ = resp.send(play_res);
             }

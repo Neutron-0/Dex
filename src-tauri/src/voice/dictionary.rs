@@ -29,6 +29,57 @@ impl Default for PersonalDictionary {
     }
 }
 
+/// Load + sanitize persisted dictionary data. Hand-edited files bypass
+/// the API caps, so enforce them here too: bounded read size, drop empty
+/// entries, truncate over-long keys/values, dedupe terms, cap counts —
+/// otherwise a crafted file makes every utterance scan unbounded data.
+fn load_data(path: &PathBuf) -> PersonalDictionaryData {
+    const MAX_DICTIONARY_FILE_BYTES: u64 = 4 * 1024 * 1024;
+    const MAX_ENTRIES: usize = 500;
+    if !path.exists() {
+        return PersonalDictionaryData::default();
+    }
+    if fs::metadata(path).map(|m| m.len()).unwrap_or(0) > MAX_DICTIONARY_FILE_BYTES {
+        log::warn!(target: "voice", "dictionary file {} exceeds size cap; starting empty", path.display());
+        return PersonalDictionaryData::default();
+    }
+    let raw = fs::read_to_string(path)
+        .ok()
+        .and_then(|json| serde_json::from_str::<PersonalDictionaryData>(&json).ok())
+        .unwrap_or_default();
+
+    let mut terms: Vec<String> = Vec::new();
+    for term in raw.custom_terms {
+        let t = term.trim();
+        if t.is_empty() || terms.iter().any(|x| x.eq_ignore_ascii_case(t)) {
+            continue;
+        }
+        let truncated: String = t.chars().take(128).collect();
+        terms.push(truncated);
+        if terms.len() >= MAX_ENTRIES {
+            break;
+        }
+    }
+    let mut replacements: HashMap<String, String> = HashMap::new();
+    let mut keys: Vec<String> = raw.replacements.keys().cloned().collect();
+    keys.sort();
+    for k in keys {
+        let key: String = k.trim().chars().take(128).collect();
+        if key.is_empty() || replacements.contains_key(&key) {
+            continue;
+        }
+        let v: String = raw.replacements[&k].chars().take(256).collect();
+        replacements.insert(key, v);
+        if replacements.len() >= MAX_ENTRIES {
+            break;
+        }
+    }
+    PersonalDictionaryData {
+        custom_terms: terms,
+        replacements,
+    }
+}
+
 impl PersonalDictionary {
     pub fn new() -> Self {
         let base_dir = dirs::config_dir()
@@ -36,15 +87,7 @@ impl PersonalDictionary {
             .join("Dex");
         let _ = fs::create_dir_all(&base_dir);
         let storage_path = base_dir.join("dictionary.json");
-
-        let data = if storage_path.exists() {
-            fs::read_to_string(&storage_path)
-                .ok()
-                .and_then(|json| serde_json::from_str::<PersonalDictionaryData>(&json).ok())
-                .unwrap_or_default()
-        } else {
-            PersonalDictionaryData::default()
-        };
+        let data = load_data(&storage_path);
 
         Self {
             storage_path,
@@ -53,14 +96,7 @@ impl PersonalDictionary {
     }
 
     pub fn with_path(path: PathBuf) -> Self {
-        let data = if path.exists() {
-            fs::read_to_string(&path)
-                .ok()
-                .and_then(|json| serde_json::from_str::<PersonalDictionaryData>(&json).ok())
-                .unwrap_or_default()
-        } else {
-            PersonalDictionaryData::default()
-        };
+        let data = load_data(&path);
 
         Self {
             storage_path: path,
@@ -151,18 +187,32 @@ impl PersonalDictionary {
 
         let mut result = text.to_string();
 
-        // 1. Apply multi-word or single-word phrase replacements. Skip
-        // empty patterns defensively (hand-edited dictionary files could
-        // contain one; an empty needle never advances the scan).
-        for (from, to) in &guard.replacements {
+        // 1. Apply phrase replacements in a DETERMINISTIC order (longest
+        // source first, then alphabetical): HashMap iteration order made
+        // overlapping/cascading replacements vary run to run.
+        let mut reps: Vec<(&String, &String)> = guard.replacements.iter().collect();
+        reps.sort_by(|a, b| {
+            b.0.chars()
+                .count()
+                .cmp(&a.0.chars().count())
+                .then_with(|| a.0.cmp(b.0))
+        });
+        for (from, to) in reps {
             if from.is_empty() {
                 continue;
             }
             result = replace_phrase_case_insensitive(&result, from, to);
         }
 
-        // 2. Apply custom proper noun casing
-        for term in &guard.custom_terms {
+        // 2. Apply custom proper noun casing (same deterministic order).
+        let mut terms: Vec<&String> = guard.custom_terms.iter().collect();
+        terms.sort_by(|a, b| {
+            b.chars()
+                .count()
+                .cmp(&a.chars().count())
+                .then_with(|| a.cmp(b))
+        });
+        for term in terms {
             if term.is_empty() {
                 continue;
             }
@@ -173,12 +223,8 @@ impl PersonalDictionary {
     }
 
     fn save_locked(&self, data: &PersonalDictionaryData) -> Result<(), String> {
-        if let Some(parent) = self.storage_path.parent() {
-            let _ = fs::create_dir_all(parent);
-        }
         let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
-        fs::write(&self.storage_path, json).map_err(|e| e.to_string())?;
-        Ok(())
+        crate::utils::write_atomic(&self.storage_path, &json)
     }
 }
 

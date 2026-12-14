@@ -3,6 +3,7 @@
 use crate::voice::events::{DictationMode, VoiceSessionType, VoiceState};
 use crate::voice::profile::LanguageProfile;
 use crate::voice::VoicePipeline;
+use futures_util::FutureExt;
 use std::sync::Arc;
 use tauri::State;
 use tokio::sync::Mutex;
@@ -62,7 +63,27 @@ async fn stop_inner(
     let Some(mut ctx) = ctx.take() else {
         return Ok(None);
     };
-    let result = ctx.process().await;
+    let session_id = ctx.session_id().to_string();
+    // Panic isolation: a panic anywhere in processing (ASR glue, router,
+    // formatter) must not skip finish_stop and brick the state machine
+    // in Transcribing/Routing forever ("already in progress" until
+    // restart). Recover with an ownership-checked reset instead.
+    let result = match std::panic::AssertUnwindSafe(ctx.process())
+        .catch_unwind()
+        .await
+    {
+        Ok(result) => result,
+        Err(panic) => {
+            let msg = panic
+                .downcast_ref::<&str>()
+                .map(|s| s.to_string())
+                .or_else(|| panic.downcast_ref::<String>().cloned())
+                .unwrap_or_else(|| "unknown panic".to_string());
+            let mut pipeline = pipeline_arc.lock().await;
+            pipeline.fail_stop_panic(&session_id, format!("Voice processing panicked: {msg}"));
+            return Err(format!("Voice processing panicked: {msg}"));
+        }
+    };
     {
         let mut pipeline = pipeline_arc.lock().await;
         pipeline.finish_stop(ctx);

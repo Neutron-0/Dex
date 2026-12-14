@@ -85,8 +85,18 @@ impl TextInjector {
 
     /// Clipboard injection: backup clipboard, write new text, trigger Ctrl+V, restore clipboard.
     pub fn inject_clipboard_paste(&self, text: &str) -> Result<(), String> {
+        // Refuse when the clipboard holds non-text formats (images, files,
+        // HTML/RTF): arboard backup/restore only preserves TEXT, so a
+        // paste would permanently destroy the user's copied image/files.
+        if clipboard_has_nontext_format() {
+            return Err(
+                "Clipboard contains non-text content (image/files/formatted); refusing paste injection to avoid destroying it. Copy text first or dictation will not paste."
+                    .to_string(),
+            );
+        }
         let mut clipboard = Clipboard::new().map_err(|e| format!("Clipboard open error: {e}"))?;
         let previous_text = clipboard.get_text().ok();
+        let had_previous_text = previous_text.is_some();
 
         // 1. Copy text to clipboard
         clipboard
@@ -158,10 +168,17 @@ impl TextInjector {
             // 4. Restore the original clipboard ONLY if it still holds our
             // injected text. Unconditional restore would clobber anything
             // the user copied during the grace window (same guard the
-            // multi-app orchestrator uses).
-            if let Some(prev) = previous_text {
-                if clipboard.get_text().ok().as_deref() == Some(text) {
-                    let _ = clipboard.set_text(prev);
+            // multi-app orchestrator uses). With no previous text, CLEAR
+            // our dictated text back out instead of leaving it behind.
+            let mut restore_error: Option<String> = None;
+            if clipboard.get_text().ok().as_deref() == Some(text) {
+                let restore_result = if had_previous_text {
+                    clipboard.set_text(previous_text.as_deref().unwrap_or(""))
+                } else {
+                    clipboard.clear()
+                };
+                if let Err(e) = restore_result {
+                    restore_error = Some(format!("clipboard restore failed: {e}"));
                 }
             }
 
@@ -170,7 +187,47 @@ impl TextInjector {
                     "SendInput inserted {inserted}/4 paste events; target may be elevated or hung"
                 ));
             }
+            if let Some(e) = restore_error {
+                return Err(format!(
+                    "Text pasted, but {e}; your previous clipboard content may not have been restored"
+                ));
+            }
             Ok(())
         }
     }
+}
+
+/// True when the clipboard currently holds any non-text format (bitmap,
+/// DIB, file list, HTML/RTF registered formats, ...). Text formats
+/// (CF_TEXT=1, CF_OEMTEXT=7, CF_UNICODETEXT=13, CF_LOCALE=16) are fine —
+/// arboard backup/restore preserves those via get_text/set_text.
+#[cfg(target_os = "windows")]
+fn clipboard_has_nontext_format() -> bool {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::DataExchange::{
+        CloseClipboard, CountClipboardFormats, EnumClipboardFormats, OpenClipboard,
+    };
+    unsafe {
+        if OpenClipboard(HWND(std::ptr::null_mut())).is_err() {
+            return false; // cannot inspect; arboard open will surface errors
+        }
+        let mut nontext = false;
+        if CountClipboardFormats() > 0 {
+            let mut fmt = EnumClipboardFormats(0);
+            while fmt != 0 {
+                if !matches!(fmt, 1 | 7 | 13 | 16) {
+                    nontext = true;
+                    break;
+                }
+                fmt = EnumClipboardFormats(fmt);
+            }
+        }
+        let _ = CloseClipboard();
+        nontext
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn clipboard_has_nontext_format() -> bool {
+    false
 }
