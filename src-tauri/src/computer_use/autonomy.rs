@@ -177,7 +177,7 @@ impl AutonomyPolicy {
             // Tier 0: Read-only observation
             "get_system_stats"
             | "list_windows"
-            | "active_context"
+            | "get_active_context"
             | "take_screenshot"
             | "take_region_screenshot"
             | "show_som_numbers"
@@ -186,7 +186,6 @@ impl AutonomyPolicy {
             | "vlm_visual_ground"
             | "vlm_describe_screen"
             | "browser_dom_inspect"
-            | "read_file"
             | "list_directory"
             | "search_files"
             | "git_status"
@@ -194,6 +193,19 @@ impl AutonomyPolicy {
             | "list_memories"
             | "web_search"
             | "fetch_url" => AutonomyTier::Tier0Observation,
+
+            // Reading a file is observation only inside the authorized
+            // workspace. Anywhere else (SSH keys, browser profiles, other
+            // users' projects) the content is an exfiltration target for a
+            // prompt-injected goal, so it needs explicit approval — the same
+            // containment rule write_file already follows.
+            "read_file" => {
+                if self.is_within_authorized_workspace(args) {
+                    AutonomyTier::Tier0Observation
+                } else {
+                    AutonomyTier::Tier3ExternallyConsequential
+                }
+            }
 
             "wait_for_window" => AutonomyTier::Tier0Observation,
             "wait_for_screen_change" => AutonomyTier::Tier0Observation,
@@ -447,6 +459,34 @@ mod settings_ceiling_tests {
         // Tier 3/4 can never be made autonomous by configuration.
         assert_eq!(AutonomyTier::Tier3ExternallyConsequential.as_setting(), "tier2");
         assert_eq!(AutonomyTier::Tier4RestrictedBlocked.as_setting(), "tier2");
+    }
+
+    #[test]
+    fn read_file_needs_approval_outside_authorized_workspace() {
+        let workspace = std::env::temp_dir();
+        let policy = AutonomyPolicy::with_workspaces(vec![workspace.to_string_lossy().to_string()]);
+
+        let inside = workspace.join("notes.txt");
+        let (tier, decision) = policy.evaluate_tool(
+            "read_file",
+            &serde_json::json!({ "path": inside.to_string_lossy() }),
+        );
+        assert_eq!(tier, AutonomyTier::Tier0Observation);
+        assert!(matches!(decision, AutonomyDecision::AllowAutonomous));
+
+        // Absolute path far outside the workspace (credential-like target).
+        let outside = if cfg!(windows) {
+            "C:\\Windows\\win.ini"
+        } else {
+            "/etc/hostname"
+        };
+        let (tier, decision) =
+            policy.evaluate_tool("read_file", &serde_json::json!({ "path": outside }));
+        assert_eq!(tier, AutonomyTier::Tier3ExternallyConsequential);
+        assert!(
+            matches!(decision, AutonomyDecision::RequireApproval { .. }),
+            "outside-workspace reads must park for approval, got {decision:?}"
+        );
     }
 
     #[test]

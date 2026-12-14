@@ -140,18 +140,50 @@ impl ToolRegistry {
             .collect()
     }
 
+    /// Dispatch with the central safety floor. Un-vetted callers (direct IPC,
+    /// tests, future integrations) get both the Tier-4 block *and* the
+    /// approval requirement: a tool whose effect is Tier 3/reversible-gated
+    /// must not actuate just because a caller reached the registry directly.
     pub async fn execute(&self, id: &str, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
+        self.dispatch(id, args, false).await
+    }
+
+    /// Dispatch a call whose approval decision was already taken by an
+    /// approval-capable flow (ReAct agent loop, plan executor with approval
+    /// records, or an explicit deterministic voice command). Only Tier-4
+    /// blocking remains absolute here; without this path, an approved Tier-3
+    /// step could never run because the tool-level gate is stateless.
+    pub async fn execute_approved(
+        &self,
+        id: &str,
+        args: serde_json::Value,
+    ) -> Result<ToolOutput, ToolError> {
+        self.dispatch(id, args, true).await
+    }
+
+    async fn dispatch(
+        &self,
+        id: &str,
+        args: serde_json::Value,
+        pre_approved: bool,
+    ) -> Result<ToolOutput, ToolError> {
         let tool = self.get(id).ok_or_else(|| ToolError::NotFound(format!("Tool '{id}' is not registered")))?;
         // Central fail-closed floor: Tier4-blocked invocations are refused
         // no matter which caller path reaches the registry (agent loop,
-        // executor, bridge, voice). RequireApproval is *not* enforced here:
-        // legitimate approved executions arrive through the approval flow
-        // without a capability token yet, so blocking it here would break
-        // every approved Tier3 step. Blocked invocations have no legitimate
-        // approved path by policy design.
+        // executor, bridge, voice). RequireApproval is enforced for callers
+        // that cannot demonstrate an approval decision; approved executions
+        // arrive through `execute_approved`.
         let (_tier, decision) = crate::computer_use::AutonomyPolicy::current().evaluate_tool(id, &args);
-        if let crate::computer_use::AutonomyDecision::Block { reason } = decision {
-            return Err(ToolError::PermissionDenied(reason));
+        match decision {
+            crate::computer_use::AutonomyDecision::Block { reason } => {
+                return Err(ToolError::PermissionDenied(reason));
+            }
+            crate::computer_use::AutonomyDecision::RequireApproval { reason } if !pre_approved => {
+                return Err(ToolError::PermissionDenied(format!(
+                    "Approval required for tool '{id}' ({reason}); route through the execution approval flow"
+                )));
+            }
+            _ => {}
         }
         // Panic isolation: a panicking tool must fail its step, not unwind
         // through the executor/agent loop (which would abort the whole run
@@ -226,8 +258,11 @@ mod tests {
         reg.register(Arc::new(PanicTool));
         reg.register(Arc::new(OkTool));
 
+        // Test tools are not in the autonomy classifier's allowlist, so they
+        // intentionally land in the approval-required tier; use the approved
+        // path to reach the panic handler itself.
         let err = reg
-            .execute("panic_tool", serde_json::json!({}))
+            .execute_approved("panic_tool", serde_json::json!({}))
             .await
             .expect_err("panic must convert to Err, not unwind");
         assert!(
@@ -237,9 +272,33 @@ mod tests {
 
         // Registry stays usable after the panic.
         let ok = reg
-            .execute("ok_tool", serde_json::json!({}))
+            .execute_approved("ok_tool", serde_json::json!({}))
             .await
             .expect("registry must remain usable");
+        assert_eq!(ok.summary, "fine");
+    }
+
+    #[tokio::test]
+    async fn unapproved_tier3_tool_is_refused_by_plain_execute() {
+        let mut reg = ToolRegistry::new();
+        reg.register(Arc::new(OkTool));
+
+        // A hypothetical direct caller (test, future IPC, bridge) must not
+        // actuate an approval-gated tool just by reaching the registry.
+        let err = reg
+            .execute("ok_tool", serde_json::json!({}))
+            .await
+            .expect_err("approval-gated tool must be refused");
+        assert!(
+            matches!(&err, ToolError::PermissionDenied(m) if m.contains("Approval required")),
+            "unexpected error: {err:?}"
+        );
+
+        // The approval-capable path still runs it.
+        let ok = reg
+            .execute_approved("ok_tool", serde_json::json!({}))
+            .await
+            .expect("approved dispatch must succeed");
         assert_eq!(ok.summary, "fine");
     }
 }

@@ -522,7 +522,7 @@ impl AgentTurnLoop {
                         });
 
                         // Execute tool in registry (only if approved or no approval required)
-                        let r = self.tools.execute(&tool_name, tool_args.clone()).await;
+                        let r = self.tools.execute_approved(&tool_name, tool_args.clone()).await;
                         let et = chrono::Utc::now().timestamp_millis() as u64;
                         (r, et)
                     };

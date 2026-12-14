@@ -9,7 +9,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_MEDIA_PLAY_PAUSE, VK_MEDIA_PREV_TRACK, VK_VOLUME_DOWN, VK_VOLUME_MUTE, VK_VOLUME_UP,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetDesktopWindow, GetForegroundWindow, GetSystemMetrics, SetWindowPos, ShowWindow, HWND_TOP,
+    GetForegroundWindow, GetSystemMetrics, SetWindowPos, ShowWindow, HWND_TOP,
     SM_CXSCREEN, SM_CYSCREEN, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SWP_SHOWWINDOW,
 };
 
@@ -26,7 +26,7 @@ impl Tool for SnapWindowTool {
     }
 
     fn description(&self) -> &'static str {
-        "Position and snap active or specified window to left/right half, top/bottom half, or maximize/minimize."
+        "Position the active (foreground) window: left/right/top/bottom half, maximize, minimize, or restore."
     }
 
     fn category(&self) -> ToolCategory {
@@ -55,12 +55,15 @@ impl Tool for SnapWindowTool {
             .ok_or_else(|| ToolError::InvalidArguments("Missing 'position'".into()))?;
 
         unsafe {
-            let mut hwnd = GetForegroundWindow();
+            let hwnd = GetForegroundWindow();
             if hwnd.0.is_null() {
-                hwnd = GetDesktopWindow();
-            }
-            if hwnd.0.is_null() {
-                return Ok(ToolOutput::text(format!("Simulated snap window to '{}' (headless mode)", pos)));
+                // The old fallback retargeted GetDesktopWindow() and either
+                // "snapped" the desktop (a no-op) or reported a simulated
+                // success, which made automation believe the window moved.
+                // Fail instead so the plan can report the real blocker.
+                return Err(ToolError::ExecutionFailed(
+                    "No foreground window to snap; focus the target window first".into(),
+                ));
             }
 
             let screen_w = GetSystemMetrics(SM_CXSCREEN);

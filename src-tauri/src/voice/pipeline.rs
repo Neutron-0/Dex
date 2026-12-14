@@ -758,11 +758,17 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         &self,
         action: DeterministicAction,
     ) -> Result<String, String> {
+        // Every action here comes from the deterministic router, i.e. the
+        // user literally spoke the command ("turn up the volume", "research
+        // X"). That is the human approval decision, so dispatch through
+        // `execute_approved`; the plain `execute` floor would otherwise
+        // reject the Tier3 tools in this list (send_hotkey, hardware
+        // control, deep research) that used to work by voice.
         match action {
             DeterministicAction::GetSystemStats => {
                 let res = self
                     .tools
-                    .execute("get_system_stats", json!({}))
+                    .execute_approved("get_system_stats", json!({}))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
 
@@ -793,7 +799,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             DeterministicAction::TakeScreenshot => {
                 let res = self
                     .tools
-                    .execute("take_screenshot", json!({}))
+                    .execute_approved("take_screenshot", json!({}))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Screenshot captured: {}", res.summary))
@@ -801,7 +807,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             DeterministicAction::ListWindows => {
                 let res = self
                     .tools
-                    .execute("list_windows", json!({}))
+                    .execute_approved("list_windows", json!({}))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Active windows: {}", res.summary))
@@ -812,7 +818,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 // silently degraded every focus into a fresh launch).
                 let focus_res = self
                     .tools
-                    .execute("focus_window", json!({ "title": app_name }))
+                    .execute_approved("focus_window", json!({ "title": app_name }))
                     .await;
 
                 if let Ok(res) = focus_res {
@@ -838,7 +844,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             DeterministicAction::ShowSomNumbers => {
                 let res = self
                     .tools
-                    .execute("show_som_numbers", json!({}))
+                    .execute_approved("show_som_numbers", json!({}))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Numbers displayed: {}", res.summary))
@@ -846,7 +852,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             DeterministicAction::ClickSomNumber { number } => {
                 let res = self
                     .tools
-                    .execute("click_som_number", json!({ "badge_number": number }))
+                    .execute_approved("click_som_number", json!({ "badge_number": number }))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Clicked: {}", res.summary))
@@ -856,7 +862,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 // rejected by the tool, breaking every voice snap).
                 let res = self
                     .tools
-                    .execute("snap_window", json!({ "position": direction }))
+                    .execute_approved("snap_window", json!({ "position": direction }))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Window snapped: {}", res.summary))
@@ -868,7 +874,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 }
                 let res = self
                     .tools
-                    .execute("control_hardware_setting", args)
+                    .execute_approved("control_hardware_setting", args)
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Hardware updated: {}", res.summary))
@@ -879,7 +885,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 let args = json!({ "operation": action });
                 let res = self
                     .tools
-                    .execute("voice_text_edit", args)
+                    .execute_approved("voice_text_edit", args)
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(format!("Text edited: {}", res.summary))
@@ -887,7 +893,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             DeterministicAction::ScrollMouse { delta_lines } => {
                 let res = self
                     .tools
-                    .execute("scroll_mouse", json!({ "delta_lines": delta_lines }))
+                    .execute_approved("scroll_mouse", json!({ "delta_lines": delta_lines }))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(res.summary)
@@ -895,7 +901,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             DeterministicAction::SendHotkey { combination } => {
                 let res = self
                     .tools
-                    .execute("send_hotkey", json!({ "combination": combination }))
+                    .execute_approved("send_hotkey", json!({ "combination": combination }))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(res.summary)
@@ -903,7 +909,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             DeterministicAction::DeepResearch { topic } => {
                 let res = self
                     .tools
-                    .execute("deep_research", json!({ "topic": topic }))
+                    .execute_approved("deep_research", json!({ "topic": topic }))
                     .await
                     .map_err(|e| format!("Tool error: {:?}", e))?;
                 Ok(res.summary)

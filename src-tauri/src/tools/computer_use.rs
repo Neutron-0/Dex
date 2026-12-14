@@ -75,20 +75,16 @@ impl Tool for ComputerUseTool {
     }
 
     async fn execute(&self, args: serde_json::Value) -> Result<ToolOutput, ToolError> {
-        // Enforce at the tool boundary, not only in callers: a direct
-        // ToolRegistry/voice/future caller must not bypass RequireApproval
-        // (previously only Block was enforced here and Tier3 actions ran).
+        // Enforce the absolute floor here as defence in depth: even a caller
+        // that reaches the tool directly must never run a Tier-4 action.
+        // RequireApproval is deliberately *not* enforced at this layer — the
+        // registry owns that decision (plain `execute` rejects, while
+        // `execute_approved` is only reachable after an approval record), and
+        // re-checking it here made every approved Tier-3 primitive fail with
+        // "Approval required" even though the user had just approved it.
         let (_tier, decision) = AutonomyPolicy::current().evaluate_tool(self.id(), &args);
-        match decision {
-            AutonomyDecision::Block { reason } => {
-                return Err(ToolError::PermissionDenied(reason));
-            }
-            AutonomyDecision::RequireApproval { reason } => {
-                return Err(ToolError::PermissionDenied(format!(
-                    "Approval required for this computer_use action ({reason}); route through the execution approval flow"
-                )));
-            }
-            _ => {}
+        if let AutonomyDecision::Block { reason } = decision {
+            return Err(ToolError::PermissionDenied(reason));
         }
 
         let primitive: ActionPrimitive = serde_json::from_value(args.clone())

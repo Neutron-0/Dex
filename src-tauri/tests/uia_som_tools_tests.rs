@@ -46,8 +46,15 @@ async fn test_snap_window_and_hardware_tools() {
     let snap_tool = SnapWindowTool;
     assert_eq!(snap_tool.id(), "snap_window");
 
-    let res = snap_tool.execute(json!({ "position": "restore" })).await;
-    assert!(res.is_ok(), "Snap restore should succeed");
+    // Headless CI sessions may report no foreground window at all. Snapping
+    // then fails (correctly) instead of pretending success; only assert that
+    // the tool either actuated a real window or failed with that reason.
+    if let Err(e) = snap_tool.execute(json!({ "position": "restore" })).await {
+        assert!(
+            format!("{e:?}").contains("No foreground window"),
+            "unexpected snap error: {e:?}"
+        );
+    }
 
     let hw_tool = ControlHardwareSettingTool;
     assert_eq!(hw_tool.id(), "control_hardware_setting");

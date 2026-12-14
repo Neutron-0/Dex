@@ -146,7 +146,10 @@ impl Executor {
             });
 
             // Execute tool in registry
-            let tool_res = tools.execute(&tool_id, args).await;
+            // The approval record was verified above; dispatch through the
+            // approved path so the registry does not re-demand approval for a
+            // step the user already authorised.
+            let tool_res = tools.execute_approved(&tool_id, args).await;
             let end_time = chrono::Utc::now().timestamp_millis() as u64;
             let duration_ms = end_time.saturating_sub(start_time);
 
