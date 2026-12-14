@@ -40,10 +40,13 @@ pub fn load_memories() -> HashMap<String, String> {
 pub fn save_memories(map: &HashMap<String, String>) -> Result<(), String> {
     let _guard = MEMORY_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     
-    // Write to SQLite
+    // Write to SQLite. A failed write must be reported: the SQLite store
+    // is authoritative when it holds rows, so a swallowed error would
+    // make a "saved" memory invisible to every later read.
     if let Some(db) = Database::shared() {
         for (k, v) in map {
-            let _ = db.set_memory(k, v);
+            db.set_memory(k, v)
+                .map_err(|e| format!("Failed to persist memory '{k}': {e}"))?;
         }
     }
 
@@ -74,11 +77,10 @@ pub fn remember(key: &str, value: &str) -> Result<String, String> {
             value.chars().count()
         ));
     }
-    if let Some(db) = Database::shared() {
-        let _ = db.set_memory(key, value);
-    }
     let mut map = load_memories();
     map.insert(key.to_string(), value.to_string());
+    // save_memories persists to SQLite (authoritative) and mirrors to the
+    // JSON file; a failed write is reported instead of being swallowed.
     save_memories(&map)?;
     Ok(format!("Saved memory '{key}'"))
 }
@@ -94,16 +96,20 @@ pub fn recall(key: &str) -> Option<String> {
 }
 
 pub fn forget(key: &str) -> Result<String, String> {
-    if let Some(db) = Database::shared() {
-        let _ = db.delete_memory(key);
-    }
     let mut map = load_memories();
-    if map.remove(key).is_some() {
-        save_memories(&map)?;
-        Ok(format!("Removed memory '{key}'"))
-    } else {
-        Err(format!("No memory found for '{key}'"))
+    // The key may live in the SQLite store only (the JSON mirror can lag
+    // behind), so the database deletion decides whether it existed.
+    let deleted_in_db = match Database::shared() {
+        Some(db) => db.delete_memory(key)?,
+        None => false,
+    };
+    let existed_in_file = map.remove(key).is_some();
+    if !deleted_in_db && !existed_in_file {
+        return Err(format!("No memory found for '{key}'"));
     }
+    // Rewrite the mirror without the removed key.
+    save_memories(&map)?;
+    Ok(format!("Removed memory '{key}'"))
 }
 
 pub fn list_memories() -> Vec<(String, String)> {

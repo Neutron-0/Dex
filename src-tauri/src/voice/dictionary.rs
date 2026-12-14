@@ -79,6 +79,14 @@ impl PersonalDictionary {
 
         let mut guard = self.data.lock().map_err(|e| e.to_string())?;
         if !guard.custom_terms.iter().any(|t| t.eq_ignore_ascii_case(trimmed)) {
+            // Bound the dictionary: every term is re-applied to every
+            // transcript, and the file is rewritten on each change.
+            const MAX_CUSTOM_TERMS: usize = 500;
+            if guard.custom_terms.len() >= MAX_CUSTOM_TERMS {
+                return Err(format!(
+                    "Dictionary is full (max {MAX_CUSTOM_TERMS} custom terms)"
+                ));
+            }
             guard.custom_terms.push(trimmed.to_string());
             self.save_locked(&guard)?;
         }
@@ -104,6 +112,15 @@ impl PersonalDictionary {
             return Err("Replacement too long (source ≤128 chars, replacement ≤256 chars)".to_string());
         }
         let mut guard = self.data.lock().map_err(|e| e.to_string())?;
+        // Bound the replacement table for the same reason as the term list.
+        const MAX_REPLACEMENTS: usize = 500;
+        if !guard.replacements.contains_key(&from_key)
+            && guard.replacements.len() >= MAX_REPLACEMENTS
+        {
+            return Err(format!(
+                "Replacement table is full (max {MAX_REPLACEMENTS} entries)"
+            ));
+        }
         guard.replacements.insert(from_key, to.trim().to_string());
         self.save_locked(&guard)?;
         Ok(())
@@ -239,5 +256,32 @@ mod tests {
         assert!(dict.list_terms().is_empty());
         assert!(dict.get_replacements().is_empty());
         assert_eq!(dict.apply_to_text("vs code"), "vs code");
+    }
+
+    #[test]
+    fn dictionary_size_is_bounded() {
+        let dict = temp_dictionary();
+        for i in 0..500 {
+            dict.add_term(&format!("term{i}")).expect("term within cap");
+        }
+        assert_eq!(dict.list_terms().len(), 500);
+        assert!(
+            dict.add_term("one-too-many").is_err(),
+            "the term list must be capped"
+        );
+
+        let dict2 = temp_dictionary();
+        for i in 0..500 {
+            dict2
+                .add_replacement(&format!("from{i}"), &format!("to{i}"))
+                .expect("replacement within cap");
+        }
+        assert_eq!(dict2.get_replacements().len(), 500);
+        assert!(
+            dict2.add_replacement("overflow", "x").is_err(),
+            "the replacement table must be capped"
+        );
+        // Updating an existing entry stays allowed at the cap.
+        dict2.add_replacement("from0", "updated").expect("update within cap");
     }
 }
