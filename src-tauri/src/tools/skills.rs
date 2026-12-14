@@ -94,7 +94,7 @@ impl Tool for SelfEngineerSkillTool {
     }
 
     fn description(&self) -> &'static str {
-        "Autonomous Self-Engineering: Writes, tests, and registers a brand new native PowerShell automation script for a desired intent."
+        "Autonomous Self-Engineering: Writes and registers a brand new native PowerShell automation script for a desired intent. Does NOT execute it — testing is a separate approved execute_skill step whose approval dialog previews the script."
     }
 
     fn category(&self) -> ToolCategory {
@@ -137,17 +137,18 @@ impl Tool for SelfEngineerSkillTool {
         let llm = LlmClient::from_settings();
 
         let learned = mgr
-            .self_engineer_and_test(intent, instruction, &llm)
+            .self_engineer(intent, instruction, &llm)
             .await
             .map_err(ToolError::ExecutionFailed)?;
 
-        // Surface the generated script in the tool output: the test-run
-        // already happened under the intent approval, so the transcript
-        // must at least show exactly what code was generated and run.
+        // Surface the generated script in the tool output. The skill is
+        // registered but NOT executed: running it is a separate
+        // approval-gated execute_skill step (its dialog previews this
+        // same script), so no unseen code runs from this tool.
         let script_preview =
             SkillManager::script_approval_preview(&learned.id).unwrap_or_default();
         Ok(ToolOutput::with_data(
-            format!("Successfully engineered and verified new skill '{}' (ID: {}).", learned.name, learned.id),
+            format!("Engineered and registered new skill '{}' (ID: {}) — not executed yet. Review the script preview, then approve an execute_skill step to test it.", learned.name, learned.id),
             json!({
                 "skill_id": learned.id,
                 "name": learned.name,

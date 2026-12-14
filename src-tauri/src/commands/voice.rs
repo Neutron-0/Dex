@@ -43,26 +43,6 @@ pub async fn start_assistant(
 }
 
 #[tauri::command]
-pub async fn start_continuous_listening(
-    session_type: Option<String>,
-    voice: State<'_, VoicePipelineHandle>,
-) -> Result<String, String> {
-    let stype = match session_type.as_deref() {
-        Some("assistant") => VoiceSessionType::Assistant,
-        _ => VoiceSessionType::Dictation,
-    };
-    let mut pipeline = voice.0.lock().await;
-    pipeline.start_session(DictationMode::Continuous, stype)
-}
-
-#[tauri::command]
-pub async fn stop_continuous_listening(
-    voice: State<'_, VoicePipelineHandle>,
-) -> Result<Option<String>, String> {
-    stop_inner(&voice.0).await
-}
-
-#[tauri::command]
 pub async fn stop_dictation(
     voice: State<'_, VoicePipelineHandle>,
 ) -> Result<Option<String>, String> {

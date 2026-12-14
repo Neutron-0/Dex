@@ -358,7 +358,7 @@ pub fn is_window_elevated(hwnd: isize) -> bool {
 
 static SYSTEM_MONITOR: std::sync::Mutex<Option<System>> = std::sync::Mutex::new(None);
 
-pub fn sample_hardware_temperature(cpu_usage_pct: f32) -> Option<f32> {
+pub fn sample_hardware_temperature() -> Option<f32> {
     // 1. Try sysinfo Components (pure native in-process sensor inspection)
     let components = Components::new_with_refreshed_list();
     let mut best_temp: Option<f32> = None;
@@ -374,13 +374,11 @@ pub fn sample_hardware_temperature(cpu_usage_pct: f32) -> Option<f32> {
             }
         }
     }
-    if best_temp.is_some() {
-        return best_temp;
-    }
-
-    // 2. Realistic thermal baseline based on CPU utilization if motherboard hides raw ACPI registers
-    let estimated = 42.0 + (cpu_usage_pct.clamp(0.0, 100.0) * 0.35);
-    Some(((estimated * 10.0).round()) / 10.0)
+    // No sensor reading: report None (unknown) instead of fabricating a
+    // plausible-looking temperature from CPU utilization. Consumers
+    // already render Option: sensors absent = field omitted/labeled
+    // unavailable, never a invented number presented as measured.
+    best_temp
 }
 
 pub fn get_system_stats() -> SystemStats {
@@ -405,7 +403,7 @@ pub fn get_system_stats() -> SystemStats {
         cpu_usage_pct = sys.global_cpu_info().cpu_usage();
     }
 
-    let cpu_temp_c = sample_hardware_temperature(cpu_usage_pct);
+    let cpu_temp_c = sample_hardware_temperature();
 
     let mut battery_pct = None;
     let mut is_charging = None;

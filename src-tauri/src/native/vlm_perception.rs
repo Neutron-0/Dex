@@ -213,7 +213,10 @@ impl VlmPerceptionEngine {
         }
 
         ScreenVisualSummary {
-            active_window_title: "Active Desktop Window".to_string(),
+            // Real foreground title when available; never a fabricated label.
+            active_window_title: crate::native::win32::foreground_window()
+                .map(|b| if b.title.is_empty() { b.process_name } else { b.title })
+                .unwrap_or_else(|| "Unknown window".to_string()),
             detected_elements_count: elements.len() + badges.len(),
             high_level_description: desc,
             suggested_actions: vec![

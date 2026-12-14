@@ -528,17 +528,23 @@ impl AutonomyPolicy {
 
     fn contains_tier4_destructive_pattern(args: &Value) -> bool {
         // Normalize before matching: drop quoting/backticks (PowerShell
-        // treats them as grouping, not literals) and collapse whitespace,
-        // so `Remove-Item "C:\x"  -Recurse`, backtick-split tokens and
-        // extra spacing cannot slip past exact-substring patterns.
-        let raw = args.to_string().to_ascii_lowercase();
+        // treats them as grouping, not literals), replace shell grouping
+        // punctuation (`$(){};&|`) with spaces so `&('rm' '-rf')` and
+        // `rm${IFS}-rf` cannot slip past exact-substring patterns (the
+        // `${IFS}`/`$IFS` whitespace-expansion idiom is blanked first),
+        // and collapse whitespace runs.
+        let raw = args
+            .to_string()
+            .to_ascii_lowercase()
+            .replace("${ifs}", " ")
+            .replace("$ifs", " ");
         let mut normalized = String::with_capacity(raw.len());
         let mut last_space = false;
         for ch in raw.chars() {
             if ch == '"' || ch == '\'' || ch == '`' {
                 continue;
             }
-            if ch.is_whitespace() {
+            if ch.is_whitespace() || matches!(ch, '$' | '(' | ')' | '{' | '}' | ';' | '&' | '|') {
                 if !last_space {
                     normalized.push(' ');
                 }
@@ -845,6 +851,9 @@ mod settings_ceiling_tests {
             "remove-item -force -recurse D:\\stuff",
             "RM  -RF   C:\\Users",
             "shutdown /s /t 0",
+            "&('rm' '-rf' /)",
+            "rm${IFS}-rf C:\\Users",
+            "$(rm -rf /)",
         ] {
             let (tier, _) = policy.evaluate_tool(
                 "execute_terminal_command",

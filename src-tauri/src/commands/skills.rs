@@ -16,15 +16,6 @@ pub async fn list_skills(
 }
 
 #[tauri::command]
-pub async fn get_skill(
-    skill_id: String,
-    skills_state: State<'_, SkillManagerHandle>,
-) -> Result<Option<SkillDefinition>, String> {
-    let mgr = &skills_state.0;
-    Ok(mgr.get_skill(&skill_id))
-}
-
-#[tauri::command]
 pub async fn read_skill_code(
     skill_id: String,
     skills_state: State<'_, SkillManagerHandle>,
@@ -63,5 +54,5 @@ pub async fn self_engineer_skill(
 ) -> Result<SkillDefinition, String> {
     let llm = LlmClient::from_settings();
     let mgr = &skills_state.0;
-    mgr.self_engineer_and_test(&intent, &instruction, &llm).await
+    mgr.self_engineer(&intent, &instruction, &llm).await
 }

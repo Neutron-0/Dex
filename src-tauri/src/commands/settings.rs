@@ -65,28 +65,3 @@ pub async fn test_laya_connection(endpoint: Option<String>) -> Result<String, St
         Err(err) => Err(err),
     }
 }
-
-#[tauri::command]
-pub async fn evaluate_laya_decision(
-    transcript: String,
-    endpoint: Option<String>,
-) -> Result<serde_json::Value, String> {
-    let ep = endpoint.unwrap_or_else(|| load_settings().laya_endpoint);
-    let engine = crate::engine::LayaEngine::new(&ep, true, 0.80);
-    
-    if let Some((intent, conf, source)) = engine.classify_voice_intent_with_source(&transcript).await {
-        Ok(serde_json::json!({
-            "intent": intent,
-            "confidence": conf,
-            "is_confident": conf >= 0.80,
-            "source": source
-        }))
-    } else {
-        Ok(serde_json::json!({
-            "intent": "complex_react_plan",
-            "confidence": 0.50,
-            "is_confident": false,
-            "source": "fallback_llm_planner"
-        }))
-    }
-}

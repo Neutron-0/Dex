@@ -1008,12 +1008,17 @@ impl SkillManager {
         Ok(new_skill)
     }
 
-    /// Self-Engineering & Auto-Debugging:
-    /// 1. Use Heavy Model (Llama-3.3-70B) to generate a robust PowerShell script
-    /// 2. Test-execute the script
-    /// 3. If failed, auto-debug and repair with LLM
-    /// 4. Persist and register into skills.json
-    pub async fn self_engineer_and_test(
+    /// Self-engineering, phase 1 of 2: generate a PowerShell script with
+    /// the heavy model, safety-validate it, and register it — WITHOUT
+    /// executing it.
+    ///
+    /// The previous flow test-executed the just-generated code immediately:
+    /// the human had approved only the intent/instruction text, so unseen
+    /// LLM-written code ran on the host with no review. Now execution is a
+    /// separate, explicit step: `execute_skill` is Tier 3 / approval-gated
+    /// and its approval dialog previews the script path, fingerprint and a
+    /// redacted excerpt, so the code that runs is the code that was reviewed.
+    pub async fn self_engineer(
         &self,
         intent: &str,
         instruction: &str,
@@ -1023,105 +1028,25 @@ impl SkillManager {
             return Err("LLM client not configured for self-engineering".to_string());
         }
 
-        // Step 1: Synthesize initial script with Heavy model
-        let mut script_code = llm.engineer_skill_script(intent, instruction).await?;
+        let script_code = llm.engineer_skill_script(intent, instruction).await?;
 
-        // Step 2: Test run the script
         let test_name = format!("Learned: {intent}");
         let test_triggers = vec![
             intent.to_lowercase(),
             format!("dex {}", intent.to_lowercase()),
         ];
 
-        // Safety guard: Reject potentially destructive commands before host test execution
+        // Safety guard: reject potentially destructive generated code
+        // before it is even registered.
         Self::validate_script_safety(&script_code)?;
 
-        let mut learned = self.learn_new_skill(
+        let learned = self.learn_new_skill(
             &test_name,
-            &format!("Self-engineered skill to {}", intent),
+            &format!("Self-engineered skill to {} (not yet executed — review the script, then run it to test)", intent),
             test_triggers,
             &script_code,
             "self_engineered",
         )?;
-
-        // A failed test must not leave a broken skill registered: the user
-        // would see it in the catalog and every later run would fail too.
-        let test_res = match self.execute_skill(&learned.id, None).await {
-            Ok(res) => res,
-            Err(e) => {
-                self.unregister_skill(&learned.id)?;
-                return Err(format!("Self-engineered skill failed to run: {e}"));
-            }
-        };
-
-        // Step 3: Self-Healing / Auto-debugging loop if test failed
-        if !test_res.success {
-            let error_details = if !test_res.stderr.is_empty() {
-                test_res.stderr.clone()
-            } else {
-                test_res.stdout.clone()
-            };
-
-            // Call repair_skill_script
-            let repaired = match llm.repair_skill_script(&script_code, &error_details).await {
-                Ok(code) => match Self::validate_script_safety(&code) {
-                    Ok(()) => Ok(code),
-                    Err(e) => Err(e),
-                },
-                Err(e) => Err(e),
-            };
-
-            match repaired {
-                Ok(repaired_code) => {
-                    script_code = repaired_code;
-                    let learned_id = learned.id.clone();
-                    let triggers = learned.triggers.clone();
-                    learned = match self
-                        .learn_new_skill(
-                            &test_name,
-                            &format!("Self-engineered and auto-healed skill to {}", intent),
-                            triggers,
-                            &script_code,
-                            "self_engineered",
-                        ) {
-                        Ok(skill) => skill,
-                        Err(e) => {
-                            let _ = self.unregister_skill(&learned_id);
-                            return Err(e);
-                        }
-                    };
-                    // Re-test the repaired version and report the truth:
-                    // the old code discarded this result and returned Ok
-                    // even when the repaired script still failed.
-                    match self.execute_skill(&learned.id, None).await {
-                        Ok(res) if res.success => return Ok(learned),
-                        Ok(res) => {
-                            let detail = if !res.stderr.is_empty() {
-                                res.stderr.clone()
-                            } else {
-                                res.stdout.clone()
-                            };
-                            let _ = self.unregister_skill(&learned.id);
-                            return Err(format!(
-                                "Self-engineered skill still failed after auto-repair: {detail}"
-                            ));
-                        }
-                        Err(e) => {
-                            let _ = self.unregister_skill(&learned.id);
-                            return Err(format!(
-                                "Self-engineered skill could not be re-run after auto-repair: {e}"
-                            ));
-                        }
-                    }
-                }
-                Err(e) => {
-                    let _ = self.unregister_skill(&learned.id);
-                    return Err(format!(
-                        "Self-engineered skill failed and could not be auto-repaired ({e}); original error: {error_details}"
-                    ));
-                }
-            }
-        }
 
         Ok(learned)
     }
@@ -1148,15 +1073,20 @@ impl SkillManager {
     fn validate_script_safety(script_code: &str) -> Result<(), String> {
         // Normalize first: shells treat quotes/backticks as grouping and
         // flag order is free, so raw substring matching on the source is
-        // trivially evaded (`Remove-Item "C:\x" -Force -Recurse`).
-        let raw = script_code.to_lowercase();
+        // trivially evaded (`Remove-Item "C:\x" -Force -Recurse`,
+        // `&('rm' '-rf')`, `rm${IFS}-rf`). Same normalization as the
+        // autonomy Tier 4 check.
+        let raw = script_code
+            .to_lowercase()
+            .replace("${ifs}", " ")
+            .replace("$ifs", " ");
         let mut lower_code = String::with_capacity(raw.len());
         let mut last_space = false;
         for ch in raw.chars() {
             if ch == '"' || ch == '\'' || ch == '`' {
                 continue;
             }
-            if ch.is_whitespace() {
+            if ch.is_whitespace() || matches!(ch, '$' | '(' | ')' | '{' | '}' | ';' | '&' | '|') {
                 if !last_space {
                     lower_code.push(' ');
                 }
@@ -1261,6 +1191,9 @@ mod tests {
         for script in [
             "Format-Volume -DriveLetter D",
             "Remove-Item -Recurse C:\\Users\\x\\data",
+            "Remove-Item \"C:\\data\" -Force -Recurse",
+            "&('rm' '-rf' /)",
+            "rm${IFS}-rf C:\\Users",
             "cipher /w:C",
             "reg delete HKLM\\Software\\X /f",
             "vssadmin delete shadows /all",

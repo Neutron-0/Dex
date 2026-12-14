@@ -91,7 +91,9 @@ impl Win32ContextCollector {
         if let Some(proc) = sys.process(Pid::from(pid as usize)) {
             proc.name().to_string()
         } else {
-            "explorer.exe".to_string()
+            // Unknown process: say so instead of fabricating explorer.exe
+            // (which also misapplied explorer's casing rules everywhere).
+            "unknown".to_string()
         }
     }
 

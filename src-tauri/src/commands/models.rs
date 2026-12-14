@@ -12,16 +12,6 @@ pub async fn list_models(
 }
 
 #[tauri::command]
-pub async fn get_model_status(
-    model_id: String,
-    manager: State<'_, Arc<ModelManager>>,
-) -> Result<ModelSpec, String> {
-    manager
-        .get_model(&model_id)
-        .ok_or_else(|| format!("Model '{model_id}' not found"))
-}
-
-#[tauri::command]
 pub async fn set_active_model(
     model_id: String,
     manager: State<'_, Arc<ModelManager>>,

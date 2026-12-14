@@ -22,7 +22,7 @@ fn read_capped(path: &Path) -> Result<String, ToolError> {
             crate::native::files::MAX_FILE_BYTES
         )));
     }
-    fs::read_to_string(path)
+    crate::native::files::read_verified(path)
         .map_err(|e| ToolError::ExecutionFailed(format!("Failed to read file: {e}")))
 }
 
@@ -132,7 +132,7 @@ impl Tool for CodeEditTool {
                 crate::native::files::MAX_FILE_BYTES
             )));
         }
-        fs::write(&resolved, &updated)
+        crate::native::files::write_verified(&resolved, &updated)
             .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write file: {e}")))?;
 
         let summary = format!(
@@ -247,7 +247,7 @@ impl Tool for ApplyPatchTool {
                     crate::native::files::MAX_FILE_BYTES
                 )));
             }
-            fs::write(&resolved, &updated)
+            crate::native::files::write_verified(&resolved, &updated)
                 .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write patched file: {e}")))?;
 
             let summary = format!(
@@ -306,7 +306,7 @@ impl Tool for ApplyPatchTool {
             let _ = fs::create_dir_all(parent);
         }
 
-        fs::write(&resolved, &new_content)
+        crate::native::files::write_verified(&resolved, &new_content)
             .map_err(|e| ToolError::ExecutionFailed(format!("Failed to write file: {e}")))?;
 
         let summary = format!(

@@ -23,6 +23,63 @@ fn download_size_cap(catalog_bytes: u64) -> u64 {
         .max(FLOOR)
 }
 
+/// SHA-256 (hex) of a file, streamed. Blocking IO — callers use
+/// spawn_blocking or accept the cost on the download-finalize path.
+fn sha256_of_file_blocking(path: &Path) -> Result<String, String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    let mut f =
+        std::fs::File::open(path).map_err(|e| format!("Failed to open downloaded file: {e}"))?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 256 * 1024];
+    loop {
+        let n = f
+            .read(&mut buf)
+            .map_err(|e| format!("Failed to read downloaded file: {e}"))?;
+        if n == 0 {
+            break;
+        }
+        hasher.update(&buf[..n]);
+    }
+    let digest = hasher.finalize();
+    let mut hex = String::with_capacity(digest.len() * 2);
+    for b in digest.iter() {
+        hex.push_str(&format!("{b:02x}"));
+    }
+    Ok(hex)
+}
+
+/// Trust-on-first-use checksum pinning for model downloads. The catalog
+/// carries no hashes, so the first successful download's SHA-256 is pinned
+/// in the DB (`model_sha256:<id>`); every later download of the same model
+/// must reproduce it or the install is refused. This detects endpoint
+/// compromise/content substitution after first install (HTTPS + size cap
+/// cover the first download). If the DB is unavailable the pin cannot be
+/// read or stored: log and proceed rather than brick downloads (the pin
+/// is defense-in-depth, not the only control).
+fn verify_or_pin_model_sha256(model_id: &str, hex: &str) -> Result<(), String> {
+    let key = format!("model_sha256:{model_id}");
+    let db = match crate::storage::Database::open_default() {
+        Ok(db) => db,
+        Err(e) => {
+            log::warn!(target: "models", "checksum pinning unavailable (DB open failed: {e}); proceeding without pin for {model_id}");
+            return Ok(());
+        }
+    };
+    match db.get_kv(&key) {
+        Some(pin) if pin != hex => Err(format!(
+            "Downloaded model '{model_id}' checksum mismatch (pinned {pin}, got {hex}); refusing to install"
+        )),
+        Some(_) => Ok(()),
+        None => {
+            if let Err(e) = db.set_kv(&key, hex) {
+                log::warn!(target: "models", "failed to pin model checksum for {model_id}: {e}");
+            }
+            Ok(())
+        }
+    }
+}
+
 /// Remove the files created by a failed extraction attempt plus the
 /// downloaded archive itself.
 fn cleanup_extracted(created_files: &[PathBuf], temp_dest: &Path) {
@@ -426,8 +483,17 @@ impl ModelManager {
                 let backup_for_swap = backup_dir.clone();
                 let final_for_swap = final_dest.clone();
                 let cancel_for_extract = cancel_flag.clone();
+                let model_id_for_hash = model_id_clone.clone();
                 let extract_cap = size_cap.saturating_mul(8);
                 tokio::task::spawn_blocking(move || -> Result<(), String> {
+                    // Integrity gate BEFORE extraction: pin/verify the
+                    // archive checksum so a substituted archive never
+                    // reaches the model directory.
+                    let zip_hex = sha256_of_file_blocking(&temp_for_extract)?;
+                    if let Err(e) = verify_or_pin_model_sha256(&model_id_for_hash, &zip_hex) {
+                        let _ = std::fs::remove_file(&temp_for_extract);
+                        return Err(e);
+                    }
                     if let Err(e) = extract_zip_bounded(
                         &temp_for_extract,
                         &staging_for_extract,
@@ -462,6 +528,18 @@ impl ModelManager {
                 .map_err(|e| format!("Zip extraction worker failed: {e}"))??;
                 let _ = tokio::fs::remove_file(&temp_dest).await;
             } else {
+                // Integrity gate before install: pin/verify the SHA-256
+                // of the downloaded bytes (TOFU — see
+                // verify_or_pin_model_sha256). A mismatch refuses the
+                // install and leaves the previous model untouched.
+                let temp_clone = temp_dest.clone();
+                let hex = tokio::task::spawn_blocking(move || sha256_of_file_blocking(&temp_clone))
+                    .await
+                    .map_err(|e| format!("Checksum worker failed: {e}"))??;
+                if let Err(e) = verify_or_pin_model_sha256(&model_id_clone, &hex) {
+                    let _ = tokio::fs::remove_file(&temp_dest).await;
+                    return Err(e);
+                }
                 // Swap via backup: move the live file aside, rename the
                 // verified download in, then drop the backup. A rename
                 // failure restores the previous model instead of leaving
@@ -577,6 +655,20 @@ mod tests {
             zip.write_all(data).expect("write zip entry");
         }
         zip.finish().expect("finish zip");
+    }
+
+    #[test]
+    fn sha256_of_file_matches_known_vector() {
+        let dir = std::env::temp_dir().join(format!("dex_sha_test_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let f = dir.join("abc.bin");
+        std::fs::write(&f, b"abc").expect("write fixture");
+        assert_eq!(
+            sha256_of_file_blocking(&f).expect("hash must succeed"),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

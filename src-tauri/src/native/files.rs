@@ -181,6 +181,106 @@ fn lexical_normalize(path: &Path) -> PathBuf {
     out
 }
 
+/// Final filesystem path of an open handle (Windows), for binding policy
+/// checks to the object actually opened. `None` on other platforms or on
+/// API failure (callers then rely on the resolved-path check only).
+fn final_path_of_handle(file: &fs::File) -> Option<PathBuf> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows::Win32::Foundation::HANDLE;
+        use windows::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, FILE_NAME_NORMALIZED};
+        let mut buf = vec![0u16; 32_768];
+        let n = unsafe {
+            GetFinalPathNameByHandleW(
+                HANDLE(file.as_raw_handle()),
+                &mut buf,
+                FILE_NAME_NORMALIZED,
+            )
+        };
+        if n == 0 || n as usize >= buf.len() {
+            return None;
+        }
+        return Some(PathBuf::from(String::from_utf16_lossy(&buf[..n as usize])));
+    }
+    #[allow(unreachable_code)]
+    {
+        let _ = file;
+        None
+    }
+}
+
+fn normalize_for_compare(p: &Path) -> String {
+    strip_verbatim_prefix(&p.to_string_lossy().replace('/', "\\")).to_ascii_lowercase()
+}
+
+/// Verify an open handle addresses exactly the policy-checked path.
+/// This closes the check/use race: the handle pins the file object, and
+/// its final path is compared against the resolved (canonicalized) path
+/// that `path_is_blocked` approved. A symlink/junction swapped in after
+/// the check makes the paths diverge and the I/O is refused.
+fn verify_handle_path(file: &fs::File, expected: &Path) -> Result<(), String> {
+    if let Some(final_path) = final_path_of_handle(file) {
+        if path_is_blocked(&final_path) {
+            return Err(format!(
+                "Access to sensitive path '{}' is blocked by policy",
+                final_path.display()
+            ));
+        }
+        if normalize_for_compare(&final_path) != normalize_for_compare(expected) {
+            return Err(format!(
+                "Refusing I/O: opened file resolves to '{}', not the checked path '{}' (possible symlink swap)",
+                final_path.display(),
+                expected.display()
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Read a file through a verified handle (see `verify_handle_path`),
+/// enforcing the read cap while reading (a file growing past the stat
+/// check is still bounded).
+pub(crate) fn read_verified(resolved: &Path) -> Result<String, String> {
+    use std::io::Read;
+    let file =
+        fs::File::open(resolved).map_err(|e| format!("Failed to read file: {e}"))?;
+    verify_handle_path(&file, resolved)?;
+    let mut content = String::new();
+    file.take(MAX_FILE_BYTES + 1)
+        .read_to_string(&mut content)
+        .map_err(|e| format!("Failed to read file: {e}"))?;
+    if content.len() as u64 > MAX_FILE_BYTES {
+        return Err(format!(
+            "File '{}' exceeds the {MAX_FILE_BYTES}-byte read cap",
+            resolved.display()
+        ));
+    }
+    Ok(content)
+}
+
+/// Write through a verified handle: the file is created/truncated via the
+/// handle first, its final path is verified against the checked resolved
+/// path, and only then are bytes written — through that same handle.
+pub(crate) fn write_verified(resolved: &Path, content: &str) -> Result<(), String> {
+    use std::io::Write;
+    if let Some(parent) = resolved.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let mut file = fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .open(resolved)
+        .map_err(|e| format!("Failed to write file: {e}"))?;
+    verify_handle_path(&file, resolved)?;
+    file.write_all(content.as_bytes())
+        .map_err(|e| format!("Failed to write file: {e}"))?;
+    file.flush()
+        .map_err(|e| format!("Failed to write file: {e}"))?;
+    Ok(())
+}
+
 pub fn read_file(path: &str) -> Result<String, String> {
     let p = Path::new(path);
     if path_is_blocked(p) {
@@ -201,7 +301,7 @@ pub fn read_file(path: &str) -> Result<String, String> {
             "File '{path}' is {len} bytes, exceeding the {MAX_FILE_BYTES}-byte read cap; narrow the request (e.g. read a specific log section)"
         ));
     }
-    fs::read_to_string(&resolved).map_err(|e| format!("Failed to read file: {e}"))
+    read_verified(&resolved)
 }
 
 pub fn write_file(path: &str, content: &str) -> Result<String, String> {
@@ -227,12 +327,8 @@ pub fn write_file(path: &str, content: &str) -> Result<String, String> {
             "Write to sensitive path '{path}' is blocked by policy"
         ));
     }
-    if let Some(parent) = resolved.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    fs::write(&resolved, content)
+    write_verified(&resolved, content)
         .map(|_| format!("Successfully wrote {} bytes to {path}", content.len()))
-        .map_err(|e| format!("Failed to write file: {e}"))
 }
 
 /// Maximum number of directory entries retained in memory for one listing.

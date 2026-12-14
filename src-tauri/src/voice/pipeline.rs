@@ -971,10 +971,13 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                 }
             }
             DeterministicAction::SelfEngineerSkill { intent, instruction } => {
+                // Register-only: generated code is never executed unseen.
+                // Running it requires the approval-gated execute_skill step
+                // (or the Skills panel Run button after reviewing the code).
                 let mgr = crate::skills::SkillManager::shared();
                 let llm = crate::engine::llm::LlmClient::from_settings();
-                match mgr.self_engineer_and_test(&intent, &instruction, &llm).await {
-                    Ok(learned) => Ok(format!("I've learned how to {}. New skill '{}' registered.", intent, learned.name)),
+                match mgr.self_engineer(&intent, &instruction, &llm).await {
+                    Ok(learned) => Ok(format!("I've created a skill for how to {}. It's registered as '{}' but hasn't run — review its script in the Skills panel, then run it from there to test it.", intent, learned.name)),
                     Err(e) => Ok(format!("Failed to self-engineer skill: {e}")),
                 }
             }
