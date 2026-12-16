@@ -97,7 +97,7 @@ export function resolveCyberCatState(input: CyberCatStateInput): CyberCatState {
     return 'conducting';
   }
 
-  if (execStatus === 'executing' || execStatus === 'observing' || execStatus === 'deciding') {
+  if (execStatus === 'executing') {
     // Carrying a finished step's result into the next one.
     if (completedSteps >= 1 && completedSteps < stepCount) return 'carrying';
     // Heavy tiers: plan size OR elapsed time (planner often compresses to a

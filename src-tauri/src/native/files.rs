@@ -166,15 +166,21 @@ pub(crate) fn resolve_path(path: &str) -> Result<PathBuf, String> {
 }
 
 /// Lexical `.`/`..` resolution (no filesystem access).
+/// Preserves leading/unpoppable `..` components so `resolve_path` can reject
+/// relative traversals when no ancestor exists on disk.
 fn lexical_normalize(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for comp in path.components() {
         match comp {
             Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
+            Component::ParentDir => match out.components().next_back() {
+                Some(Component::Normal(_)) => {
+                    out.pop();
+                }
+                Some(Component::RootDir | Component::Prefix(_)) => {}
+                _ => out.push(comp.as_os_str()),
+            },
             other => out.push(other.as_os_str()),
         }
     }
@@ -590,5 +596,12 @@ mod tests {
         // (the caller is trusted to the workspace policy), but it must not
         // silently target the protected token file.
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn resolve_path_refuses_ungrounded_parent_traversal() {
+        let err = resolve_path("../../nonexistent_dex_dir_xyz/file.txt")
+            .expect_err("leading .. without a grounded ancestor must be refused");
+        assert!(err.contains("Refusing to resolve path"), "unexpected error: {err}");
     }
 }

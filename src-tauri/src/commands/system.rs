@@ -37,7 +37,7 @@ pub fn list_desktop_windows() -> Vec<WindowInfo> {
 }
 
 #[tauri::command]
-pub fn show_main_window(app: AppHandle) -> Result<(), String> {
-    crate::native::app_windows::show_main_window(&app);
+pub fn show_main_window(app: AppHandle, tab: Option<String>) -> Result<(), String> {
+    crate::native::app_windows::show_main_window_tab(&app, tab.as_deref());
     Ok(())
 }

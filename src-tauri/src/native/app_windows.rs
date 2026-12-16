@@ -13,9 +13,17 @@
 //! closed. `toggle` now branches on existence captured BEFORE creation.
 
 use std::sync::Mutex;
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const MAIN_LABEL: &str = "main";
+
+fn sanitize_tab(tab: Option<&str>) -> Option<&str> {
+    tab.map(str::trim).filter(|t| {
+        !t.is_empty()
+            && t.len() <= 32
+            && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+    })
+}
 
 fn create_lock() -> &'static Mutex<()> {
     static LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
@@ -27,6 +35,10 @@ fn create_lock() -> &'static Mutex<()> {
 /// previously raced check-then-build and the loser got a duplicate-label
 /// build error despite the window existing.
 pub fn ensure_main_window(app: &AppHandle) -> Option<WebviewWindow> {
+    ensure_main_window_with_tab(app, None)
+}
+
+fn ensure_main_window_with_tab(app: &AppHandle, initial_tab: Option<&str>) -> Option<WebviewWindow> {
     if let Some(win) = app.get_webview_window(MAIN_LABEL) {
         return Some(win);
     }
@@ -35,10 +47,15 @@ pub fn ensure_main_window(app: &AppHandle) -> Option<WebviewWindow> {
         return Some(win);
     }
 
+    let url = match sanitize_tab(initial_tab) {
+        Some(t) => format!("index.html?tab={t}"),
+        None => "index.html".to_string(),
+    };
+
     let built = WebviewWindowBuilder::new(
         app,
         MAIN_LABEL,
-        WebviewUrl::App("index.html".into()),
+        WebviewUrl::App(url.into()),
     )
     .title("Dex — Ambient Assistant Dashboard")
     .inner_size(1280.0, 860.0)
@@ -79,8 +96,22 @@ fn raise(win: &WebviewWindow) -> bool {
 
 /// Show and focus the dashboard, creating it if needed.
 pub fn show_main_window(app: &AppHandle) {
-    if let Some(win) = ensure_main_window(app) {
+    show_main_window_tab(app, None);
+}
+
+/// Show and focus the dashboard, optionally navigating to `tab`.
+/// Passing the tab into lazy creation (`index.html?tab=...`) avoids the
+/// first-open race where `emit_to("main", ...)` fires before `AppLayout`
+/// mounts its listener.
+pub fn show_main_window_tab(app: &AppHandle, tab: Option<&str>) {
+    let already_exists = app.get_webview_window(MAIN_LABEL).is_some();
+    if let Some(win) = ensure_main_window_with_tab(app, tab) {
         raise(&win);
+        if already_exists {
+            if let Some(t) = sanitize_tab(tab) {
+                let _ = app.emit_to(MAIN_LABEL, "dex:navigate-tab", t);
+            }
+        }
     }
 }
 

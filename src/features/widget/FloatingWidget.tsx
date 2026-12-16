@@ -221,7 +221,7 @@ export const FloatingWidget: React.FC = () => {
 
   const handleOpenDashboard = async (tab: string = 'chat') => {
     try {
-      await safeInvoke('show_main_window');
+      await safeInvoke('show_main_window', { tab });
       if (isTauri()) {
         const { emitTo } = await import('@tauri-apps/api/event');
         await emitTo('main', 'dex:navigate-tab', tab);

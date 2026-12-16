@@ -1,5 +1,6 @@
 import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { Sidebar, TabType } from './Sidebar';
+import { resolveInitialTab } from './tabUtils';
 import { ChatView } from '../features/chat/ChatView';
 import { ExecutionGraph } from '../features/graph/ExecutionGraph';
 import { ErrorBoundary } from '../components/ErrorBoundary';
@@ -27,7 +28,9 @@ const ViewLoadingFallback: React.FC = () => (
 );
 
 export const AppLayout: React.FC = () => {
-  const [activeTab, setActiveTab] = useState<TabType>('chat');
+  const [activeTab, setActiveTab] = useState<TabType>(() =>
+    typeof window !== 'undefined' ? resolveInitialTab(window.location.search) : 'chat'
+  );
   const [splitView, setSplitView] = useState<boolean>(true);
   // Per-field selectors: subscribing to the whole store rerendered the
   // entire layout (incl. the workspace) on every execution-store tick.

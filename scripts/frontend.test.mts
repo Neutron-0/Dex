@@ -547,3 +547,12 @@ test('execution store loadExecution + clearLoadedExecution (history replay path)
   assert.equal(useExecutionStore.getState().currentExecution, null);
   assert.equal(useExecutionStore.getState().status, 'idle');
 });
+
+test('resolveInitialTab reads valid lazy-window ?tab= queries and falls back to chat', async () => {
+  const { resolveInitialTab } = await import('../src/layout/tabUtils.ts');
+  assert.equal(resolveInitialTab(''), 'chat');
+  assert.equal(resolveInitialTab('?tab=settings'), 'settings');
+  assert.equal(resolveInitialTab('?window=main&tab=diagnostics'), 'diagnostics');
+  assert.equal(resolveInitialTab('?tab=not_a_real_tab'), 'chat');
+  assert.equal(resolveInitialTab('?tab=__proto__'), 'chat');
+});
