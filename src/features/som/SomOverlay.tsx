@@ -23,7 +23,9 @@ interface PointTarget {
 }
 
 export const SomOverlay: React.FC = () => {
-  const { somBadges, clearSomBadges, setSomBadges } = useVoiceStore();
+  const somBadges = useVoiceStore((s) => s.somBadges);
+  const clearSomBadges = useVoiceStore((s) => s.clearSomBadges);
+  const setSomBadges = useVoiceStore((s) => s.setSomBadges);
   const [highlights, setHighlights] = useState<HighlightTarget[]>([]);
   const [points, setPoints] = useState<PointTarget[]>([]);
 

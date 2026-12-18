@@ -212,18 +212,18 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
       case 'StepStarted': {
         const stepNodeId = `step-${payload.step_id}`;
         set({
-          nodes: nodes.map((n) =>
-            n.id === stepNodeId
-              ? {
-                  ...n,
-                  data: { ...n.data, status: 'executing', isActive: true },
-                }
-              : { ...n, data: { ...n.data, isActive: false } }
-          ),
-          edges: edges.map((e) => ({
-            ...e,
-            animated: e.target === stepNodeId,
-          })),
+          nodes: nodes.map((n) => {
+            if (n.id === stepNodeId) {
+              return n.data.status === 'executing' && n.data.isActive === true
+                ? n
+                : { ...n, data: { ...n.data, status: 'executing', isActive: true } };
+            }
+            return n.data.isActive ? { ...n, data: { ...n.data, isActive: false } } : n;
+          }),
+          edges: edges.map((e) => {
+            const shouldAnimate = e.target === stepNodeId;
+            return e.animated === shouldAnimate ? e : { ...e, animated: shouldAnimate };
+          }),
         });
         break;
       }

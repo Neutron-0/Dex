@@ -1,9 +1,7 @@
 // Dex Main Application Root
 
-import React, { useState, useEffect } from 'react';
-import { AppLayout } from './layout/AppLayout';
-import { DictationHUD } from './features/voice/DictationHUD';
-import { FloatingWidget } from './features/widget/FloatingWidget';
+import React, { useState, useEffect, Suspense, lazy } from 'react';
+import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
 import { tauriService } from './services/tauri';
 import { safeListen, isTauri } from './services/tauriBridge';
 import { useExecutionStore } from './stores/executionStore';
@@ -15,9 +13,12 @@ import { useOnboardingStore } from './stores/onboardingStore';
 import { useProactiveStore } from './stores/proactiveStore';
 import { useModelStore } from './stores/modelStore';
 import { ExecutionEvent } from './types/execution';
-
-import { SomOverlay } from './features/som/SomOverlay';
 import { dismissPetBootSurface } from './features/widget/petBootSurface';
+
+const AppLayout = lazy(() => import('./layout/AppLayout').then((m) => ({ default: m.AppLayout })));
+const DictationHUD = lazy(() => import('./features/voice/DictationHUD').then((m) => ({ default: m.DictationHUD })));
+const FloatingWidget = lazy(() => import('./features/widget/FloatingWidget').then((m) => ({ default: m.FloatingWidget })));
+const SomOverlay = lazy(() => import('./features/som/SomOverlay').then((m) => ({ default: m.SomOverlay })));
 
 export const App: React.FC = () => {
   const [windowLabel, setWindowLabel] = useState<string>('widget');
@@ -27,24 +28,15 @@ export const App: React.FC = () => {
   const processChatEvent = useChatStore((s) => s.processEvent);
   const processGraphEvent = useGraphStore((s) => s.processEvent);
   const processPetEvent = usePetStore((s) => s.processEvent);
-  const {
-    state: voiceState,
-    sessionType,
-    startDictation,
-    startAssistant,
-    stopDictation,
-    cancelDictation,
-  } = useVoiceStore();
-  const { fetchStatus } = useOnboardingStore();
-  const { fetchPetState } = useProactiveStore();
-  const { fetchModels } = useModelStore();
+  const fetchStatus = useOnboardingStore((s) => s.fetchStatus);
+  const fetchPetState = useProactiveStore((s) => s.fetchPetState);
+  const fetchModels = useModelStore((s) => s.fetchModels);
 
   // Window Identity Detection (Floating Widget vs Full Dashboard)
   useEffect(() => {
     const detectWindow = async () => {
       if (isTauri()) {
         try {
-          const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
           const win = getCurrentWebviewWindow();
           setWindowLabel(win.label);
           if (win.label === 'widget') {
@@ -151,7 +143,6 @@ export const App: React.FC = () => {
       // invoked start/stop on the shared pipeline and raced each other.
       if (isTauri()) {
         try {
-          const { getCurrentWebviewWindow } = await import('@tauri-apps/api/webviewWindow');
           if (getCurrentWebviewWindow().label !== 'widget') return;
         } catch {
           return;
@@ -276,7 +267,9 @@ export const App: React.FC = () => {
   if (windowLabel === 'widget') {
     return (
       <div className="w-full h-full flex items-center justify-center bg-transparent overflow-hidden">
-        <FloatingWidget />
+        <Suspense fallback={null}>
+          <FloatingWidget />
+        </Suspense>
       </div>
     );
   }
@@ -284,7 +277,9 @@ export const App: React.FC = () => {
   if (windowLabel === 'overlay') {
     return (
       <div className="w-screen h-screen bg-transparent pointer-events-none overflow-hidden select-none">
-        <SomOverlay />
+        <Suspense fallback={null}>
+          <SomOverlay />
+        </Suspense>
       </div>
     );
   }
@@ -293,10 +288,10 @@ export const App: React.FC = () => {
   // main it rendered screen coordinates inside the dashboard viewport and
   // its window sync could hide the main window itself.
   return (
-    <>
+    <Suspense fallback={null}>
       <AppLayout />
       <DictationHUD />
-    </>
+    </Suspense>
   );
 };
 

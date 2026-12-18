@@ -2,13 +2,15 @@ import React, { useState, useEffect, Suspense, lazy } from 'react';
 import { Sidebar, TabType } from './Sidebar';
 import { resolveInitialTab } from './tabUtils';
 import { ChatView } from '../features/chat/ChatView';
-import { ExecutionGraph } from '../features/graph/ExecutionGraph';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { useExecutionStore } from '../stores/executionStore';
 import { useChatStore } from '../stores/chatStore';
 import { ApprovalModal } from '../features/chat/ApprovalModal';
 import { useOnboardingStore } from '../stores/onboardingStore';
+import { safeListen } from '../services/tauriBridge';
 import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles, Pause, Play, Square } from 'lucide-react';
+
+const ExecutionGraph = lazy(() => import('../features/graph/ExecutionGraph').then(m => ({ default: m.ExecutionGraph })));
 
 const ActivityTimeline = lazy(() => import('../features/timeline/ActivityTimeline').then(m => ({ default: m.ActivityTimeline })));
 const HistoryView = lazy(() => import('../features/history/HistoryView').then(m => ({ default: m.HistoryView })));
@@ -64,17 +66,15 @@ export const AppLayout: React.FC = () => {
 
     let unlistenIpc: (() => void) | undefined;
     let cancelled = false;
-    void import('../services/tauriBridge')
-      .then(({ safeListen }) =>
-        safeListen<unknown>('dex:navigate-tab', (ev) => {
-          if (isTab(ev.payload)) {
-            setActiveTab(ev.payload);
-          }
-        }).then((fn) => {
-          unlistenIpc = fn;
-          if (cancelled) fn();
-        })
-      )
+    void safeListen<unknown>('dex:navigate-tab', (ev) => {
+      if (isTab(ev.payload)) {
+        setActiveTab(ev.payload);
+      }
+    })
+      .then((fn) => {
+        unlistenIpc = fn;
+        if (cancelled) fn();
+      })
       .catch((e: unknown) => {
         console.warn('Failed to subscribe to dex:navigate-tab IPC event:', e);
       });

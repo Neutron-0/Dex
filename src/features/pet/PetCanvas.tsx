@@ -58,8 +58,10 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   edgeSide = null,
   onShownStateChange,
 }) => {
-  const { mood, interact, lastInteraction } = usePetStore();
-  const { state: voiceState } = useVoiceStore();
+  const mood = usePetStore((s) => s.mood);
+  const interact = usePetStore((s) => s.interact);
+  const lastInteraction = usePetStore((s) => s.lastInteraction);
+  const voiceState = useVoiceStore((s) => s.state);
   const execStatus = useExecutionStore((s) => s.status);
   const stepCount = useExecutionStore((s) => s.currentExecution?.steps?.length ?? 0);
   const completedStepCount = useExecutionStore(

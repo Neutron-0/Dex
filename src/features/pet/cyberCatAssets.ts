@@ -140,12 +140,22 @@ export const CYBERCAT_GALLERY: readonly { src: string; name: string; trigger: st
   { src: miniSleeping, name: 'mini-sleeping', state: 'sleeping', mini: true, trigger: 'Mini variant — idle 30s' },
 ];
 
-/** Decode every clip once so state swaps are instant (no reload flicker
- *  when the assistant state changes mid-conversation). */
+/** Preload the core startup clips so initial swaps are instant without
+ *  decoding all 19 320x320 animated GIFs into WebView2 memory up front. */
+const CORE_PRELOAD_ASSETS: readonly string[] = [
+  idle,
+  miniIdle,
+  thinking,
+  working,
+  notification,
+  happy,
+  error,
+];
+
 export function preloadCyberCatAssets(): void {
   if (preloadStarted || typeof Image === 'undefined') return;
   preloadStarted = true;
-  for (const src of ALL_CYBERCAT_ASSETS) {
+  for (const src of CORE_PRELOAD_ASSETS) {
     const img = new Image();
     img.src = src;
   }

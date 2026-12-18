@@ -29,18 +29,23 @@ import {
 } from 'lucide-react';
 
 export const ChatView: React.FC = () => {
-  const { messages, inputValue, setInputValue, addMessage } = useChatStore();
-  const { startExecution, isExecuting, status: execStatus, pauseExecution, resumeExecution, cancelExecution } =
-    useExecutionStore();
+  const messages = useChatStore((s) => s.messages);
+  const inputValue = useChatStore((s) => s.inputValue);
+  const setInputValue = useChatStore((s) => s.setInputValue);
+  const addMessage = useChatStore((s) => s.addMessage);
+  const startExecution = useExecutionStore((s) => s.startExecution);
+  const isExecuting = useExecutionStore((s) => s.isExecuting);
+  const execStatus = useExecutionStore((s) => s.status);
+  const pauseExecution = useExecutionStore((s) => s.pauseExecution);
+  const resumeExecution = useExecutionStore((s) => s.resumeExecution);
+  const cancelExecution = useExecutionStore((s) => s.cancelExecution);
   const [activeSpeakingId, setActiveSpeakingId] = useState<string | null>(null);
   const [dryRun, setDryRun] = useState(false);
-  const {
-    state: voiceState,
-    sessionType,
-    startDictation,
-    startAssistant,
-    stopDictation,
-  } = useVoiceStore();
+  const voiceState = useVoiceStore((s) => s.state);
+  const sessionType = useVoiceStore((s) => s.sessionType);
+  const startDictation = useVoiceStore((s) => s.startDictation);
+  const startAssistant = useVoiceStore((s) => s.startAssistant);
+  const stopDictation = useVoiceStore((s) => s.stopDictation);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {

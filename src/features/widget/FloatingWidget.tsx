@@ -17,6 +17,7 @@ import {
 } from 'lucide-react';
 import { PetCanvas } from '../pet/PetCanvas';
 import { getCurrentWebviewWindow } from '@tauri-apps/api/webviewWindow';
+import { emitTo } from '@tauri-apps/api/event';
 import { PhysicalPosition } from '@tauri-apps/api/window';
 import { CYBERCAT_GALLERY } from '../pet/cyberCatAssets';
 import type { CyberCatState } from '../pet/cyberCatState';
@@ -29,19 +30,19 @@ import { webSpeechService } from '../../services/webSpeechService';
 import { safeInvoke, isTauri } from '../../services/tauriBridge';
 
 export const FloatingWidget: React.FC = () => {
-  const { mood, interact, setMood } = usePetStore();
-  const {
-    state: voiceState,
-    sessionType,
-    lastTranscript,
-    assistantFeedback,
-    actionStatus,
-    audioLevel,
-    error: voiceError,
-    startDictation,
-    startAssistant,
-    stopDictation,
-  } = useVoiceStore();
+  const mood = usePetStore((s) => s.mood);
+  const interact = usePetStore((s) => s.interact);
+  const setMood = usePetStore((s) => s.setMood);
+  const voiceState = useVoiceStore((s) => s.state);
+  const sessionType = useVoiceStore((s) => s.sessionType);
+  const lastTranscript = useVoiceStore((s) => s.lastTranscript);
+  const assistantFeedback = useVoiceStore((s) => s.assistantFeedback);
+  const actionStatus = useVoiceStore((s) => s.actionStatus);
+  const audioLevel = useVoiceStore((s) => s.audioLevel);
+  const voiceError = useVoiceStore((s) => s.error);
+  const startDictation = useVoiceStore((s) => s.startDictation);
+  const startAssistant = useVoiceStore((s) => s.startAssistant);
+  const stopDictation = useVoiceStore((s) => s.stopDictation);
 
   const [activeMode, setActiveMode] = useState<'assistant' | 'dictation'>('assistant');
   const [bubbleText, setBubbleText] = useState<string | null>(null);
@@ -108,7 +109,10 @@ export const FloatingWidget: React.FC = () => {
     }
   }, [voiceError, assistantFeedback, actionStatus, isListening, isBusy, lastTranscript, activeMode]);
 
-  const { startExecution, status: execStatus, currentExecution, cancelExecution } = useExecutionStore();
+  const startExecution = useExecutionStore((s) => s.startExecution);
+  const execStatus = useExecutionStore((s) => s.status);
+  const currentGoal = useExecutionStore((s) => s.currentExecution?.goal);
+  const cancelExecution = useExecutionStore((s) => s.cancelExecution);
   const isExecActive =
     execStatus === 'executing' ||
     execStatus === 'planning' ||
@@ -130,7 +134,7 @@ export const FloatingWidget: React.FC = () => {
       setBubbleText('Verifying result...');
       setShowBubble(true);
     } else if (execStatus === 'executing' || execStatus === 'planning') {
-      setBubbleText(currentExecution?.goal ? `Working: ${currentExecution.goal}` : 'Working...');
+      setBubbleText(currentGoal ? `Working: ${currentGoal}` : 'Working...');
       setShowBubble(true);
     } else if (execStatus === 'failed') {
       setBubbleText('Task encountered an error');
@@ -145,7 +149,7 @@ export const FloatingWidget: React.FC = () => {
       const timer = setTimeout(() => setShowBubble(false), 8000);
       return () => clearTimeout(timer);
     }
-  }, [execStatus, currentExecution?.goal, voiceError]);
+  }, [execStatus, currentGoal, voiceError]);
 
   useEffect(() => {
     if (isTauri()) return; // Native Tauri uses cpal / Vosk / Whisper pipeline
@@ -223,7 +227,6 @@ export const FloatingWidget: React.FC = () => {
     try {
       await safeInvoke('show_main_window', { tab });
       if (isTauri()) {
-        const { emitTo } = await import('@tauri-apps/api/event');
         await emitTo('main', 'dex:navigate-tab', tab);
       } else {
         window.dispatchEvent(new CustomEvent('dex:navigate-tab', { detail: tab }));
@@ -300,8 +303,32 @@ export const FloatingWidget: React.FC = () => {
 
   useEffect(() => {
     void refreshEdge();
-    const t = window.setInterval(() => void refreshEdge(), 2000);
-    return () => window.clearInterval(t);
+    if (!isTauri()) return;
+    let cancelled = false;
+    let unlistenMove: (() => void) | undefined;
+    let unlistenScale: (() => void) | undefined;
+    try {
+      const win = getCurrentWebviewWindow();
+      void win.onMoved(() => {
+        if (!cancelled) void refreshEdge();
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenMove = fn;
+      });
+      void win.onScaleChanged(() => {
+        if (!cancelled) void refreshEdge();
+      }).then((fn) => {
+        if (cancelled) fn();
+        else unlistenScale = fn;
+      });
+    } catch {
+      // Non-fatal in preview/non-Tauri contexts.
+    }
+    return () => {
+      cancelled = true;
+      if (unlistenMove) unlistenMove();
+      if (unlistenScale) unlistenScale();
+    };
   }, [refreshEdge]);
 
   /** Magnetic snap: if a drag ends near an edge, settle flush against it. */

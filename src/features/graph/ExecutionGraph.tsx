@@ -15,7 +15,10 @@ import { InspectorDrawer } from './InspectorDrawer';
 import { Network } from 'lucide-react';
 
 export const ExecutionGraph: React.FC = () => {
-  const { nodes, edges, onNodesChange, onEdgesChange } = useGraphStore();
+  const nodes = useGraphStore((s) => s.nodes);
+  const edges = useGraphStore((s) => s.edges);
+  const onNodesChange = useGraphStore((s) => s.onNodesChange);
+  const onEdgesChange = useGraphStore((s) => s.onEdgesChange);
   const graphExecutionId = useGraphStore((s) => s.graphExecutionId);
 
   const nodeTypes: NodeTypes = useMemo(

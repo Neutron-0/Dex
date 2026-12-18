@@ -48,7 +48,7 @@ function clearProjectionsAfterDelete(): boolean {
     // Timeline and graph projections must die with the wipe too, or the
     // next snapshot merge resurrects deleted activities on screen.
     useTimelineStore.getState().clearLocal();
-    useGraphStore.setState({ nodes: [], edges: [], selectedNodeId: null });
+    useGraphStore.setState({ nodes: [], edges: [], selectedNodeId: null, graphExecutionId: null, isInspectorOpen: false });
   }
   return cleared;
 }
