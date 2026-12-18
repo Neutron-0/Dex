@@ -78,7 +78,9 @@ impl ClaudeCodeAdapter {
     }
 
     fn is_claude_process_running(&mut self) -> bool {
-        self.system.refresh_processes();
+        self.system.refresh_processes_specifics(
+            sysinfo::ProcessRefreshKind::new().with_cmd(sysinfo::UpdateKind::OnlyIfNotSet),
+        );
         for proc in self.system.processes().values() {
             let name = proc.name().to_lowercase();
             if name == "claude" || name == "claude.exe" {
@@ -185,8 +187,11 @@ impl AgentAdapter for ClaudeCodeAdapter {
         }
 
         // 2. Drain the tailer even when the process is gone (exit backlog
-        // belongs to the ending session); rebind on log rotation.
-        self.refresh_log_path();
+        // belongs to the ending session); skip directory walks when idle
+        // with no prior active session log.
+        if is_running || self.log_tailer.is_some() {
+            self.refresh_log_path();
+        }
         if let Some(ref mut tailer) = self.log_tailer {
             match tailer.read_new_lines() {
                 Ok(lines) => {

@@ -83,7 +83,8 @@ impl CursorAdapter {
     }
 
     fn is_cursor_process_running(&mut self) -> bool {
-        self.system.refresh_processes();
+        self.system
+            .refresh_processes_specifics(sysinfo::ProcessRefreshKind::new());
         for proc in self.system.processes().values() {
             let name = proc.name().to_lowercase();
             if name == "cursor.exe" || name == "cursor" {
@@ -180,8 +181,11 @@ impl AgentAdapter for CursorAdapter {
 
         // 2. Drain the log tailer even when the process is gone, so the
         // exit backlog (final completed/error markers) is not attributed
-        // to the next session. Rebind first if the session dir rotated.
-        self.refresh_log_path();
+        // to the next session. Skip directory scans when idle with no
+        // prior active session log.
+        if is_running || self.log_tailer.is_some() {
+            self.refresh_log_path();
+        }
         if let Some(ref mut tailer) = self.log_tailer {
             match tailer.read_new_lines() {
                 Ok(lines) => {

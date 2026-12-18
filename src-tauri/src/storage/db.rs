@@ -276,16 +276,24 @@ impl Database {
             ],
         ).map_err(|e| format!("Failed to save execution summary: {e}"))?;
 
-        // Retention during long runs (init_schema only prunes at open).
-        conn.execute(
-            "DELETE FROM execution_history
-              WHERE id NOT IN (
-                  SELECT id FROM execution_history
-                   ORDER BY created_at_ms DESC LIMIT 1000
-              );",
-            [],
-        )
-        .map_err(|e| format!("Failed to prune execution history: {e}"))?;
+        // Retention during long runs: prune periodically instead of scanning
+        // and deleting on every single execution status write.
+        static SAVE_PRUNE_TICK: std::sync::atomic::AtomicU64 =
+            std::sync::atomic::AtomicU64::new(0);
+        if SAVE_PRUNE_TICK
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+            .is_multiple_of(25)
+        {
+            conn.execute(
+                "DELETE FROM execution_history
+                  WHERE id NOT IN (
+                      SELECT id FROM execution_history
+                       ORDER BY created_at_ms DESC LIMIT 1000
+                  );",
+                [],
+            )
+            .map_err(|e| format!("Failed to prune execution history: {e}"))?;
+        }
 
         Ok(())
     }

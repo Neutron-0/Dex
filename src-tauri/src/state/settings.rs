@@ -248,7 +248,36 @@ fn apply_groq_env_key(settings: &mut AppSettings, env_key: Option<String>) {
     }
 }
 
+fn settings_cache() -> &'static std::sync::RwLock<Option<AppSettings>> {
+    static CACHE: std::sync::OnceLock<std::sync::RwLock<Option<AppSettings>>> =
+        std::sync::OnceLock::new();
+    CACHE.get_or_init(|| std::sync::RwLock::new(None))
+}
+
+pub fn invalidate_settings_cache() {
+    if let Ok(mut guard) = settings_cache().write() {
+        *guard = None;
+    }
+}
+
 pub fn load_settings() -> AppSettings {
+    if std::env::var_os("GROQ_API_KEY").is_none() {
+        if let Ok(guard) = settings_cache().read() {
+            if let Some(cached) = guard.as_ref() {
+                return cached.clone();
+            }
+        }
+    }
+    let settings = load_settings_uncached();
+    if std::env::var_os("GROQ_API_KEY").is_none() {
+        if let Ok(mut guard) = settings_cache().write() {
+            *guard = Some(settings.clone());
+        }
+    }
+    settings
+}
+
+fn load_settings_uncached() -> AppSettings {
     let mut settings = if let Some(db) = crate::storage::Database::shared() {
         if let Some(json) = db.get_kv("app_settings") {
             if let Ok(s) = serde_json::from_str::<AppSettings>(&json) {
@@ -599,6 +628,7 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     // Apply immediately (no restart) so tightening autonomy affects the very
     // next tool dispatch in this session — but only once the value is
     // durably stored, so RAM never diverges from disk on a failed save.
+    invalidate_settings_cache();
     crate::computer_use::set_active_max_tier(crate::computer_use::AutonomyTier::parse_setting(
         &max_tier_setting,
     ));

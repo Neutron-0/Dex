@@ -111,6 +111,7 @@ pub fn run() {
 
     let (cancel_flag, state_arc) = voice_pipeline.cancel_handles();
     let voice_handle = Arc::new(Mutex::new(voice_pipeline));
+    let voice_state_arc = state_arc.clone();
     let voice_state = VoicePipelineHandle(voice_handle.clone(), cancel_flag, state_arc);
 
     let timeline_state = timeline_store.clone();
@@ -316,27 +317,34 @@ pub fn run() {
             // listening; 500 ms otherwise so an idle Dex parks the CPU
             // (important on laptops/low-end machines).
             let voice_ticker_handle = voice_handle.clone();
+            let voice_ticker_state = voice_state_arc.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    let listening = {
-                        let guard = voice_ticker_handle.lock().await;
-                        guard.is_listening()
+                    let is_listening_state = {
+                        let st = voice_ticker_state
+                            .lock()
+                            .unwrap_or_else(|e| e.into_inner());
+                        *st == crate::voice::events::VoiceState::Listening
                     };
-                    if !listening {
+                    if !is_listening_state {
                         tokio::time::sleep(std::time::Duration::from_millis(500)).await;
                         continue;
                     }
                     tokio::time::sleep(std::time::Duration::from_millis(40)).await;
                     let should_stop = {
                         let mut guard = voice_ticker_handle.lock().await;
-                        // A panicking poll must not kill the VAD ticker.
-                        match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                            guard.poll_toggle_silence()
-                        })) {
-                            Ok(v) => v,
-                            Err(_) => {
-                                log::error!(target: "supervisor", "voice silence poll panicked; continuing");
-                                false
+                        if !guard.is_listening() {
+                            false
+                        } else {
+                            // A panicking poll must not kill the VAD ticker.
+                            match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                                guard.poll_toggle_silence()
+                            })) {
+                                Ok(v) => v,
+                                Err(_) => {
+                                    log::error!(target: "supervisor", "voice silence poll panicked; continuing");
+                                    false
+                                }
                             }
                         }
                     };
