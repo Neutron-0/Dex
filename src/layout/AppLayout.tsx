@@ -17,6 +17,7 @@ const HistoryView = lazy(() => import('../features/history/HistoryView').then(m 
 const AgentMonitorView = lazy(() => import('../features/agents/AgentMonitorView').then(m => ({ default: m.AgentMonitorView })));
 const ContextInspectorView = lazy(() => import('../features/context/ContextInspectorView').then(m => ({ default: m.ContextInspectorView })));
 const MemoryView = lazy(() => import('../features/memory/MemoryView').then(m => ({ default: m.MemoryView })));
+const SchedulerView = lazy(() => import('../features/scheduler/SchedulerView').then(m => ({ default: m.SchedulerView })));
 const AttentionDiagnostics = lazy(() => import('../features/attention/AttentionDiagnostics').then(m => ({ default: m.AttentionDiagnostics })));
 const SettingsView = lazy(() => import('../features/settings/SettingsView').then(m => ({ default: m.SettingsView })));
 const SkillsView = lazy(() => import('../features/skills/SkillsView').then(m => ({ default: m.SkillsView })));
@@ -51,7 +52,7 @@ export const AppLayout: React.FC = () => {
     // Settings view.
     const TAB_NAMES: TabType[] = [
       'chat', 'graph', 'skills', 'timeline', 'history', 'agents',
-      'context', 'memory', 'settings', 'diagnostics',
+      'context', 'memory', 'scheduler', 'settings', 'diagnostics',
     ];
     const isTab = (v: unknown): v is TabType =>
       typeof v === 'string' && (TAB_NAMES as string[]).includes(v);
@@ -245,6 +246,8 @@ export const AppLayout: React.FC = () => {
                 <ContextInspectorView />
               ) : activeTab === 'memory' ? (
                 <MemoryView />
+              ) : activeTab === 'scheduler' ? (
+                <SchedulerView />
               ) : activeTab === 'diagnostics' ? (
                 <AttentionDiagnostics />
               ) : (

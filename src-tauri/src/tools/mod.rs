@@ -92,10 +92,12 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     reg.register(Arc::new(web::FetchUrlTool));
     reg.register(Arc::new(web::DeepResearchTool));
 
-    // Memory
+    // Memory & Scheduler
     reg.register(Arc::new(memory::RememberTool));
     reg.register(Arc::new(memory::RecallTool));
     reg.register(Arc::new(memory::ListMemoriesTool));
+    reg.register(Arc::new(crate::scheduler::SchedulerTool));
+    reg.register(Arc::new(crate::mcp::McpCallTool));
 
     // Executable Skills & Self-Engineering
     reg.register(Arc::new(skills::ExecuteSkillTool));

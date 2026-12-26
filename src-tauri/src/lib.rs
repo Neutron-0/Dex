@@ -11,14 +11,17 @@ pub mod context;
 pub mod engine;
 pub mod llama_server;
 pub mod logging;
+pub mod mcp;
 pub mod native;
 pub mod onboarding;
 pub mod personalization;
 pub mod privacy;
 pub mod proactive;
+pub mod scheduler;
 pub mod state;
 pub mod skills;
 pub mod storage;
+pub mod telegram;
 pub mod terminal;
 pub mod tools;
 pub mod utils;
@@ -478,6 +481,54 @@ pub fn run() {
                 f8_ok && f9_ok && dashboard_ok,
             );
 
+            // 3. Register wake-word mute hotkey (default Ctrl+Shift+M)
+            let mute_key = {
+                let s = crate::state::settings::load_settings();
+                if s.wake_word_mute_hotkey.trim().is_empty() {
+                    "Ctrl+Shift+M".to_string()
+                } else {
+                    s.wake_word_mute_hotkey
+                }
+            };
+            if let Ok(sc) = mute_key.parse::<Shortcut>() {
+                let handle = app.handle().clone();
+                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let voice_state = handle.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                        let h = handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let pipeline = voice_state.0.lock().await;
+                            let muted = pipeline.toggle_wake_word_mute();
+                            let _ = h.emit("voice:wake-mute-toggled", muted);
+                        });
+                    }
+                });
+            }
+
+            // 4. Background scheduler ticker (checks due scheduled tasks every 30s)
+            {
+                let sched_handle = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(30)).await;
+                        let Some(db) = crate::storage::Database::shared() else {
+                            continue;
+                        };
+                        let now = chrono::Utc::now().timestamp_millis().max(0) as u64;
+                        let due = crate::scheduler::take_due_tasks_in(&db, now);
+                        if !due.is_empty() {
+                            let runtime = sched_handle
+                                .state::<Arc<crate::engine::ExecutionRuntime>>()
+                                .inner()
+                                .clone();
+                            for task in due {
+                                let _ = runtime.start_execution(task.goal).await;
+                            }
+                        }
+                    }
+                });
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -526,6 +577,11 @@ pub fn run() {
             commands::memory_ipc::get_memories,
             commands::memory_ipc::remember_memory,
             commands::memory_ipc::forget_memory,
+            commands::memory_ipc::clear_memories,
+            commands::scheduler::list_scheduled_tasks,
+            commands::scheduler::create_scheduled_task,
+            commands::scheduler::delete_scheduled_task,
+            commands::scheduler::toggle_scheduled_task,
             commands::settings::get_app_settings,
             commands::settings::save_app_settings,
             commands::settings::test_llm_connection,
@@ -533,6 +589,7 @@ pub fn run() {
             commands::settings::start_llama_server,
             commands::settings::stop_llama_server,
             commands::settings::restart_llama_server,
+            commands::settings::list_mcp_tools,
             commands::system::get_system_stats,
             commands::system::list_desktop_windows,
             commands::system::show_main_window,
@@ -554,6 +611,9 @@ pub fn run() {
             commands::voice::tts_status,
             commands::voice::stop_native_tts,
             commands::voice::list_native_voices,
+            commands::voice::get_wake_word_status,
+            commands::voice::toggle_wake_word_mute,
+            commands::voice::barge_in_stop,
             commands::activity::get_timeline_snapshot,
             commands::activity::clear_timeline,
             commands::attention::get_attention_diagnostics,

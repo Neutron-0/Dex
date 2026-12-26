@@ -208,3 +208,46 @@ pub async fn stop_native_tts(
 pub async fn list_native_voices() -> Result<Vec<crate::voice::NativeVoiceInfo>, String> {
     Ok(crate::voice::NativeTtsEngine::list_installed_voices().await)
 }
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct WakeWordStatus {
+    pub enabled: bool,
+    pub muted: bool,
+    pub hotkey: String,
+}
+
+#[tauri::command]
+pub async fn get_wake_word_status(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<WakeWordStatus, String> {
+    let settings = crate::state::settings::load_settings();
+    let pipeline = voice.0.lock().await;
+    Ok(WakeWordStatus {
+        enabled: settings.wake_word_enabled && pipeline.wake_word.is_enabled(),
+        muted: pipeline.is_wake_word_muted(),
+        hotkey: settings.wake_word_mute_hotkey,
+    })
+}
+
+#[tauri::command]
+pub async fn toggle_wake_word_mute(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<bool, String> {
+    let pipeline = voice.0.lock().await;
+    let muted = pipeline.toggle_wake_word_mute();
+    let mut settings = crate::state::settings::load_settings();
+    settings.wake_word_muted = muted;
+    let _ = crate::state::settings::save_settings(&settings);
+    Ok(muted)
+}
+
+#[tauri::command]
+pub async fn barge_in_stop(
+    voice: State<'_, VoicePipelineHandle>,
+    tts: State<'_, NativeTtsHandle>,
+) -> Result<(), String> {
+    tts.0.stop().await;
+    let mut pipeline = voice.0.lock().await;
+    pipeline.barge_in_stop();
+    Ok(())
+}

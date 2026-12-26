@@ -49,6 +49,8 @@ pub struct VoicePipeline {
     vad_threshold_db: f32,
     hangover_ms: u32,
     last_injected_len: usize,
+    pub wake_word: Arc<crate::voice::wakeword::WakeWordEngine>,
+    pub aec: Arc<crate::voice::aec::AcousticEchoCanceller>,
 }
 
 impl VoicePipeline {
@@ -83,6 +85,12 @@ impl VoicePipeline {
             vad_threshold_db,
             hangover_ms,
             last_injected_len: 0,
+            wake_word: Arc::new(crate::voice::wakeword::WakeWordEngine::new(
+                crate::voice::wakeword::WakeWordConfig::default(),
+            )),
+            aec: Arc::new(crate::voice::aec::AcousticEchoCanceller::new(
+                crate::voice::aec::AecConfig::default(),
+            )),
         };
 
         (pipeline, rx)
@@ -91,6 +99,28 @@ impl VoicePipeline {
     pub fn set_runtime(&mut self, runtime: Arc<ExecutionRuntime>) {
         self.tools = runtime.get_tool_registry();
         self.runtime = Some(runtime);
+    }
+
+    pub fn toggle_wake_word_mute(&self) -> bool {
+        self.wake_word.toggle_mute()
+    }
+
+    pub fn set_wake_word_muted(&self, muted: bool) {
+        self.wake_word.set_muted(muted);
+    }
+
+    pub fn is_wake_word_muted(&self) -> bool {
+        self.wake_word.is_muted()
+    }
+
+    pub fn process_wake_chunk(&self, samples: &[f32]) -> crate::voice::wakeword::WakeWordResult {
+        let clean = self.aec.process_microphone_chunk(samples);
+        self.wake_word.process_audio_with_asr(&clean, self.asr.as_ref())
+    }
+
+    pub fn barge_in_stop(&mut self) {
+        crate::voice::tts::stop_speaking();
+        self.cancel_session();
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<VoiceEvent> {
@@ -201,6 +231,7 @@ impl VoicePipeline {
         {
             let chunk = recorder.drain_new();
             if !chunk.is_empty() {
+                let clean_chunk = self.aec.process_microphone_chunk(&chunk);
                 let (db, level) = recorder.get_live_level();
                 if let Some(ref session_id) = *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) {
                     let _ = self.event_tx.send(VoiceEvent::AudioLevel {
@@ -209,7 +240,7 @@ impl VoicePipeline {
                         level,
                     });
                 }
-                if detector.feed(&chunk) {
+                if detector.feed(&clean_chunk) {
                     return true;
                 }
             }
@@ -243,6 +274,7 @@ impl VoicePipeline {
             inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: self.last_injected_len,
+            aec: Arc::clone(&self.aec),
         };
         let result = ctx.execute_deterministic_action(action).await;
         self.last_injected_len = ctx.last_injected_len;
@@ -297,6 +329,7 @@ impl VoicePipeline {
             inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: std::mem::take(&mut self.last_injected_len),
+            aec: Arc::clone(&self.aec),
         }))
     }
 
@@ -431,6 +464,7 @@ pub struct StopContext {
     inject_bound_hwnd: Arc<std::sync::Mutex<Option<isize>>>,
     vad_threshold_db: f32,
     last_injected_len: usize,
+    aec: Arc<crate::voice::aec::AcousticEchoCanceller>,
 }
 
 impl StopContext {
@@ -514,9 +548,11 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             return Ok(None);
         }
 
-        // 1. VAD silence trimming
+        // Barge-in / voice "stop" command stops TTS and cancels active execution.
+        // 1. Acoustic Echo Cancellation + VAD silence trimming
         let vad_start = Instant::now();
-        let trimmed_audio = trim_silence(&raw_samples, self.vad_threshold_db);
+        let aec_samples = self.aec.process_microphone_chunk(&raw_samples);
+        let trimmed_audio = trim_silence(&aec_samples, self.vad_threshold_db);
         metrics.vad_ms = vad_start.elapsed().as_millis() as u64;
 
         if trimmed_audio.is_empty() {
@@ -597,6 +633,13 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         // after tools ran or text was pasted.
         if self.cancel_requested.load(Ordering::SeqCst) {
             self.handle_cancelled(&session_id, "User requested cancellation");
+            return Ok(None);
+        }
+
+        // Barge-in / voice "stop" command stops TTS and cancels active execution.
+        if crate::voice::wakeword::WakeWordEngine::is_stop_command(&transcript.text) {
+            crate::voice::tts::stop_speaking();
+            self.handle_cancelled(&session_id, "Voice stop command");
             return Ok(None);
         }
 
@@ -828,6 +871,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             self.handle_cancelled(&session_id, "User requested cancellation");
             return Ok(None);
         }
+
         if self.foreground_changed() {
             return Err(self.fail_session(
                 &session_id,

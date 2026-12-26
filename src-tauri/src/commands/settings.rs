@@ -72,3 +72,11 @@ pub async fn restart_llama_server(
         .restart(&s)
         .await
 }
+
+#[tauri::command]
+pub async fn list_mcp_tools() -> Result<Vec<crate::mcp::McpToolSpec>, String> {
+    let s = load_settings();
+    tokio::task::spawn_blocking(move || crate::mcp::discover_configured_mcp_tools(&s.mcp_servers))
+        .await
+        .map_err(|e| format!("MCP discovery panicked: {e}"))
+}

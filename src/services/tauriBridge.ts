@@ -683,6 +683,55 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'restart_llama_server':
       throw new Error('Browser preview: llama-server can only be started in the desktop app.');
 
+    case 'list_scheduled_tasks':
+      return [] as unknown as T;
+
+    case 'create_scheduled_task': {
+      const a = (args ?? {}) as Record<string, unknown>;
+      return {
+        id: 'sched_preview_1',
+        name: String(a.name ?? 'Task'),
+        goal: String(a.goal ?? ''),
+        interval_secs: Number(a.intervalSecs ?? 3600),
+        enabled: true,
+        last_run_ms: null,
+        next_run_ms: Date.now() + 3600000,
+        created_at_ms: Date.now(),
+      } as unknown as T;
+    }
+
+    case 'delete_scheduled_task':
+      return true as unknown as T;
+
+    case 'toggle_scheduled_task': {
+      const a = (args ?? {}) as Record<string, unknown>;
+      return {
+        id: String(a.id ?? 'sched_preview_1'),
+        name: 'Task',
+        goal: '',
+        interval_secs: 3600,
+        enabled: Boolean(a.enabled),
+        last_run_ms: null,
+        next_run_ms: Date.now() + 3600000,
+        created_at_ms: Date.now(),
+      } as unknown as T;
+    }
+
+    case 'clear_memories':
+      return 0 as unknown as T;
+
+    case 'list_mcp_tools':
+      return [] as unknown as T;
+
+    case 'get_wake_word_status':
+      return { enabled: true, muted: false, hotkey: 'Ctrl+Shift+M' } as unknown as T;
+
+    case 'toggle_wake_word_mute':
+      return false as unknown as T;
+
+    case 'barge_in_stop':
+      return undefined as unknown as T;
+
     case 'show_main_window':
     case 'hide_pet_window':
     case 'pet_drag_start':

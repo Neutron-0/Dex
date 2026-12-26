@@ -36,3 +36,13 @@ pub async fn remember_memory(key: String, value: String) -> Result<(), String> {
 pub async fn forget_memory(key: String) -> Result<(), String> {
     crate::native::memory::forget(&key).map(|_| ())
 }
+
+#[tauri::command]
+pub async fn clear_memories() -> Result<usize, String> {
+    let entries = crate::native::memory::list_memories();
+    let count = entries.len();
+    for (key, _) in entries {
+        crate::native::memory::forget(&key)?;
+    }
+    Ok(count)
+}

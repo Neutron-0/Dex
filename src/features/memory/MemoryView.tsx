@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Database, Plus, Trash2, Search, Sparkles } from 'lucide-react';
 import { tauriService } from '../../services/tauri';
+import { safeInvoke } from '../../services/tauriBridge';
 
 interface MemoryItem {
   key: string;
@@ -53,6 +54,16 @@ export const MemoryView: React.FC = () => {
     setNewValue('');
   };
 
+  const handleClearAll = async () => {
+    try {
+      await safeInvoke<number>('clear_memories');
+      setMemories([]);
+      setError(null);
+    } catch (e: unknown) {
+      setError(String(e));
+    }
+  };
+
   const filtered = memories.filter(
     (m) =>
       m.key.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -71,6 +82,15 @@ export const MemoryView: React.FC = () => {
             Key-value facts and context stored by Dex across executions.
           </p>
         </div>
+        {memories.length > 0 && (
+          <button
+            onClick={() => void handleClearAll()}
+            className="px-3 py-1.5 rounded-xl bg-rose-600/15 hover:bg-rose-600/25 border border-rose-500/30 text-rose-300 text-xs font-medium flex items-center gap-1.5"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Clear All
+          </button>
+        )}
       </div>
 
       {error && (

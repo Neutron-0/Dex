@@ -17,6 +17,25 @@ pub struct NativeVoiceInfo {
     pub description: String,
 }
 
+static ACTIVE_TTS_PID: AtomicU32 = AtomicU32::new(0);
+
+/// Immediately stop any active native TTS playback from synchronous contexts (e.g. barge-in).
+pub fn stop_speaking() {
+    let pid = ACTIVE_TTS_PID.swap(0, Ordering::SeqCst);
+    if pid > 0 {
+        unsafe {
+            if let Ok(handle) = windows::Win32::System::Threading::OpenProcess(
+                windows::Win32::System::Threading::PROCESS_TERMINATE,
+                false,
+                pid,
+            ) {
+                let _ = windows::Win32::System::Threading::TerminateProcess(handle, 1);
+                let _ = windows::Win32::Foundation::CloseHandle(handle);
+            }
+        }
+    }
+}
+
 pub struct NativeTtsEngine {
     is_speaking: Arc<AtomicBool>,
     current_pid: Arc<AtomicU32>,
@@ -199,6 +218,7 @@ impl NativeTtsEngine {
     /// generation (used internally when a new speak() supersedes).
     async fn stop_playback(&self) {
         self.is_speaking.store(false, Ordering::SeqCst);
+        ACTIVE_TTS_PID.store(0, Ordering::SeqCst);
         let pid = self.current_pid.swap(0, Ordering::SeqCst);
         if pid > 0 {
             unsafe {

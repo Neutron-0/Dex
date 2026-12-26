@@ -134,6 +134,7 @@ impl AgentTurnLoop {
         let mut final_answer_str = String::new();
         let mut executed_tools_count = 0usize;
         let mut failed_tools_count = 0usize;
+        let mut consecutive_failures = 0u32;
         let mut last_tool_failed = false;
         let mut last_tool_name: Option<String> = None;
         let mut invalid_retry_used = false;
@@ -517,6 +518,43 @@ impl AgentTurnLoop {
                                 timestamp_ms: now_ms,
                             });
 
+                            // Remote Telegram approval for Tier 3+ risky actions when configured.
+                            let current_settings = crate::state::settings::load_settings();
+                            if crate::telegram::is_configured(&current_settings) {
+                                let tg_token = current_settings.telegram_bot_token.clone();
+                                let tg_chat_id = current_settings.telegram_chat_id.clone();
+                                let tg_exec_id = self.execution_id.clone();
+                                let tg_step_id = step_id.clone();
+                                let tg_tool = tool_name.clone();
+                                let tg_intent = step.intent.clone();
+                                let tg_map = Arc::clone(active_map);
+                                tokio::spawn(async move {
+                                    let approved = crate::telegram::request_approval(
+                                        &tg_token,
+                                        &tg_chat_id,
+                                        &tg_exec_id,
+                                        &tg_step_id,
+                                        &tg_tool,
+                                        &tg_intent,
+                                        60,
+                                    )
+                                    .await
+                                    .unwrap_or(false);
+                                    let mut active = tg_map.write().await;
+                                    if let Some(exec) = active.get_mut(&tg_exec_id) {
+                                        if let Some(s) = exec.steps.iter_mut().find(|s| s.id == tg_step_id) {
+                                            if s.status == StepStatus::WaitingApproval {
+                                                s.status = if approved {
+                                                    StepStatus::Pending
+                                                } else {
+                                                    StepStatus::Cancelled
+                                                };
+                                            }
+                                        }
+                                    }
+                                });
+                            }
+
                             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
                             loop {
                                 if tokio::time::Instant::now() >= deadline {
@@ -612,6 +650,7 @@ impl AgentTurnLoop {
                     let observation_text = match tool_result {
                         Ok(output) => {
                             last_tool_failed = false;
+                            consecutive_failures = 0;
                             let summary = output.summary.clone();
                             step.observation_summary = Some(summary.clone());
                             step.completed_at_ms = Some(end_time);
@@ -654,9 +693,16 @@ impl AgentTurnLoop {
                         Err(e) => {
                             if !was_denied {
                                 failed_tools_count += 1;
+                                consecutive_failures = consecutive_failures.saturating_add(1);
                                 last_tool_failed = true;
                             }
                             let err_msg = e.to_string();
+                            if consecutive_failures >= 3 {
+                                execution.status = ExecutionStatus::Failed;
+                                return Err(format!(
+                                    "Stopped after 3 consecutive failed attempts: {err_msg}"
+                                ));
+                            }
                             step.completed_at_ms = Some(end_time);
                             // Denied steps stay Cancelled (not Failed).
                             if !was_denied {

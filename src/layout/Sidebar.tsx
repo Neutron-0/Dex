@@ -8,7 +8,7 @@ import { useProactiveStore } from '../stores/proactiveStore';
 import { useExecutionStore } from '../stores/executionStore';
 import { useVoiceStore } from '../stores/voiceStore';
 
-export type TabType = 'chat' | 'graph' | 'skills' | 'timeline' | 'history' | 'agents' | 'context' | 'memory' | 'settings' | 'diagnostics';
+export type TabType = 'chat' | 'graph' | 'skills' | 'timeline' | 'history' | 'agents' | 'context' | 'memory' | 'scheduler' | 'settings' | 'diagnostics';
 
 interface SidebarProps {
   activeTab: TabType;
@@ -163,6 +163,18 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
           >
             <Compass className="w-4 h-4 text-cyan-400" />
             <span>Context & Styling</span>
+          </button>
+
+          <button
+            onClick={() => setActiveTab('scheduler')}
+            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
+              activeTab === 'scheduler'
+                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
+                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
+            }`}
+          >
+            <Clock className="w-4 h-4 text-amber-400" />
+            <span>Scheduled Tasks</span>
           </button>
 
           <button

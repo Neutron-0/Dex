@@ -41,6 +41,7 @@ pub struct WakeWordResult {
 pub struct WakeWordEngine {
     config: WakeWordConfig,
     active: Arc<AtomicBool>,
+    muted: Arc<AtomicBool>,
     audio_history: std::sync::Mutex<VecDeque<f32>>,
     last_detection: std::sync::Mutex<Option<Instant>>,
 }
@@ -48,10 +49,12 @@ pub struct WakeWordEngine {
 impl WakeWordEngine {
     pub fn new(config: WakeWordConfig) -> Self {
         let max_history = config.window_size_samples * 16;
+        let enabled = config.enabled;
         Self {
             config,
-            active: Arc::new(AtomicBool::new(true)),
-            audio_history: std::sync::Mutex::new(VecDeque::with_capacity(max_history)),
+            active: Arc::new(AtomicBool::new(enabled)),
+            muted: Arc::new(AtomicBool::new(false)),
+            audio_history: std::sync::Mutex::new(VecDeque::with_capacity(max_history.max(32_000))),
             last_detection: std::sync::Mutex::new(None),
         }
     }
@@ -64,9 +67,137 @@ impl WakeWordEngine {
         self.active.load(Ordering::SeqCst)
     }
 
+    pub fn is_muted(&self) -> bool {
+        self.muted.load(Ordering::SeqCst)
+    }
+
+    pub fn set_muted(&self, muted: bool) {
+        self.muted.store(muted, Ordering::SeqCst);
+    }
+
+    pub fn toggle_mute(&self) -> bool {
+        let next = !self.muted.load(Ordering::SeqCst);
+        self.muted.store(next, Ordering::SeqCst);
+        next
+    }
+
+    /// Returns true if `transcript` contains an offline wake phrase ("hey dex" etc.).
+    pub fn matches_wake_phrase(transcript: &str) -> bool {
+        let lower = transcript.to_lowercase();
+        let cleaned: String = lower
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+            .collect();
+        let normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        ["hey dex", "hey decks", "hey daks", "ok dex", "okay dex"]
+            .iter()
+            .any(|p| normalized.contains(p))
+    }
+
+    /// Returns true if `transcript` is an immediate barge-in / stop command.
+    pub fn is_stop_command(transcript: &str) -> bool {
+        let lower = transcript.to_lowercase();
+        let cleaned: String = lower
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+            .collect();
+        let normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        matches!(
+            normalized.as_str(),
+            "stop" | "dex stop" | "stop dex" | "cancel" | "never mind" | "nevermind" | "be quiet"
+        )
+    }
+
+    /// Parse a spoken yes/no approval response for low-risk Tier 1/2 actions.
+    pub fn parse_voice_approval(transcript: &str) -> Option<bool> {
+        let lower = transcript.to_lowercase();
+        let cleaned: String = lower
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() || c.is_whitespace() { c } else { ' ' })
+            .collect();
+        let normalized = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+        if normalized.is_empty() {
+            return None;
+        }
+        if ["no", "deny", "reject", "cancel", "stop", "dont", "don t", "abort"]
+            .iter()
+            .any(|w| normalized == *w || normalized.starts_with(&format!("{w} ")))
+        {
+            return Some(false);
+        }
+        if ["yes", "yeah", "yep", "approve", "approved", "confirm", "go ahead", "do it", "proceed", "ok", "okay"]
+            .iter()
+            .any(|w| normalized == *w || normalized.starts_with(&format!("{w} ")))
+        {
+            return Some(true);
+        }
+        None
+    }
+
+    /// Offline Vosk-backed wake-word detection: uses acoustic energy pre-screening
+    /// to avoid running Vosk on silence, then verifies `"Hey Dex"` via `asr`.
+    pub fn process_audio_with_asr(
+        &self,
+        chunk: &[f32],
+        asr: &dyn crate::voice::asr::AsrEngine,
+    ) -> WakeWordResult {
+        let start_time = Instant::now();
+        if !self.is_enabled() || self.is_muted() || chunk.is_empty() {
+            return WakeWordResult {
+                detected: false,
+                keyword: None,
+                confidence: 0.0,
+                latency_ms: 0,
+            };
+        }
+
+        // Feed rolling 1.8s buffer (28,800 samples at 16 kHz)
+        let window: Vec<f32> = {
+            let mut buf = self.audio_history.lock().unwrap_or_else(|e| e.into_inner());
+            for &s in chunk {
+                if buf.len() >= 28_800 {
+                    buf.pop_front();
+                }
+                buf.push_back(s);
+            }
+            buf.iter().copied().collect()
+        };
+
+        let acoustic = self.process_audio_chunk(chunk);
+        if !acoustic.detected || window.len() < 4000 {
+            return WakeWordResult {
+                detected: false,
+                keyword: None,
+                confidence: acoustic.confidence,
+                latency_ms: start_time.elapsed().as_millis() as u32,
+            };
+        }
+
+        if let Ok(transcript) = asr.transcribe(&window, &crate::voice::asr::AsrOptions::default()) {
+            if Self::matches_wake_phrase(&transcript.text) {
+                if let Ok(mut buf) = self.audio_history.lock() {
+                    buf.clear();
+                }
+                return WakeWordResult {
+                    detected: true,
+                    keyword: Some("hey dex".to_string()),
+                    confidence: 0.95,
+                    latency_ms: start_time.elapsed().as_millis() as u32,
+                };
+            }
+        }
+
+        WakeWordResult {
+            detected: false,
+            keyword: None,
+            confidence: 0.0,
+            latency_ms: start_time.elapsed().as_millis() as u32,
+        }
+    }
+
     /// Process incoming 16kHz mono audio chunk and evaluate wake word presence
     pub fn process_audio_chunk(&self, chunk: &[f32]) -> WakeWordResult {
-        if !self.is_enabled() || chunk.is_empty() {
+        if !self.is_enabled() || self.is_muted() || chunk.is_empty() {
             return WakeWordResult {
                 detected: false,
                 keyword: None,
@@ -153,5 +284,36 @@ impl WakeWordEngine {
             confidence,
             latency_ms: start_time.elapsed().as_millis() as u32,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wake_phrase_stop_and_voice_approval_matching() {
+        assert!(WakeWordEngine::matches_wake_phrase("Hey Dex, open Spotify"));
+        assert!(WakeWordEngine::matches_wake_phrase("okay dex!"));
+        assert!(!WakeWordEngine::matches_wake_phrase("hello world"));
+
+        assert!(WakeWordEngine::is_stop_command("stop"));
+        assert!(WakeWordEngine::is_stop_command("Dex, stop!"));
+        assert!(!WakeWordEngine::is_stop_command("open spotify"));
+
+        assert_eq!(WakeWordEngine::parse_voice_approval("yes go ahead"), Some(true));
+        assert_eq!(WakeWordEngine::parse_voice_approval("approve"), Some(true));
+        assert_eq!(WakeWordEngine::parse_voice_approval("no cancel"), Some(false));
+        assert_eq!(WakeWordEngine::parse_voice_approval("maybe later"), None);
+    }
+
+    #[test]
+    fn mute_blocks_detection() {
+        let engine = WakeWordEngine::new(WakeWordConfig::default());
+        assert!(!engine.is_muted());
+        assert!(engine.toggle_mute());
+        let burst: Vec<f32> = (0..512).map(|i| (i as f32 * 0.25).sin() * 0.65).collect();
+        let res = engine.process_audio_chunk(&burst);
+        assert!(!res.detected);
     }
 }

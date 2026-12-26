@@ -9,6 +9,7 @@ const VALID_TABS: ReadonlySet<string> = new Set<TabType>([
   'agents',
   'context',
   'memory',
+  'scheduler',
   'settings',
   'diagnostics',
 ]);

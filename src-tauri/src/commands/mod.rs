@@ -11,6 +11,7 @@ pub mod onboarding;
 pub mod personalization;
 pub mod privacy;
 pub mod proactive;
+pub mod scheduler;
 pub mod settings;
 pub mod system;
 pub mod voice;
