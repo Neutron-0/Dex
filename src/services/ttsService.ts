@@ -1,5 +1,5 @@
 // Zero-Subscription Studio Human Neural Voice Engine
-// Connects to native Windows voices (Hazel, David, Zira) or Edge/OpenAI Neural TTS.
+// Connects to native Windows voices (Hazel, David, Zira) or offline Piper TTS.
 // Zero paid API keys required. Real SAPI/OneCore voice modulation and instant barge-in.
 
 import { safeInvoke, isTauri } from './tauriBridge';
@@ -110,14 +110,13 @@ export const NEURAL_VOICES: TTSVoiceOption[] = [
   },
 ];
 
-export type TtsEngine = 'auto' | 'piper' | 'edge' | 'windows';
+export type TtsEngine = 'auto' | 'piper' | 'windows';
 
 export interface TtsStatus {
   piper_available: boolean;
   piper_path: string | null;
   piper_voices: string[];
   sapi_available: boolean;
-  edge_available: boolean;
 }
 
 /** Local Piper voices (files under models/tts/voices, see scripts/setup-piper.ps1). */
@@ -197,25 +196,19 @@ export function isStatusNarration(text: string): boolean {
   );
 }
 
-const TRUSTED_TOKEN = '6A5AA1D4EAFF4E9FB37E23D68491D6F4';
-const EDGE_WS_BASE = 'wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1';
-
 class TTSService {
   private currentVoice: string = 'en-US-ChristopherNeural';
   private currentEngine: TtsEngine = 'auto';
   private currentRate: number = 1.0;
-  private audioContext: AudioContext | null = null;
-  private currentSource: AudioBufferSourceNode | null = null;
   private isSpeaking: boolean = false;
   private onSpeakingChangeCallbacks: ((speaking: boolean) => void)[] = [];
   private onAmplitudeCallbacks: ((amplitude: number) => void)[] = [];
   private animationFrameId: number | null = null;
   private cachedVoices: SpeechSynthesisVoice[] = [];
-  // Monotonic token: every speak()/stop() bumps it; async stages (Edge
-  // synth, decode, native invoke) check it after each await so a stale
-  // utterance can never play over, or clear the state of, a newer one.
+  // Monotonic token: every speak()/stop() bumps it; async stages check
+  // it after each await so a stale utterance can never play over, or
+  // clear the state of, a newer one.
   private speechGeneration = 0;
-  private activeSynthSocket: WebSocket | null = null;
 
   constructor() {
     if (typeof window !== 'undefined') {
@@ -224,7 +217,7 @@ class TTSService {
         this.currentVoice = savedVoice;
       }
       const savedEngine = localStorage.getItem('dex_tts_engine');
-      if (savedEngine === 'auto' || savedEngine === 'piper' || savedEngine === 'edge' || savedEngine === 'windows') {
+      if (savedEngine === 'auto' || savedEngine === 'piper' || savedEngine === 'windows') {
         this.currentEngine = savedEngine;
       }
       const savedRate = Number(localStorage.getItem('dex_tts_rate'));
@@ -283,7 +276,7 @@ class TTSService {
         // fall through to browser-safe defaults
       }
     }
-    return { piper_available: false, piper_path: null, piper_voices: [], sapi_available: false, edge_available: true };
+    return { piper_available: false, piper_path: null, piper_voices: [], sapi_available: false };
   }
 
   public onSpeakingChange(cb: (speaking: boolean) => void): () => void {
@@ -316,26 +309,8 @@ class TTSService {
 
   public stop() {
     this.speechGeneration += 1;
-    if (this.activeSynthSocket && this.activeSynthSocket.readyState !== WebSocket.CLOSED) {
-      try {
-        this.activeSynthSocket.close();
-      } catch {
-        // Ignore
-      }
-      this.activeSynthSocket = null;
-    }
     if (isTauri()) {
       void safeInvoke('stop_native_tts').catch(() => {});
-    }
-
-    if (this.currentSource) {
-      try {
-        this.currentSource.stop();
-        this.currentSource.disconnect();
-      } catch {
-        // Ignore if already stopped
-      }
-      this.currentSource = null;
     }
 
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -374,45 +349,22 @@ class TTSService {
     const engine = customEngine || this.currentEngine;
     const rate = this.currentRate;
     // An explicitly requested engine (voice audition preview) must not
-    // silently substitute another engine: previewing Piper/Windows that
-    // "succeeds" via cloud Edge misrepresents the selected voice, and a
-    // privacy-motivated local choice must never escape to the cloud.
-    // 'auto' keeps its documented fallback chain.
+    // silently substitute another engine. 'auto' keeps its documented
+    // fallback chain.
     const strictEngine = customEngine !== undefined && engine !== 'auto';
-
-    // Edge Neural runs in the frontend in both browser and Tauri contexts.
-    // (Previously the Tauri path forced the robotic Windows SAPI voices even
-    // though natural neural voices were implemented here.)
-    if (engine === 'edge') {
-      if (await this.tryEdgeSynth(cleanText, voice, rate, gen)) return true;
-      if (!isCurrent()) return false;
-      if (strictEngine) return false;
-      if (isTauri()) {
-        // Privacy policy or network forbids Edge: fall back to local engines.
-        return await this.speakNative(cleanText, voice, 'auto', rate, gen);
-      }
-      return this.fallbackWebSpeech(cleanText, voice, gen);
-    }
 
     if (isTauri()) {
       const ok = await this.speakNative(cleanText, voice, engine, rate, gen);
       if (ok) return true;
       if (strictEngine) return false;
       if (isCurrent()) {
-        if (await this.tryEdgeSynth(cleanText, voice, rate, gen)) {
-          return true;
-        }
         return this.fallbackWebSpeech(cleanText, voice, gen);
       }
       return false;
     }
 
-    // Browser preview: Edge neural when egress is allowed, else Web Speech.
-    if (!(await this.tryEdgeSynth(cleanText, voice, rate, gen))) {
-      if (strictEngine) return false;
-      return this.fallbackWebSpeech(cleanText, voice, gen);
-    }
-    return true;
+    if (strictEngine && engine === 'piper') return false;
+    return this.fallbackWebSpeech(cleanText, voice, gen);
   }
 
   private async speakNative(text: string, voice: string, engine: TtsEngine, rate: number, gen: number): Promise<boolean> {
@@ -430,203 +382,6 @@ class TTSService {
         this.setSpeakingState(false);
       }
     }
-  }
-
-  private async tryEdgeSynth(text: string, voice: string, rate: number, gen: number): Promise<boolean> {
-    try {
-      const { usePrivacyStore } = await import('../stores/privacyStore');
-      const policy = usePrivacyStore.getState().policy;
-      if (policy.local_only_mode || !policy.allow_cloud_egress) {
-        return false;
-      }
-      const audioBuffer = await this.synthesizeEdgeNeural(text, voice, rate);
-      // Superseded while synthesizing: report "handled" so callers don't
-      // fall back to speaking the stale text, but play nothing.
-      if (gen !== this.speechGeneration) return true;
-      await this.playAudioBuffer(audioBuffer, gen);
-      return true;
-    } catch (err) {
-      console.warn('Edge Neural TTS failed:', err);
-      return false;
-    }
-  }
-
-  private synthesizeEdgeNeural(text: string, voiceName: string, rate: number = 1.0): Promise<ArrayBuffer> {
-    return new Promise((resolve, reject) => {
-      const connectionId = this.generateUuid();
-      const wsUrl = `${EDGE_WS_BASE}?TrustedClientToken=${TRUSTED_TOKEN}&ConnectionId=${connectionId}`;
-
-      let ws: WebSocket | null = null;
-      try {
-        ws = new WebSocket(wsUrl);
-      } catch (err) {
-        return reject(err);
-      }
-
-      ws.binaryType = 'arraybuffer';
-      this.activeSynthSocket = ws;
-      const audioChunks: Uint8Array[] = [];
-      const timeout = setTimeout(() => {
-        if (ws && ws.readyState !== WebSocket.CLOSED) {
-          ws.close();
-        }
-        reject(new Error('Edge TTS request timed out'));
-      }, 9000);
-
-      ws.onopen = () => {
-        const timestamp = new Date().toISOString();
-        // 1. Send speech config
-        const configMsg =
-          `Path: speech.config\r\n` +
-          `X-Timestamp: ${timestamp}\r\n` +
-          `Content-Type: application/json; charset=utf-8\r\n\r\n` +
-          JSON.stringify({
-            context: {
-              synthesis: {
-                audio: {
-                  metadataoptions: {
-                    sentenceBoundaryEnabled: 'false',
-                    wordBoundaryEnabled: 'false',
-                  },
-                  outputFormat: 'audio-24khz-48kbitrate-mono-mp3',
-                },
-              },
-            },
-          });
-        ws?.send(configMsg);
-
-        // 2. Send SSML text
-        const requestId = this.generateUuid();
-        const escaped = this.escapeXml(text);
-        const ssml =
-          `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='en-US'>` +
-          `<voice name='${voiceName}'>` +
-          `<prosody pitch='+0Hz' rate='${Math.round((rate - 1) * 100)}%' volume='+0%'>${escaped}</prosody>` +
-          `</voice>` +
-          `</speak>`;
-
-        const ssmlMsg =
-          `Path: ssml\r\n` +
-          `X-RequestId: ${requestId}\r\n` +
-          `X-Timestamp: ${timestamp}\r\n` +
-          `Content-Type: application/ssml+xml\r\n\r\n` +
-          ssml;
-        ws?.send(ssmlMsg);
-      };
-
-      ws.onmessage = (event) => {
-        if (typeof event.data === 'string') {
-          if (event.data.includes('turn.end')) {
-            clearTimeout(timeout);
-            ws?.close();
-            const fullBuffer = this.combineChunks(audioChunks);
-            if (fullBuffer.byteLength > 0) {
-              resolve(fullBuffer.buffer as ArrayBuffer);
-            } else {
-              reject(new Error('Empty audio stream received'));
-            }
-          }
-        } else if (event.data instanceof ArrayBuffer) {
-          // Binary audio packet: first 2 bytes is header length
-          const view = new DataView(event.data);
-          if (event.data.byteLength >= 2) {
-            const headerLen = view.getUint16(0);
-            if (event.data.byteLength > 2 + headerLen) {
-              const audioBytes = new Uint8Array(event.data, 2 + headerLen);
-              audioChunks.push(audioBytes);
-            }
-          }
-        }
-      };
-
-      ws.onerror = (err) => {
-        clearTimeout(timeout);
-        if (this.activeSynthSocket === ws) this.activeSynthSocket = null;
-        reject(err);
-      };
-
-      ws.onclose = () => {
-        clearTimeout(timeout);
-        if (this.activeSynthSocket === ws) this.activeSynthSocket = null;
-        if (audioChunks.length > 0) {
-          const fullBuffer = this.combineChunks(audioChunks);
-          resolve(fullBuffer.buffer as ArrayBuffer);
-        }
-      };
-    });
-  }
-
-  private combineChunks(chunks: Uint8Array[]): Uint8Array {
-    const totalLen = chunks.reduce((acc, c) => acc + c.byteLength, 0);
-    const result = new Uint8Array(totalLen);
-    let offset = 0;
-    for (const chunk of chunks) {
-      result.set(chunk, offset);
-      offset += chunk.byteLength;
-    }
-    return result;
-  }
-
-  private async playAudioBuffer(arrayBuffer: ArrayBuffer, gen: number): Promise<void> {
-    if (!this.audioContext || this.audioContext.state === 'closed') {
-      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
-      this.audioContext = new AudioCtx();
-    }
-
-    if (this.audioContext.state === 'suspended') {
-      await this.audioContext.resume();
-    }
-    if (gen !== this.speechGeneration) return;
-
-    const decoded = await this.audioContext.decodeAudioData(arrayBuffer);
-    if (gen !== this.speechGeneration) return;
-    const source = this.audioContext.createBufferSource();
-    source.buffer = decoded;
-
-    const analyser = this.audioContext.createAnalyser();
-    analyser.fftSize = 256;
-    source.connect(analyser);
-    analyser.connect(this.audioContext.destination);
-
-    this.currentSource = source;
-    this.setSpeakingState(true);
-
-    this.startAmplitudeLoop(analyser);
-
-    return new Promise((resolve) => {
-      source.onended = () => {
-        // Only the current utterance may clear shared speaking state.
-        if (gen === this.speechGeneration && this.currentSource === source) {
-          this.setSpeakingState(false);
-          this.currentSource = null;
-        }
-        resolve();
-      };
-      source.start(0);
-    });
-  }
-
-  private startAmplitudeLoop(analyser: AnalyserNode) {
-    // Cancel any loop from a previous utterance: stacking loops leaked
-    // rAF callbacks that only stopped when they noticed isSpeaking=false.
-    if (this.animationFrameId) {
-      cancelAnimationFrame(this.animationFrameId);
-      this.animationFrameId = null;
-    }
-    const dataArray = new Uint8Array(analyser.frequencyBinCount);
-    const loop = () => {
-      if (!this.isSpeaking) return;
-      analyser.getByteFrequencyData(dataArray);
-      let sum = 0;
-      for (let i = 0; i < dataArray.length; i++) {
-        sum += dataArray[i];
-      }
-      const avg = sum / dataArray.length;
-      const normalized = Math.min(1.0, avg / 80.0);
-      this.onAmplitudeCallbacks.forEach((cb) => cb(normalized));
-      this.animationFrameId = requestAnimationFrame(loop);
-    };
-    this.animationFrameId = requestAnimationFrame(loop);
   }
 
   /**
@@ -696,33 +451,6 @@ class TTSService {
 
     window.speechSynthesis.speak(utterance);
     return true;
-  }
-
-  private escapeXml(unsafe: string): string {
-    return unsafe.replace(/[<>&'"]/g, (c) => {
-      switch (c) {
-        case '<':
-          return '&lt;';
-        case '>':
-          return '&gt;';
-        case '&':
-          return '&amp;';
-        case '\'':
-          return '&apos;';
-        case '"':
-          return '&quot;';
-        default:
-          return c;
-      }
-    });
-  }
-
-  private generateUuid(): string {
-    return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) {
-      const r = (Math.random() * 16) | 0;
-      const v = c === 'x' ? r : (r & 0x3) | 0x8;
-      return v.toString(16);
-    });
   }
 }
 

@@ -87,50 +87,12 @@ export const tauriService = {
     return safeInvoke<WindowInfo[]>('list_desktop_windows');
   },
 
-  async fetchAvailableModels(
-    provider: string,
-    apiKey: string,
-    baseUrl: string
-  ): Promise<import('../types/settings').ModelInfo[]> {
-    return safeInvoke<import('../types/settings').ModelInfo[]>('fetch_available_models', {
-      provider,
-      apiKey,
-      baseUrl,
-    });
-  },
-
-  async validateProvider(
-    provider: string,
-    apiKey: string,
-    baseUrl: string
-  ): Promise<import('../types/settings').ProviderValidationResult> {
-    return safeInvoke<import('../types/settings').ProviderValidationResult>('validate_provider', {
-      provider,
-      apiKey,
-      baseUrl,
-    });
-  },
-
   async listNativeVoices(): Promise<{ id: string; name: string; gender: string; lang: string; description: string }[]> {
     return safeInvoke('list_native_voices');
   },
 
   async getTtsStatus(): Promise<import('./ttsService').TtsStatus> {
     return safeInvoke<import('./ttsService').TtsStatus>('tts_status');
-  },
-
-  async testModelConnection(
-    provider: string,
-    model: string,
-    apiKey: string,
-    baseUrl: string
-  ): Promise<import('../types/settings').ModelTestResult> {
-    return safeInvoke<import('../types/settings').ModelTestResult>('test_model_connection', {
-      provider,
-      model,
-      apiKey,
-      baseUrl,
-    });
   },
 
   // System Health, Preflight & Diagnostics

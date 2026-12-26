@@ -62,15 +62,10 @@ rand = "0.8"
 # Voice / Audio / Hotkey & Utilities
 cpal = "0.15"
 vosk = "0.3"
-whisper-rs = { version = "0.16", optional = true }
 zip = "2"
 sha2 = "0.11"
 tauri-plugin-global-shortcut = "2"
 confy = "0.6"
-
-[features]
-default = []
-whisper = ["dep:whisper-rs"]
 
 [profile.dev]
 incremental = true

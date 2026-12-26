@@ -63,138 +63,32 @@ impl EnvironmentInspector {
             .unwrap_or(false);
 
         let settings = crate::state::settings::load_settings();
-        // Per-provider key resolution: the snapshot for that provider
-        // first (case-insensitive), then the top-level key only when it
-        // belongs to the active provider. The old check required
-        // provider==id AND a top-level key, misreporting configured
-        // per-provider keys as NotConfigured.
-        let key_for = |id: &str| -> String {
-            if let Some((_, cfg)) = settings
-                .providers
-                .iter()
-                .find(|(k, _)| k.eq_ignore_ascii_case(id))
-            {
-                if !cfg.api_key.trim().is_empty() {
-                    return cfg.api_key.clone();
-                }
-            }
-            if settings.provider.eq_ignore_ascii_case(id) {
-                settings.api_key.clone()
-            } else {
-                String::new()
-            }
-        };
-        let has_key = |id: &str| !key_for(id).trim().is_empty();
-        let has_cloud_stt_key = has_key("groq") || has_key("openai");
-        let has_any_cloud_key = !settings.provider.eq_ignore_ascii_case("ollama")
-            && (!settings.api_key.trim().is_empty()
-                || settings.providers.values().any(|c| !c.api_key.trim().is_empty()));
+        let llama_port = if settings.llama_port == 0 { 8080 } else { settings.llama_port };
+        let llama_addr: std::net::SocketAddr = format!("127.0.0.1:{llama_port}")
+            .parse()
+            .unwrap_or_else(|_| "127.0.0.1:8080".parse().unwrap());
+        let llama_reachable = std::net::TcpStream::connect_timeout(
+            &llama_addr,
+            std::time::Duration::from_millis(300),
+        )
+        .is_ok();
 
-        // 4. Provider Descriptors & Health
+        // 4. Local Provider Descriptors & Health
         let providers = vec![
             ProviderDescriptor {
-                id: "grok".to_string(),
-                name: "xAI Grok Cloud Engine".to_string(),
-                health: if policy.local_only_mode {
-                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
-                } else if has_key("grok") {
+                id: "llama-server".to_string(),
+                name: "Local Holo3.1-4B (llama-server)".to_string(),
+                health: if llama_reachable {
                     ProviderHealth::Ready
-                } else {
+                } else if settings.llama_model_path.trim().is_empty() {
                     ProviderHealth::NotConfigured
-                },
-                is_local: false,
-                models: vec!["grok-2".to_string(), "grok-beta".to_string()],
-            },
-            ProviderDescriptor {
-                id: "groq".to_string(),
-                name: "Groq Ultra-Fast LPU Engine".to_string(),
-                health: if policy.local_only_mode {
-                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
-                } else if has_key("groq") {
-                    ProviderHealth::Ready
                 } else {
-                    ProviderHealth::NotConfigured
-                },
-                is_local: false,
-                models: vec!["llama-3.3-70b-versatile".to_string(), "mixtral-8x7b-32768".to_string()],
-            },
-            ProviderDescriptor {
-                id: "gemini".to_string(),
-                name: "Google Gemini Cloud Engine".to_string(),
-                health: if policy.local_only_mode {
-                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
-                } else if has_key("gemini") {
-                    ProviderHealth::Ready
-                } else {
-                    ProviderHealth::NotConfigured
-                },
-                is_local: false,
-                models: vec!["gemini-2.5-flash".to_string(), "gemini-1.5-pro".to_string()],
-            },
-            ProviderDescriptor {
-                id: "deepseek".to_string(),
-                name: "DeepSeek Reasoning Engine".to_string(),
-                health: if policy.local_only_mode {
-                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
-                } else if has_key("deepseek") {
-                    ProviderHealth::Ready
-                } else {
-                    ProviderHealth::NotConfigured
-                },
-                is_local: false,
-                models: vec!["deepseek-chat".to_string(), "deepseek-reasoner".to_string()],
-            },
-            ProviderDescriptor {
-                id: "openai".to_string(),
-                name: "OpenAI Cloud Engine".to_string(),
-                health: if policy.local_only_mode {
-                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
-                } else if has_key("openai") {
-                    ProviderHealth::Ready
-                } else {
-                    ProviderHealth::NotConfigured
-                },
-                is_local: false,
-                models: vec!["gpt-4o-mini".to_string(), "gpt-4o".to_string()],
-            },
-            ProviderDescriptor {
-                id: "anthropic".to_string(),
-                name: "Anthropic Claude Cloud Engine".to_string(),
-                health: if policy.local_only_mode {
-                    ProviderHealth::Unavailable("Blocked by strict Local-Only Privacy Mode".to_string())
-                } else if has_key("anthropic") {
-                    ProviderHealth::Ready
-                } else {
-                    ProviderHealth::NotConfigured
-                },
-                is_local: false,
-                models: vec!["claude-3-5-sonnet".to_string()],
-            },
-            ProviderDescriptor {
-                id: "ollama".to_string(),
-                name: "Ollama Local Engine".to_string(),
-                // Probed, not assumed: a reachable loopback listener on
-                // the default port is Ready, anything else is Degraded
-                // with the reason instead of a hardcoded "idle" claim.
-                health: {
-                    let addr: std::net::SocketAddr = "127.0.0.1:11434".parse().unwrap();
-                    match std::net::TcpStream::connect_timeout(
-                        &addr,
-                        std::time::Duration::from_millis(300),
-                    ) {
-                        Ok(_) => ProviderHealth::Ready,
-                        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => {
-                            ProviderHealth::Degraded(
-                                "Local endpoint localhost:11434 did not respond".to_string(),
-                            )
-                        }
-                        Err(_) => ProviderHealth::Degraded(
-                            "Local endpoint localhost:11434 unreachable (is Ollama running?)".to_string(),
-                        ),
-                    }
+                    ProviderHealth::Degraded(format!(
+                        "Local llama-server not listening on 127.0.0.1:{llama_port}"
+                    ))
                 },
                 is_local: true,
-                models: vec!["llama3:8b".to_string(), "qwen2.5-coder:7b".to_string()],
+                models: vec![settings.model.clone()],
             },
             ProviderDescriptor {
                 id: "local-vosk".to_string(),
@@ -220,18 +114,13 @@ impl EnvironmentInspector {
         // Cloud STT needs BOTH a Groq/OpenAI key AND egress permission:
         // local_only=false alone (with egress still off, no key, no model)
         // previously reported dictation available with no engine behind it.
-        let stt_available = audio_device_available
-            && (vosk_model_ready
-                || (has_cloud_stt_key && !policy.local_only_mode && policy.allow_cloud_egress))
-            && policy.allow_audio_capture;
+        let stt_available = audio_device_available && vosk_model_ready && policy.allow_audio_capture;
 
         let effective_capabilities = EffectiveCapabilities {
             dictation_available: stt_available,
             voice_assistant_available: stt_available,
             local_planning_available: true,
-            cloud_planning_available: !policy.local_only_mode
-                && policy.allow_cloud_egress
-                && has_any_cloud_key,
+            cloud_planning_available: false,
             agent_monitoring_available: policy.allow_agent_observation && (cursor_detected || claude_detected),
             screen_tools_available: policy.allow_screen_capture,
             offline_guaranteed: policy.local_only_mode,

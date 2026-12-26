@@ -10,7 +10,6 @@ pub mod computer_use;
 pub mod context;
 pub mod engine;
 pub mod logging;
-pub mod models;
 pub mod native;
 pub mod onboarding;
 pub mod personalization;
@@ -31,7 +30,6 @@ use commands::skills::SkillManagerHandle;
 use commands::voice::{NativeTtsHandle, VoicePipelineHandle};
 use context::ContextEngine;
 use engine::ExecutionRuntime;
-use models::ModelManager;
 use onboarding::OnboardingManager;
 use personalization::PersonalizationManager;
 use privacy::PrivacyGate;
@@ -44,7 +42,7 @@ use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent}
 use tauri::{Emitter, Manager};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
 use tokio::sync::Mutex;
-use voice::asr::MultiAsrEngine;
+use voice::asr::VoskEngine;
 use voice::VoicePipeline;
 
 /// Run one iteration of a background loop, converting a panic into a log
@@ -79,9 +77,6 @@ pub fn run() {
     let privacy_gate = PrivacyGate::shared().clone();
     let onboarding_manager = Arc::new(OnboardingManager::new());
 
-    // Model Management Subsystem
-    let model_manager = Arc::new(ModelManager::new());
-
     // Context & Personalization Subsystems
     let context_engine = Arc::new(ContextEngine::new());
     let personalization_manager = Arc::new(PersonalizationManager::new());
@@ -99,9 +94,9 @@ pub fn run() {
     // External Agent Monitor Subsystem
     let agent_monitor = Arc::new(Mutex::new(AgentMonitor::new(activity_bus.clone())));
 
-    // Resilient Multi-Tier ASR engine (Vosk offline + Groq/OpenAI cloud Whisper fallback)
-    let model_dir = PathBuf::from("models/vosk-model-small-en-us-0.15");
-    let asr_engine = Arc::new(MultiAsrEngine::new(model_dir));
+        // 1. Offline Vosk engine (local-only, no cloud ASR)
+        let model_dir = PathBuf::from("models/vosk-model-small-en-us-0.15");
+        let asr_engine = Arc::new(VoskEngine::new(model_dir));
     let (mut voice_pipeline, mut voice_rx) = VoicePipeline::new(asr_engine, -45.0, 600);
     // Restore saved dictation formatting preferences (language profile).
     // VoicePipeline::new stays default-initialized so tests remain hermetic;
@@ -121,7 +116,6 @@ pub fn run() {
     let onboarding_state = onboarding_manager.clone();
     let context_state = context_engine.clone();
     let personalization_state = personalization_manager.clone();
-    let model_state = model_manager.clone();
     let proactive_state = proactive_engine.clone();
     let skill_manager = SkillManager::shared().clone();
     let skill_manager_state = SkillManagerHandle(skill_manager.clone());
@@ -158,7 +152,6 @@ pub fn run() {
         .manage(onboarding_state)
         .manage(context_state)
         .manage(personalization_state)
-        .manage(model_state)
         .manage(proactive_state)
         .manage(skill_manager_state)
         .setup(move |app| {
@@ -535,7 +528,6 @@ pub fn run() {
             commands::settings::get_app_settings,
             commands::settings::save_app_settings,
             commands::settings::test_llm_connection,
-            commands::settings::test_laya_connection,
             commands::system::get_system_stats,
             commands::system::list_desktop_windows,
             commands::system::show_main_window,
@@ -580,14 +572,6 @@ pub fn run() {
             commands::personalization::get_personalization_profile,
             commands::personalization::update_personalization_profile,
             commands::personalization::set_app_style_mapping,
-            commands::models::list_models,
-            commands::models::set_active_model,
-            commands::models::warmup_model,
-            commands::models::download_model,
-            commands::models::cancel_model_download,
-            commands::models::fetch_available_models,
-            commands::models::validate_provider,
-            commands::models::test_model_connection,
             commands::proactive::get_proactive_suggestions,
             commands::proactive::dismiss_suggestion,
             commands::proactive::accept_suggestion,

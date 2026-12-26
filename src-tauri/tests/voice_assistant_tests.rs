@@ -330,17 +330,17 @@ fn test_instruction_vs_question_classification() {
 fn test_model_routing_policy() {
     use dex_lib::engine::llm::{contains_explicit_heavy_model_request, LlmClient, TaskIntensity};
 
-    // 1. Explicit heavy request detector
-    assert!(contains_explicit_heavy_model_request("use llama to write this script"));
-    assert!(contains_explicit_heavy_model_request("use versatile model for deep analysis"));
-    assert!(contains_explicit_heavy_model_request("switch to llama and think deeply"));
-    assert!(contains_explicit_heavy_model_request("think with llama 70b"));
+    assert!(contains_explicit_heavy_model_request("use heavy model for deep analysis"));
     assert!(!contains_explicit_heavy_model_request("open spotify"));
     assert!(!contains_explicit_heavy_model_request("what is the weather today?"));
     assert!(!contains_explicit_heavy_model_request("play the song"));
 
-    // 2. Client default model resolution for Groq
-    let client = LlmClient::new("grok".to_string(), "".to_string(), "gsk_test".to_string(), "".to_string());
-    assert_eq!(client.resolve_model_for_intensity(TaskIntensity::Light), "llama-3.3-70b-versatile");
-    assert_eq!(client.resolve_model_for_intensity(TaskIntensity::Heavy), "llama-3.3-70b-versatile");
+    let client = LlmClient::new(
+        "llama-server".to_string(),
+        "Holo3.1-4B".to_string(),
+        String::new(),
+        "http://127.0.0.1:8080/v1".to_string(),
+    );
+    assert_eq!(client.resolve_model_for_intensity(TaskIntensity::Light), "Holo3.1-4B");
+    assert_eq!(client.resolve_model_for_intensity(TaskIntensity::Heavy), "Holo3.1-4B");
 }

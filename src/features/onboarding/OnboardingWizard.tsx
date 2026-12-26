@@ -17,21 +17,10 @@ import {
   Eye,
   Server,
   Terminal,
-  Key,
   Loader2,
   Check,
 } from 'lucide-react';
 import type { PreflightReport, ProviderHealth } from '../../types/onboarding';
-
-const DEFAULT_MODELS: Record<string, string> = {
-  grok: 'grok-2',
-  groq: 'llama-3.3-70b-versatile',
-  gemini: 'gemini-2.0-flash',
-  deepseek: 'deepseek-chat',
-  openai: 'gpt-4o-mini',
-  anthropic: 'claude-3-5-sonnet-20241022',
-  ollama: 'llama3',
-};
 
 export const OnboardingWizard: React.FC = () => {
   const {
@@ -46,17 +35,14 @@ export const OnboardingWizard: React.FC = () => {
 
   const { policy, policyLoaded, updatePolicy, fetchPolicy } = usePrivacyStore();
 
-  const [apiKey, setApiKey] = useState('');
-  const [modelName, setModelName] = useState('llama-3.3-70b-versatile');
+  const [modelPath, setModelPath] = useState('');
+  const [mmprojPath, setMmprojPath] = useState('');
+  const [llamaPort, setLlamaPort] = useState(8080);
   const [testingKey, setTestingKey] = useState(false);
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
-  // Fields the user has touched: the initial settings load must not
-  // overwrite their edits when it resolves late.
-  const dirtyRef = useRef({ apiKey: false, model: false, provider: false });
-  // Connection-test sequence: edits/provider changes invalidate in-flight
-  // results (a green banner for the previous key/model is a false claim).
+  const dirtyRef = useRef({ modelPath: false, mmprojPath: false });
   const testSeqRef = useRef(0);
   const invalidateTest = () => {
     testSeqRef.current += 1;
@@ -83,60 +69,42 @@ export const OnboardingWizard: React.FC = () => {
   useEffect(() => {
     void fetchReport();
     void fetchPolicy();
+    setSelectedProvider('llama-server');
     tauriService
       .getAppSettings()
       .then((s) => {
         if (s) {
-          if (s.api_key && !dirtyRef.current.apiKey) setApiKey(s.api_key);
-          if (s.model && !dirtyRef.current.model) setModelName(s.model);
-          if (s.provider && !dirtyRef.current.provider) setSelectedProvider(s.provider);
+          if (s.llama_model_path && !dirtyRef.current.modelPath) setModelPath(s.llama_model_path);
+          if (s.llama_mmproj_path && !dirtyRef.current.mmprojPath) setMmprojPath(s.llama_mmproj_path);
+          if (s.llama_port) setLlamaPort(s.llama_port);
         }
       })
-      // Never leave an unhandled rejection: a failed load must not crash
-      // the wizard (it simply keeps its defaults).
       .catch((err: unknown) => {
         console.warn('Failed to load settings for the wizard:', err);
       });
-  }, [fetchReport, fetchPolicy, setSelectedProvider]);
+  }, [fetchReport, setSelectedProvider]);
 
   const handleSelectProvider = (provId: string) => {
-    dirtyRef.current.provider = true;
     setSelectedProvider(provId);
-    if (DEFAULT_MODELS[provId]) {
-      dirtyRef.current.model = true;
-      setModelName(DEFAULT_MODELS[provId]);
-    }
     invalidateTest();
   };
 
-  const handleTestKey = async () => {
+  const handleTestLocalServer = async () => {
     const seq = ++testSeqRef.current;
     setTestingKey(true);
     setTestResult(null);
     try {
-      const base_url =
-        selectedProvider === 'grok' ? 'https://api.x.ai/v1' :
-        selectedProvider === 'groq' ? 'https://api.groq.com/openai/v1' :
-        selectedProvider === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta/openai' :
-        selectedProvider === 'deepseek' ? 'https://api.deepseek.com/v1' :
-        selectedProvider === 'anthropic' ? 'https://api.anthropic.com/v1' :
-        selectedProvider === 'ollama' ? 'http://localhost:11434/v1' : '';
-
+      const currentSettings = await tauriService.getAppSettings();
       const res = await safeInvoke<string>('test_llm_connection', {
         settings: {
-          provider: selectedProvider,
-          model: modelName,
-          api_key: apiKey,
-          base_url,
-          persona: '',
-          auto_start: false,
-          voice_language: 'en-us',
-          hotkey: 'Ctrl+Shift+D',
-          voice_hotkey: 'Ctrl+Shift+V',
+          ...currentSettings,
+          llama_model_path: modelPath || currentSettings.llama_model_path,
+          llama_mmproj_path: mmprojPath || currentSettings.llama_mmproj_path,
+          llama_port: llamaPort || currentSettings.llama_port,
         },
       });
       if (seq !== testSeqRef.current) return;
-      setTestResult({ success: true, message: res || 'API Key is valid and working!' });
+      setTestResult({ success: true, message: res || 'Local llama-server is reachable!' });
     } catch (err: unknown) {
       if (seq !== testSeqRef.current) return;
       setTestResult({ success: false, message: String(err) });
@@ -147,37 +115,16 @@ export const OnboardingWizard: React.FC = () => {
     }
   };
 
-  // Returns false (and surfaces the error) when saving fails — callers
-  // must not advance/complete the wizard on an unsaved configuration.
   const saveWizardSettings = async (): Promise<boolean> => {
     setSaveError(null);
     try {
       const currentSettings = await tauriService.getAppSettings();
-      const base_url =
-        selectedProvider === 'grok' ? 'https://api.x.ai/v1' :
-        selectedProvider === 'groq' ? 'https://api.groq.com/openai/v1' :
-        selectedProvider === 'gemini' ? 'https://generativelanguage.googleapis.com/v1beta/openai' :
-        selectedProvider === 'deepseek' ? 'https://api.deepseek.com/v1' :
-        selectedProvider === 'anthropic' ? 'https://api.anthropic.com/v1' :
-        selectedProvider === 'ollama' ? 'http://localhost:11434/v1' :
-        currentSettings.base_url;
-
       await tauriService.saveAppSettings({
         ...currentSettings,
-        provider: selectedProvider,
-        model: modelName || currentSettings.model,
-        api_key: apiKey || currentSettings.api_key,
-        base_url,
+        llama_model_path: modelPath || currentSettings.llama_model_path,
+        llama_mmproj_path: mmprojPath || currentSettings.llama_mmproj_path,
+        llama_port: llamaPort || currentSettings.llama_port,
       });
-
-      if (selectedProvider !== 'ollama' && selectedProvider !== 'local-react' && selectedProvider !== 'local-vosk') {
-        // The privacy policy must be loaded before it can be written: the
-        // store refuses to overwrite unread permissions with defaults.
-        if (!policyLoaded) {
-          await fetchPolicy();
-        }
-        await updatePolicy({ local_only_mode: false, allow_cloud_egress: true });
-      }
       return true;
     } catch (err) {
       console.warn('Failed to save wizard settings:', err);
@@ -425,98 +372,81 @@ export const OnboardingWizard: React.FC = () => {
                 ))}
               </div>
 
-              {/* API Key & Model Configuration for Selected Provider */}
-              {selectedProvider !== 'local-react' && selectedProvider !== 'local-vosk' && (
-                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-3 pt-3">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-gray-200 flex items-center gap-1.5">
-                      <Key className="w-3.5 h-3.5 text-violet-400" />
-                      <span>Configure {selectedProvider.toUpperCase()} Credentials</span>
-                    </span>
-                    <span className="text-[10px] text-gray-400">Stored locally</span>
+              {/* Local Holo3.1-4B GGUF Paths */}
+              <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-3 pt-3">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-semibold text-gray-200 flex items-center gap-1.5">
+                    <Cpu className="w-3.5 h-3.5 text-violet-400" />
+                    <span>Holo3.1-4B Q8_0 Local Paths (127.0.0.1:{llamaPort})</span>
+                  </span>
+                  <span className="text-[10px] text-emerald-400">100% Local</span>
+                </div>
+
+                <div className="grid grid-cols-1 gap-2.5">
+                  <div>
+                    <label className="text-[10px] text-gray-400 block mb-1">Holo3.1-4B Q8_0 GGUF Path</label>
+                    <input
+                      type="text"
+                      value={modelPath}
+                      onChange={(e) => {
+                        dirtyRef.current.modelPath = true;
+                        setModelPath(e.target.value);
+                        invalidateTest();
+                      }}
+                      placeholder="C:\Models\Holo3.1-4B-Q8_0.gguf"
+                      className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
+                    />
                   </div>
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="text-[10px] text-gray-400 block mb-1">Model Name</label>
-                      <input
-                        type="text"
-                        value={modelName}
-                        onChange={(e) => {
-                          dirtyRef.current.model = true;
-                          setModelName(e.target.value);
-                          invalidateTest();
-                        }}
-                        placeholder="e.g. grok-2 or llama-3.3-70b"
-                        className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] text-gray-400 block mb-1">API Key</label>
-                      <input
-                        type="password"
-                        value={apiKey}
-                        onChange={(e) => {
-                          dirtyRef.current.apiKey = true;
-                          setApiKey(e.target.value);
-                          invalidateTest();
-                        }}
-                        placeholder="Paste API key here..."
-                        className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
-                      />
-                    </div>
+                  <div>
+                    <label className="text-[10px] text-gray-400 block mb-1">mmproj Vision File Path</label>
+                    <input
+                      type="text"
+                      value={mmprojPath}
+                      onChange={(e) => {
+                        dirtyRef.current.mmprojPath = true;
+                        setMmprojPath(e.target.value);
+                        invalidateTest();
+                      }}
+                      placeholder="C:\Models\mmproj-Holo3.1-4B-F16.gguf"
+                      className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
+                    />
                   </div>
+                </div>
 
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
-                      type="button"
-                      disabled={testingKey || !apiKey.trim()}
-                      onClick={() => void handleTestKey()}
-                      className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#222438] hover:bg-violet-600/30 text-gray-300 text-xs font-medium border border-[#343752] transition-colors disabled:opacity-40 cursor-pointer"
-                    >
-                      {testingKey ? (
-                        <>
-                          <Loader2 className="w-3 h-3 animate-spin text-violet-400" />
-                          <span>Testing...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Sparkles className="w-3 h-3 text-violet-400" />
-                          <span>Test API Key</span>
-                        </>
-                      )}
-                    </button>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    disabled={testingKey}
+                    onClick={() => void handleTestLocalServer()}
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#222438] hover:bg-violet-600/30 text-gray-300 text-xs font-medium border border-[#343752] transition-colors disabled:opacity-40 cursor-pointer"
+                  >
+                    {testingKey ? (
+                      <>
+                        <Loader2 className="w-3 h-3 animate-spin text-violet-400" />
+                        <span>Testing...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Sparkles className="w-3 h-3 text-violet-400" />
+                        <span>Test Local Server</span>
+                      </>
+                    )}
+                  </button>
 
-                    {testResult && (
-                      <span
-                        className={`text-[11px] font-medium flex items-center gap-1 px-2 py-0.5 rounded-md ${
-                          testResult.success
-                            ? 'text-emerald-300 bg-emerald-500/10'
-                            : 'text-rose-300 bg-rose-500/10'
+                  {testResult && (
+                    <span
+                      className={`text-[11px] font-medium flex items-center gap-1 px-2 py-0.5 rounded-md ${
+                        testResult.success
+                          ? 'text-emerald-300 bg-emerald-500/10'
+                          : 'text-rose-300 bg-rose-500/10'
                         }`}
                       >
                         {testResult.success ? <Check className="w-3 h-3" /> : <AlertCircle className="w-3 h-3" />}
                         <span className="truncate max-w-xs">{testResult.message}</span>
                       </span>
-                    )}
-                  </div>
+                  )}
                 </div>
-              )}
-
-              {/* Egress notice: finishing setup turns off Strict Local-Only
-                  Mode for cloud providers. Never flip that policy silently —
-                  the user is told exactly what leaves the machine. */}
-              {selectedProvider !== 'local-react' && selectedProvider !== 'local-vosk' && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 flex items-start gap-2">
-                  <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                  <span>
-                    Cloud provider selected: finishing setup enables cloud egress and turns off Strict
-                    Local-Only Mode so {selectedProvider.toUpperCase()} can answer your requests. The
-                    local providers keep everything on this machine. Change it any time in
-                    Settings → Privacy.
-                  </span>
-                </div>
-              )}
+              </div>
             </div>
           )}
 

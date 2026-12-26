@@ -139,29 +139,28 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       // Shape mirrors Rust `AppSettings` (every field with a serde default
       // is present, including the DTO-only `has_api_key` flag).
       return {
-        provider: 'groq',
-        model: 'llama-3.3-70b-versatile',
-        script_model: '',
-        vision_model: '',
-        research_model: '',
-        fast_model: '',
-        transcription_model: 'whisper-large-v3',
-        tts_model: '',
-        embedding_model: '',
-        has_api_key: false,
-        api_key: '',
-        base_url: 'https://api.groq.com/openai/v1',
-        providers: {},
+        llama_binary_path: 'llama-server',
+        llama_model_path: '',
+        llama_mmproj_path: '',
+        llama_port: 8080,
+        llama_ctx_size: 8192,
+        llama_gpu_layers: 99,
+        model: 'Holo3.1-4B',
+        base_url: 'http://127.0.0.1:8080/v1',
         persona: '',
         auto_start: false,
         voice_language: 'en-us',
         hotkey: 'Ctrl+Shift+D',
         voice_hotkey: 'Ctrl+Shift+V',
-        laya_enabled: true,
-        laya_endpoint: 'http://127.0.0.1:8000/api/decide',
-        laya_confidence_threshold: 0.8,
+        wake_word_enabled: true,
+        wake_word_muted: false,
+        wake_word_mute_hotkey: 'Ctrl+Shift+M',
         max_autonomous_tier: 'tier2',
         require_plan_approval: false,
+        telegram_bot_token: '',
+        has_telegram_token: false,
+        telegram_chat_id: '',
+        mcp_servers: [],
       } as unknown as T;
 
     case 'save_app_settings':
@@ -620,14 +619,11 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     }
 
     case 'tts_status':
-      return { piper_available: false, piper_path: null, piper_voices: [], sapi_available: true, edge_available: true } as unknown as T;
+      return { piper_available: false, piper_path: null, piper_voices: [], sapi_available: true } as unknown as T;
 
     case 'speak_native_tts':
     case 'stop_native_tts':
       return undefined as unknown as T;
-
-    case 'test_laya_connection':
-      return 'Laya Decision Engine operational (Browser Mock)' as unknown as T;
 
     case 'list_native_voices':
       return [

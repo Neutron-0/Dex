@@ -1,6 +1,6 @@
 //! AsrEngine Abstraction & Capabilities Contract
 //!
-//! Defines the pluggable trait contract for acoustic speech-to-text engines (Whisper, Vosk).
+//! Defines the pluggable trait contract for offline speech-to-text (Vosk).
 
 use serde::{Deserialize, Serialize};
 use std::time::Duration;
@@ -31,7 +31,7 @@ pub struct Transcript {
 }
 
 pub trait AsrEngine: Send + Sync {
-    /// Engine identifier (e.g. "whisper", "vosk")
+    /// Engine identifier (e.g. "vosk")
     fn name(&self) -> &'static str;
 
     /// Engine capability declarations
@@ -49,9 +49,5 @@ pub trait AsrEngine: Send + Sync {
 
 pub mod vosk;
 pub mod benchmark;
-pub mod cloud_whisper;
-pub mod multi;
 
-pub use multi::MultiAsrEngine;
-#[cfg(feature = "whisper")]
-pub mod whisper;
+pub use vosk::VoskEngine;

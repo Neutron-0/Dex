@@ -1,13 +1,9 @@
-//! ChatGPT & AntiGravity Collaboration Architecture
+//! Local CLI Development-Agent Handoff Architecture
 //!
-//! Provides modular, privacy-gated adapters for:
-//! 1. `ReasoningAdapter` (`OpenAiCompatibleReasoningAdapter`) — collaborative idea/design refinement
-//! 2. `DevelopmentAgentAdapter` (`AntiGravityHandoffAdapter`) — structured engineering handoffs
-//!    with independent `git diff` and test-execution verification.
+//! Provides structured engineering handoffs with independent `git diff`
+//! and test-execution verification.
 
 use crate::computer_use::AutonomyTier;
-use crate::engine::llm::LlmClient;
-use crate::privacy::PrivacyGate;
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -97,16 +93,6 @@ pub struct HandoffVerificationResult {
 }
 
 #[async_trait]
-pub trait ReasoningAdapter: Send + Sync {
-    async fn refine_idea(
-        &self,
-        topic: &str,
-        project_context: &str,
-        constraints: &[String],
-    ) -> Result<ReasoningProposal, String>;
-}
-
-#[async_trait]
 pub trait DevelopmentAgentAdapter: Send + Sync {
     fn is_cli_available(&self) -> bool;
     async fn dispatch_handoff(&self, handoff: &EngineeringHandoff) -> Result<HandoffDispatchResult, String>;
@@ -115,60 +101,6 @@ pub trait DevelopmentAgentAdapter: Send + Sync {
         repo_path: &Path,
         verify_cmd: Option<&str>,
     ) -> Result<HandoffVerificationResult, String>;
-}
-
-/// OpenAI-compatible collaborative reasoning adapter (uses configured `LlmClient` + `PrivacyGate`).
-pub struct OpenAiCompatibleReasoningAdapter {
-    client: LlmClient,
-}
-
-impl OpenAiCompatibleReasoningAdapter {
-    pub fn from_settings() -> Self {
-        Self {
-            client: LlmClient::from_settings(),
-        }
-    }
-
-    pub fn new(client: LlmClient) -> Self {
-        Self { client }
-    }
-}
-
-#[async_trait]
-impl ReasoningAdapter for OpenAiCompatibleReasoningAdapter {
-    async fn refine_idea(
-        &self,
-        topic: &str,
-        project_context: &str,
-        constraints: &[String],
-    ) -> Result<ReasoningProposal, String> {
-        let gate = PrivacyGate::shared();
-        if !self.client.can_dispatch(gate) {
-            return Err(
-                "Collaborative reasoning blocked: configure an LLM provider or disable Local-Only Mode in Settings."
-                    .to_string(),
-            );
-        }
-
-        let safe_context = gate.sanitize_text(project_context);
-        let system_prompt = "You are a Principal Software Architect collaborating with Dex. \
-             Analyze the user's objective, preserve all stated constraints, and propose a concise, \
-             actionable engineering design.";
-        let user_prompt = format!(
-            "Topic: {}\nConstraints: {}\nProject Context:\n{}",
-            topic,
-            constraints.join("; "),
-            safe_context
-        );
-
-        let raw = self.client.complete_chat(system_prompt, &user_prompt).await?;
-        Ok(ReasoningProposal {
-            summary: topic.to_string(),
-            recommended_approach: raw.clone(),
-            preserved_constraints: constraints.to_vec(),
-            raw_response: raw,
-        })
-    }
 }
 
 /// AntiGravity development-agent handoff adapter.

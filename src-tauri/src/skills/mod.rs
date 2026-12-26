@@ -175,9 +175,8 @@ impl SkillManager {
             }
         }
 
-        // Initialize presets on first run
+        // Initialize Windows presets on first run
         self.initialize_presets();
-        self.ingest_catalog_skills();
     }
 
     /// Keep only skills whose script is actually on disk. A catalog entry

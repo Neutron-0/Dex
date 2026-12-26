@@ -1,6 +1,5 @@
-use dex_lib::engine::llm::{LlmClient, TaskIntensity};
 use dex_lib::skills::SkillManager;
-use dex_lib::voice::asr::MultiAsrEngine;
+use dex_lib::voice::asr::VoskEngine;
 use dex_lib::voice::AsrEngine;
 use std::path::PathBuf;
 
@@ -59,41 +58,12 @@ fn test_skills_custom_learning_and_persistence() {
 }
 
 #[test]
-fn test_dynamic_dual_model_switching_on_groq() {
-    let client = LlmClient::new(
-        "groq".to_string(),
-        "".to_string(),
-        "gsk_test_mock_key".to_string(),
-        "".to_string(),
-    );
-
-    let light_model = client.resolve_model_for_intensity(TaskIntensity::Light);
-    assert_eq!(light_model, "llama-3.3-70b-versatile", "Light tasks must default to real Groq model llama-3.3-70b-versatile");
-
-    let heavy_model = client.resolve_model_for_intensity(TaskIntensity::Heavy);
-    assert_eq!(heavy_model, "llama-3.3-70b-versatile", "Heavy tasks must dynamically switch to 70B");
-}
-
-#[test]
-fn test_groq_whisper_disabled_enforcement() {
-    let asr = MultiAsrEngine::new(PathBuf::from("non_existent_path"));
+fn test_offline_vosk_asr_missing_model_does_not_call_cloud() {
+    let asr = VoskEngine::new(PathBuf::from("non_existent_path"));
     let dummy_audio = vec![0.0f32; 16000];
     let opts = dex_lib::voice::asr::AsrOptions::default();
 
     let res = asr.transcribe(&dummy_audio, &opts);
-    if asr.is_offline_ready() {
-        // Real Vosk model is present on disk: transcribes 100% offline with zero cloud APIs!
-        assert!(res.is_ok(), "Local Vosk model should succeed offline");
-        // Composite engine label (per-utterance selection is cloud-first,
-        // Vosk fallback — naming it after one engine misreported events).
-        assert_eq!(asr.name(), "multi_asr");
-    } else {
-        // No offline model: must NOT call Groq Whisper, but return free Web Speech / Vosk guidance
-        assert!(res.is_err());
-        let err_msg = res.unwrap_err();
-        assert!(
-            err_msg.contains("Web Speech") || err_msg.contains("Vosk"),
-            "Error message should steer user to zero-cost Web Speech or offline Vosk: {err_msg}"
-        );
-    }
+    assert!(res.is_err(), "Missing offline Vosk model must fail locally without cloud fallback");
+    assert_eq!(asr.name(), "vosk");
 }

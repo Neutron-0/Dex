@@ -1,250 +1,163 @@
-//! App settings and configuration persistence
+//! App settings and configuration persistence (local-first Holo3.1-4B + Jarvis).
 
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
-pub struct ProviderConfig {
+pub struct McpServerConfig {
+    pub name: String,
+    pub command: String,
     #[serde(default)]
-    pub api_key: String,
+    pub args: Vec<String>,
     #[serde(default)]
-    pub base_url: String,
-    #[serde(default)]
-    pub default_model: String,
-    #[serde(default)]
-    pub script_model: String,
-    #[serde(default)]
-    pub vision_model: String,
-    #[serde(default)]
-    pub research_model: String,
-    /// Low-latency conversational model ("fast responses" role).
-    #[serde(default)]
-    pub fast_model: String,
-    /// Speech-to-text model (e.g. a Whisper model discovered from the provider catalogue).
-    #[serde(default)]
-    pub transcription_model: String,
-    /// Cloud text-to-speech model, when the provider offers one. Local TTS is configured separately.
-    #[serde(default)]
-    pub tts_model: String,
-    /// Embedding model, when the provider offers one.
-    #[serde(default)]
-    pub embedding_model: String,
-    /// DTO-only flag: true when a key is stored. The real key is never
-    /// serialized to the frontend (see commands::settings::get_app_settings).
-    #[serde(default)]
-    pub has_api_key: bool,
+    pub enabled: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
-    pub provider: String,
+    /// Local llama-server binary path (auto-detected if `"llama-server"`).
+    #[serde(default = "default_llama_binary_path")]
+    pub llama_binary_path: String,
+    /// Path to Holo3.1-4B Q8_0 GGUF model file.
+    #[serde(default)]
+    pub llama_model_path: String,
+    /// Path to Holo3.1-4B mmproj vision projector GGUF file.
+    #[serde(default)]
+    pub llama_mmproj_path: String,
+    /// Loopback port for local llama-server (`127.0.0.1:<port>`).
+    #[serde(default = "default_llama_port")]
+    pub llama_port: u16,
+    /// Context window size for llama-server.
+    #[serde(default = "default_llama_ctx_size")]
+    pub llama_ctx_size: u32,
+    /// GPU layers to offload (`-ngl`, default 99 for Vulkan AMD RX 6800 16GB).
+    #[serde(default = "default_llama_gpu_layers")]
+    pub llama_gpu_layers: i32,
+    /// Logical model identifier sent to llama-server.
+    #[serde(default = "default_model_name")]
     pub model: String,
-    #[serde(default)]
-    pub script_model: String,
-    #[serde(default)]
-    pub vision_model: String,
-    #[serde(default)]
-    pub research_model: String,
-    /// Low-latency conversational model ("fast responses" role).
-    #[serde(default)]
-    pub fast_model: String,
-    /// Speech-to-text model assignment (discovered from provider catalogue).
-    #[serde(default)]
-    pub transcription_model: String,
-    /// Cloud TTS model assignment (local TTS engine is configured in voice settings).
-    #[serde(default)]
-    pub tts_model: String,
-    /// Embedding model assignment.
-    #[serde(default)]
-    pub embedding_model: String,
-    /// DTO-only flag: true when a key is stored (never the key itself).
-    #[serde(default)]
-    pub has_api_key: bool,
-    pub api_key: String,
+    /// Computed loopback OpenAI-compatible base URL (`http://127.0.0.1:<port>/v1`).
+    #[serde(default = "default_base_url")]
     pub base_url: String,
     #[serde(default)]
-    pub providers: HashMap<String, ProviderConfig>,
     pub persona: String,
+    #[serde(default)]
     pub auto_start: bool,
+    #[serde(default = "default_voice_language")]
     pub voice_language: String,
+    #[serde(default = "default_hotkey")]
     pub hotkey: String,
+    #[serde(default = "default_voice_hotkey")]
     pub voice_hotkey: String,
-    #[serde(default = "default_laya_enabled")]
-    pub laya_enabled: bool,
-    #[serde(default = "default_laya_endpoint")]
-    pub laya_endpoint: String,
-    #[serde(default = "default_laya_threshold")]
-    pub laya_confidence_threshold: f32,
-    /// Maximum autonomy tier allowed to run without approval ("tier0" |
-    /// "tier1" | "tier2"). Tier 3/4 always require approval/blocking.
+    /// Offline wake word ("Hey Dex") enabled state.
+    #[serde(default = "default_true")]
+    pub wake_word_enabled: bool,
+    /// Mute wake word / mic listening.
+    #[serde(default)]
+    pub wake_word_muted: bool,
+    /// Global hotkey to toggle wake word mute.
+    #[serde(default = "default_wake_word_mute_hotkey")]
+    pub wake_word_mute_hotkey: String,
+    /// Maximum autonomy tier allowed to run without approval ("tier0" | "tier1" | "tier2").
     #[serde(default = "default_max_autonomous_tier")]
     pub max_autonomous_tier: String,
-    /// Plan-approval gate: park before the first planned step until the
-    /// user approves the whole plan. Default off (per-step approvals and
-    /// dry-run previews already exist).
+    /// Plan-approval gate: park before the first planned step until approved.
     #[serde(default)]
     pub require_plan_approval: bool,
+    /// Telegram Bot Token for remote Tier-3 approvals (DPAPI-encrypted at rest, masked in DTO).
+    #[serde(default)]
+    pub telegram_bot_token: String,
+    /// DTO-only flag: true when a Telegram bot token is stored.
+    #[serde(default)]
+    pub has_telegram_token: bool,
+    /// Locked Telegram chat ID allowed to approve/reject risky actions.
+    #[serde(default)]
+    pub telegram_chat_id: String,
+    /// Configured local stdio MCP servers.
+    #[serde(default)]
+    pub mcp_servers: Vec<McpServerConfig>,
+}
+
+fn default_llama_binary_path() -> String {
+    "llama-server".to_string()
+}
+
+fn default_llama_port() -> u16 {
+    8080
+}
+
+fn default_llama_ctx_size() -> u32 {
+    8192
+}
+
+fn default_llama_gpu_layers() -> i32 {
+    99
+}
+
+fn default_model_name() -> String {
+    "Holo3.1-4B".to_string()
+}
+
+fn default_base_url() -> String {
+    "http://127.0.0.1:8080/v1".to_string()
+}
+
+fn default_voice_language() -> String {
+    "en-us".to_string()
+}
+
+fn default_hotkey() -> String {
+    "Ctrl+Shift+D".to_string()
+}
+
+fn default_voice_hotkey() -> String {
+    "Ctrl+Shift+V".to_string()
+}
+
+fn default_wake_word_mute_hotkey() -> String {
+    "Ctrl+Shift+M".to_string()
+}
+
+fn default_true() -> bool {
+    true
 }
 
 fn default_max_autonomous_tier() -> String {
     "tier2".to_string()
 }
 
-fn default_laya_enabled() -> bool {
-    true
-}
-
-fn default_laya_endpoint() -> String {
-    "http://127.0.0.1:8000/api/decide".to_string()
-}
-
-fn default_laya_threshold() -> f32 {
-    0.80
-}
-
 impl Default for AppSettings {
     fn default() -> Self {
-        let mut providers = HashMap::new();
-        providers.insert(
-            "groq".to_string(),
-            ProviderConfig {
-                api_key: String::new(),
-                base_url: "https://api.groq.com/openai/v1".to_string(),
-                default_model: "llama-3.3-70b-versatile".to_string(),
-                script_model: "llama-3.3-70b-versatile".to_string(),
-                vision_model: "llama-3.2-11b-vision-preview".to_string(),
-                research_model: "llama-3.3-70b-versatile".to_string(),
-                fast_model: String::new(),
-                transcription_model: String::new(),
-                tts_model: String::new(),
-                embedding_model: String::new(),
-                has_api_key: false,
-            },
-        );
-        providers.insert(
-            "openrouter".to_string(),
-            ProviderConfig {
-                api_key: String::new(),
-                base_url: "https://openrouter.ai/api/v1".to_string(),
-                default_model: "meta-llama/llama-3.3-70b-instruct".to_string(),
-                script_model: "anthropic/claude-3.5-sonnet".to_string(),
-                vision_model: "google/gemini-2.0-flash-exp:free".to_string(),
-                research_model: "deepseek/deepseek-r1".to_string(),
-                fast_model: String::new(),
-                transcription_model: String::new(),
-                tts_model: String::new(),
-                embedding_model: String::new(),
-                has_api_key: false,
-            },
-        );
-        providers.insert(
-            "nvidia".to_string(),
-            ProviderConfig {
-                api_key: String::new(),
-                base_url: "https://integrate.api.nvidia.com/v1".to_string(),
-                default_model: "meta/llama-3.3-70b-instruct".to_string(),
-                script_model: "meta/llama-3.3-70b-instruct".to_string(),
-                vision_model: "nvidia/neva-22b".to_string(),
-                research_model: "deepseek-ai/deepseek-r1".to_string(),
-                fast_model: String::new(),
-                transcription_model: String::new(),
-                tts_model: String::new(),
-                embedding_model: String::new(),
-                has_api_key: false,
-            },
-        );
-        providers.insert(
-            "grok".to_string(),
-            ProviderConfig {
-                api_key: String::new(),
-                base_url: "https://api.x.ai/v1".to_string(),
-                default_model: "grok-2".to_string(),
-                script_model: "grok-2".to_string(),
-                vision_model: "grok-2-vision-1212".to_string(),
-                research_model: "grok-2".to_string(),
-                fast_model: String::new(),
-                transcription_model: String::new(),
-                tts_model: String::new(),
-                embedding_model: String::new(),
-                has_api_key: false,
-            },
-        );
-        providers.insert(
-            "gemini".to_string(),
-            ProviderConfig {
-                api_key: String::new(),
-                base_url: "https://generativelanguage.googleapis.com/v1beta/openai".to_string(),
-                default_model: "gemini-2.0-flash".to_string(),
-                script_model: "gemini-2.0-flash-thinking-exp".to_string(),
-                vision_model: "gemini-2.0-flash".to_string(),
-                research_model: "gemini-2.0-pro-exp-02-05".to_string(),
-                fast_model: String::new(),
-                transcription_model: String::new(),
-                tts_model: String::new(),
-                embedding_model: String::new(),
-                has_api_key: false,
-            },
-        );
-        providers.insert(
-            "deepseek".to_string(),
-            ProviderConfig {
-                api_key: String::new(),
-                base_url: "https://api.deepseek.com/v1".to_string(),
-                default_model: "deepseek-chat".to_string(),
-                script_model: "deepseek-reasoner".to_string(),
-                vision_model: "deepseek-chat".to_string(),
-                research_model: "deepseek-reasoner".to_string(),
-                fast_model: String::new(),
-                transcription_model: String::new(),
-                tts_model: String::new(),
-                embedding_model: String::new(),
-                has_api_key: false,
-            },
-        );
-
         Self {
-            provider: "groq".to_string(),
-            model: "llama-3.3-70b-versatile".to_string(),
-            script_model: "llama-3.3-70b-versatile".to_string(),
-            vision_model: "llama-3.2-11b-vision-preview".to_string(),
-            research_model: "llama-3.3-70b-versatile".to_string(),
-            fast_model: String::new(),
-            transcription_model: String::new(),
-            tts_model: String::new(),
-            embedding_model: String::new(),
-            has_api_key: false,
-            api_key: String::new(),
-            base_url: "https://api.groq.com/openai/v1".to_string(),
-            providers,
+            llama_binary_path: default_llama_binary_path(),
+            llama_model_path: String::new(),
+            llama_mmproj_path: String::new(),
+            llama_port: default_llama_port(),
+            llama_ctx_size: default_llama_ctx_size(),
+            llama_gpu_layers: default_llama_gpu_layers(),
+            model: default_model_name(),
+            base_url: default_base_url(),
             persona: String::new(),
             auto_start: false,
-            voice_language: "en-us".to_string(),
-            hotkey: "Ctrl+Shift+D".to_string(),
-            voice_hotkey: "Ctrl+Shift+V".to_string(),
-            laya_enabled: true,
-            laya_endpoint: default_laya_endpoint(),
-            laya_confidence_threshold: default_laya_threshold(),
+            voice_language: default_voice_language(),
+            hotkey: default_hotkey(),
+            voice_hotkey: default_voice_hotkey(),
+            wake_word_enabled: true,
+            wake_word_muted: false,
+            wake_word_mute_hotkey: default_wake_word_mute_hotkey(),
             max_autonomous_tier: default_max_autonomous_tier(),
             require_plan_approval: false,
+            telegram_bot_token: String::new(),
+            has_telegram_token: false,
+            telegram_chat_id: String::new(),
+            mcp_servers: Vec::new(),
         }
     }
 }
 
-/// Adopt `GROQ_API_KEY` only when the active provider is Groq. A Groq key is
-/// scoped to api.groq.com; sending it to any other provider's endpoint is a
-/// guaranteed 401 and, worse, leaks the credential to a third party.
-fn apply_groq_env_key(settings: &mut AppSettings, env_key: Option<String>) {
-    if !settings.api_key.trim().is_empty() {
-        return;
-    }
-    if !settings.provider.eq_ignore_ascii_case("groq") {
-        return;
-    }
-    if let Some(key) = env_key {
-        let trimmed = key.trim();
-        if !trimmed.is_empty() {
-            settings.api_key = trimmed.to_string();
-        }
+impl AppSettings {
+    pub fn effective_base_url(&self) -> String {
+        let port = if self.llama_port == 0 { 8080 } else { self.llama_port };
+        format!("http://127.0.0.1:{port}/v1")
     }
 }
 
@@ -261,18 +174,14 @@ pub fn invalidate_settings_cache() {
 }
 
 pub fn load_settings() -> AppSettings {
-    if std::env::var_os("GROQ_API_KEY").is_none() {
-        if let Ok(guard) = settings_cache().read() {
-            if let Some(cached) = guard.as_ref() {
-                return cached.clone();
-            }
+    if let Ok(guard) = settings_cache().read() {
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
         }
     }
     let settings = load_settings_uncached();
-    if std::env::var_os("GROQ_API_KEY").is_none() {
-        if let Ok(mut guard) = settings_cache().write() {
-            *guard = Some(settings.clone());
-        }
+    if let Ok(mut guard) = settings_cache().write() {
+        *guard = Some(settings.clone());
     }
     settings
 }
@@ -280,11 +189,8 @@ pub fn load_settings() -> AppSettings {
 fn load_settings_uncached() -> AppSettings {
     let mut settings = if let Some(db) = crate::storage::Database::shared() {
         if let Some(json) = db.get_kv("app_settings") {
-            if let Ok(s) = serde_json::from_str::<AppSettings>(&json) {
-                s
-            } else {
-                confy::load("dex-pet", "config").unwrap_or_default()
-            }
+            serde_json::from_str::<AppSettings>(&json)
+                .unwrap_or_else(|_| confy::load("dex-pet", "config").unwrap_or_default())
         } else {
             confy::load("dex-pet", "config").unwrap_or_default()
         }
@@ -292,50 +198,25 @@ fn load_settings_uncached() -> AppSettings {
         confy::load("dex-pet", "config").unwrap_or_default()
     };
 
-    // Keys are encrypted at rest (DPAPI); restore plaintext in memory only.
-    map_api_keys(&mut settings, decrypt_api_key);
-
-    apply_groq_env_key(&mut settings, std::env::var("GROQ_API_KEY").ok());
-
-    // Auto-migrate broken, invalid or deprecated default model slugs
-    migrate_groq_key_stored_under_xai(&mut settings);
-    if settings.model == "groq/compound-mini" || settings.model == "compound-mini" {
-        settings.model = "llama-3.3-70b-versatile".to_string();
+    // Always normalize to loopback llama-server + Holo3.1-4B.
+    if settings.llama_port == 0 {
+        settings.llama_port = default_llama_port();
     }
-    if settings.model == "openrouter/auto" || settings.model == "auto" {
-        settings.model = "meta-llama/llama-3.3-70b-instruct".to_string();
+    if settings.llama_ctx_size == 0 {
+        settings.llama_ctx_size = default_llama_ctx_size();
     }
-    if settings.provider.to_lowercase() == "groq" {
-        if let Some(stripped) = settings.model.strip_prefix("groq/") {
-            settings.model = stripped.to_string();
-        }
-        if settings.model.trim().is_empty() {
-            settings.model = "llama-3.3-70b-versatile".to_string();
-        }
-    } else if settings.provider.to_lowercase() == "gemini" {
-        if let Some(stripped) = settings.model.strip_prefix("models/") {
-            settings.model = stripped.to_string();
-        }
-        if settings.model.trim().is_empty() {
-            settings.model = "gemini-2.0-flash".to_string();
-        }
-    } else if settings.provider.to_lowercase() == "openrouter" && settings.model.trim().is_empty() {
-        settings.model = "meta-llama/llama-3.3-70b-instruct".to_string();
+    if settings.llama_binary_path.trim().is_empty() {
+        settings.llama_binary_path = default_llama_binary_path();
     }
-
-    // NOTE: script_model is intentionally NOT force-filled here. It used to
-    // be defaulted to Groq's slug for every provider, which shadowed the
-    // provider-aware Heavy defaults in llm.rs for non-Groq providers
-    // (DeepSeek/custom users got llama-3.3 sent to their endpoint -> 404).
-    // Empty means "unassigned" and llm.rs resolves provider defaults.
-
-    settings.has_api_key = !settings.api_key.trim().is_empty();
-    for cfg in settings.providers.values_mut() {
-        cfg.has_api_key = !cfg.api_key.trim().is_empty();
+    if settings.model.trim().is_empty() || settings.model.contains("llama-3.3") || settings.model.contains("gpt-") {
+        settings.model = default_model_name();
     }
+    settings.base_url = settings.effective_base_url();
 
-    // Keep the process-wide autonomy ceiling in sync with persisted settings
-    // (startup and every reload). Unknown/legacy values fall back to tier2.
+    // Decrypt stored Telegram bot token in memory only.
+    settings.telegram_bot_token = decrypt_secret(&settings.telegram_bot_token);
+    settings.has_telegram_token = !settings.telegram_bot_token.trim().is_empty();
+
     crate::computer_use::set_active_max_tier(crate::computer_use::AutonomyTier::parse_setting(
         &settings.max_autonomous_tier,
     ));
@@ -343,155 +224,116 @@ fn load_settings_uncached() -> AppSettings {
     settings
 }
 
-/// A Groq API key (`gsk_…`) stored under the xAI/Grok provider sends every
-/// request to api.x.ai, which rejects it — the classic "key never validates"
-/// state. Detect it deterministically, move the credential to the Groq
-/// provider config, and point the active provider/model at Groq-compatible
-/// values. An xAI model slug (`grok-…`) cannot run on the Groq endpoint, so
-/// it is replaced by the Groq default/script selection.
-pub fn migrate_groq_key_stored_under_xai(settings: &mut AppSettings) {
-    let provider_lower = settings.provider.to_lowercase();
-    if provider_lower != "grok" && provider_lower != "xai" {
-        return;
-    }
-    if !settings.api_key.trim().starts_with("gsk_") {
-        return;
-    }
+const DPAPI_PREFIX: &str = "dpapi:";
 
-    let groq_cfg = settings.providers.entry("groq".to_string()).or_default();
-    // The top-level key is the active field the Settings UI binds and saves;
-    // the per-provider snapshot can hold a stale duplicate (verified live:
-    // top-level key authenticated, providers.groq duplicate returned 401).
-    // During this migration the top-level Groq key therefore wins.
-    groq_cfg.api_key = settings.api_key.clone();
-    if groq_cfg.base_url.trim().is_empty() {
-        groq_cfg.base_url = "https://api.groq.com/openai/v1".to_string();
-    }
-    let groq_key = groq_cfg.api_key.clone();
-    let groq_base = groq_cfg.base_url.clone();
-    let groq_default = groq_cfg.default_model.clone();
-
-    settings.provider = "groq".to_string();
-    settings.api_key = groq_key;
-    settings.base_url = groq_base;
-
-    if settings.model.trim().to_lowercase().starts_with("grok") {
-        let trimmed = groq_default.trim();
-        let candidate = trimmed.strip_prefix("groq/").unwrap_or(trimmed).trim().to_string();
-        settings.model = if candidate.is_empty() || candidate == "compound-mini" {
-            let script_trimmed = settings.script_model.trim();
-            let script = script_trimmed.strip_prefix("groq/").unwrap_or(script_trimmed).trim().to_string();
-            if script.is_empty() {
-                "llama-3.3-70b-versatile".to_string()
-            } else {
-                script
-            }
-        } else {
-            candidate
-        };
-    }
-}
-
-/// Prefix marking a DPAPI-encrypted API key at rest (`dpapi:v1:<base64>`).
-const DPAPI_PREFIX: &str = "dpapi:v1:";
-const DPAPI_ENTROPY: &[u8] = b"DexAppSettingsV1";
-
+#[cfg(windows)]
 fn dpapi_protect(plain: &[u8]) -> Option<Vec<u8>> {
     use windows::Win32::Foundation::LocalFree;
     use windows::Win32::Security::Cryptography::{
         CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
-    let mut entropy = DPAPI_ENTROPY.to_vec();
-    let in_blob = CRYPT_INTEGER_BLOB {
-        cbData: plain.len() as u32,
+
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(plain.len()).ok()?,
         pbData: plain.as_ptr() as *mut u8,
     };
-    let entropy_blob = CRYPT_INTEGER_BLOB {
-        cbData: entropy.len() as u32,
-        pbData: entropy.as_mut_ptr(),
-    };
-    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    let mut output = CRYPT_INTEGER_BLOB::default();
     let ok = unsafe {
         CryptProtectData(
-            &in_blob,
-            windows::core::PCWSTR::null(),
-            Some(&entropy_blob),
+            &input,
+            None,
+            None,
             None,
             None,
             CRYPTPROTECT_UI_FORBIDDEN,
-            &mut out_blob,
+            &mut output,
         )
     };
-    if ok.is_err() || out_blob.pbData.is_null() {
+    if ok.is_err() || output.pbData.is_null() {
         return None;
     }
-    let bytes = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    let slice = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
+    let out = slice.to_vec();
     unsafe {
-        let _ = LocalFree(windows::Win32::Foundation::HLOCAL(out_blob.pbData as *mut core::ffi::c_void));
+        let _ = LocalFree(windows::Win32::Foundation::HLOCAL(
+            output.pbData as *mut _,
+        ));
     }
-    Some(bytes)
+    Some(out)
 }
 
-fn dpapi_unprotect(blob: &[u8]) -> Option<Vec<u8>> {
+#[cfg(not(windows))]
+fn dpapi_protect(_plain: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
+#[cfg(windows)]
+fn dpapi_unprotect(cipher: &[u8]) -> Option<Vec<u8>> {
     use windows::Win32::Foundation::LocalFree;
     use windows::Win32::Security::Cryptography::{
         CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
     };
-    let mut entropy = DPAPI_ENTROPY.to_vec();
-    let in_blob = CRYPT_INTEGER_BLOB {
-        cbData: blob.len() as u32,
-        pbData: blob.as_ptr() as *mut u8,
+
+    let input = CRYPT_INTEGER_BLOB {
+        cbData: u32::try_from(cipher.len()).ok()?,
+        pbData: cipher.as_ptr() as *mut u8,
     };
-    let entropy_blob = CRYPT_INTEGER_BLOB {
-        cbData: entropy.len() as u32,
-        pbData: entropy.as_mut_ptr(),
-    };
-    let mut out_blob = CRYPT_INTEGER_BLOB::default();
+    let mut output = CRYPT_INTEGER_BLOB::default();
     let ok = unsafe {
         CryptUnprotectData(
-            &in_blob,
+            &input,
             None,
-            Some(&entropy_blob),
+            None,
             None,
             None,
             CRYPTPROTECT_UI_FORBIDDEN,
-            &mut out_blob,
+            &mut output,
         )
     };
-    if ok.is_err() || out_blob.pbData.is_null() {
+    if ok.is_err() || output.pbData.is_null() {
         return None;
     }
-    let bytes = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    let slice = unsafe { std::slice::from_raw_parts(output.pbData, output.cbData as usize) };
+    let out = slice.to_vec();
     unsafe {
-        let _ = LocalFree(windows::Win32::Foundation::HLOCAL(out_blob.pbData as *mut core::ffi::c_void));
+        let _ = LocalFree(windows::Win32::Foundation::HLOCAL(
+            output.pbData as *mut _,
+        ));
     }
-    Some(bytes)
+    Some(out)
 }
 
-/// Encrypt an API key for storage. Empty values stay empty. Encryption
-/// failure fails closed: the key is dropped (user re-enters it) rather
-/// than silently persisted as plaintext.
-pub fn encrypt_api_key(key: &str) -> String {
+#[cfg(not(windows))]
+fn dpapi_unprotect(_cipher: &[u8]) -> Option<Vec<u8>> {
+    None
+}
+
+fn encrypt_secret(plain: &str) -> String {
     use base64::Engine;
-    if key.is_empty() || key.starts_with(DPAPI_PREFIX) {
-        return key.to_string();
+    let trimmed = plain.trim();
+    if trimmed.is_empty() {
+        return String::new();
     }
-    match dpapi_protect(key.as_bytes()) {
-        Some(blob) => format!("{}{}", DPAPI_PREFIX, base64::engine::general_purpose::STANDARD.encode(blob)),
-        None => {
-            log::error!(target: "settings", "DPAPI encryption failed; refusing to store API key in plaintext (key dropped)");
-            String::new()
-        }
+    if trimmed.starts_with(DPAPI_PREFIX) {
+        return trimmed.to_string();
+    }
+    match dpapi_protect(trimmed.as_bytes()) {
+        Some(blob) => format!(
+            "{DPAPI_PREFIX}{}",
+            base64::engine::general_purpose::STANDARD.encode(blob)
+        ),
+        None => String::new(),
     }
 }
 
-/// Decrypt an API key read from storage. Legacy plaintext (no prefix) is
-/// returned as-is; an undecryptable DPAPI blob yields empty (surfacing as
-/// "not configured") instead of leaking ciphertext as a usable key.
-pub fn decrypt_api_key(stored: &str) -> String {
+fn decrypt_secret(stored: &str) -> String {
     use base64::Engine;
-    let Some(encoded) = stored.strip_prefix(DPAPI_PREFIX) else {
-        return stored.to_string();
+    let trimmed = stored.trim();
+    if trimmed.is_empty() {
+        return String::new();
+    }
+    let Some(encoded) = trimmed.strip_prefix(DPAPI_PREFIX) else {
+        return trimmed.to_string();
     };
     let Ok(blob) = base64::engine::general_purpose::STANDARD.decode(encoded) else {
         return String::new();
@@ -502,112 +344,24 @@ pub fn decrypt_api_key(stored: &str) -> String {
     }
 }
 
-fn map_api_keys(settings: &mut AppSettings, f: fn(&str) -> String) {
-    settings.api_key = f(&settings.api_key);
-    for cfg in settings.providers.values_mut() {
-        cfg.api_key = f(&cfg.api_key);
-    }
-}
-
-/// Case-insensitive lookup of a provider snapshot.
-fn provider_snapshot<'a>(
-    providers: &'a HashMap<String, ProviderConfig>,
-    provider: &str,
-) -> Option<&'a ProviderConfig> {
-    providers.get(provider).or_else(|| {
-        providers
-            .iter()
-            .find(|(name, _)| name.eq_ignore_ascii_case(provider))
-            .map(|(_, cfg)| cfg)
-    })
-}
-
-/// Resolve the API key for the active provider.
-///
-/// The IPC DTO masks stored keys, so an empty `api_key` means "use the
-/// stored key" — but only for the provider it was stored under. A
-/// provider switch must never carry the previous provider's credential
-/// into the new provider's endpoint: sending a Groq key to api.x.ai
-/// leaks it to a third party and fails every request. When the provider
-/// changed, only that provider's own stored key may be adopted.
-fn resolve_active_api_key(merged: &AppSettings, existing: &AppSettings) -> String {
-    let pasted = merged.api_key.trim();
-    if !pasted.is_empty() {
-        return pasted.to_string();
-    }
-    let provider = merged.provider.trim();
-    if provider.is_empty() {
-        return String::new();
-    }
-    if let Some(cfg) = provider_snapshot(&merged.providers, provider) {
-        let key = cfg.api_key.trim();
-        if !key.is_empty() {
-            return key.to_string();
-        }
-    }
-    let provider_changed = !provider.eq_ignore_ascii_case(existing.provider.trim());
-    if provider_changed {
-        // Only the new provider's own stored key is eligible.
-        if let Some(cfg) = provider_snapshot(&existing.providers, provider) {
-            let key = cfg.api_key.trim();
-            if !key.is_empty() {
-                return key.to_string();
-            }
-        }
-        return String::new();
-    }
-    // Same provider as before: the stored top-level key still applies.
-    existing.api_key.trim().to_string()
-}
-
 pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
-    // Preserve-on-empty: the IPC DTO masks stored keys (api_key arrives
-    // empty when untouched), so an empty field means "keep the stored
-    // key", never "clear it". A user who wants to replace a key pastes a
-    // new one; there is deliberately no clear-via-empty path.
     let mut merged = settings.clone();
     let existing = load_settings();
-    for (name, cfg) in merged.providers.iter_mut() {
-        if cfg.api_key.trim().is_empty() {
-            if let Some(old) = existing.providers.get(name) {
-                if !old.api_key.trim().is_empty() {
-                    cfg.api_key = old.api_key.clone();
-                }
-            }
-        }
+
+    if merged.telegram_bot_token.trim().is_empty() {
+        merged.telegram_bot_token = existing.telegram_bot_token.clone();
     }
-    // Resolve the active key without crossing provider boundaries: the
-    // previous provider's credential must not follow a provider switch.
-    merged.api_key = resolve_active_api_key(&merged, &existing);
-    // Keep the active provider's snapshot in sync with the resolved key so
-    // switching away and back does not resurrect a stale credential.
-    let provider = merged.provider.trim().to_lowercase();
-    if !provider.is_empty() && !merged.api_key.trim().is_empty() {
-        let snapshot_key = merged
-            .providers
-            .keys()
-            .find(|name| name.eq_ignore_ascii_case(&provider))
-            .cloned()
-            .unwrap_or_else(|| provider.clone());
-        let entry = merged.providers.entry(snapshot_key).or_default();
-        entry.api_key = merged.api_key.clone();
-    }
-    merged.has_api_key = !merged.api_key.trim().is_empty();
-    for cfg in merged.providers.values_mut() {
-        cfg.has_api_key = !cfg.api_key.trim().is_empty();
+    merged.has_telegram_token = !merged.telegram_bot_token.trim().is_empty();
+    merged.base_url = merged.effective_base_url();
+    if merged.model.trim().is_empty() {
+        merged.model = default_model_name();
     }
 
-    // Capture the ceiling now, but apply it only after persistence succeeds
-    // (below): applying first meant a failed save still changed this
-    // session's autonomy while the UI reported "not saved".
     let max_tier_setting = merged.max_autonomous_tier.clone();
 
     let mut encrypted = merged;
-    map_api_keys(&mut encrypted, encrypt_api_key);
+    encrypted.telegram_bot_token = encrypt_secret(&encrypted.telegram_bot_token);
 
-    // The SQLite row is authoritative (load_settings prefers it over the
-    // confy mirror). A failed DB write that is swallowed would leave the
-    // previous settings in charge while the UI reports success.
     let mut db_error: Option<String> = None;
     if let Some(db) = crate::storage::Database::shared() {
         match serde_json::to_string(&encrypted) {
@@ -625,9 +379,6 @@ pub fn save_settings(settings: &AppSettings) -> Result<(), String> {
     }
     confy_result?;
 
-    // Apply immediately (no restart) so tightening autonomy affects the very
-    // next tool dispatch in this session — but only once the value is
-    // durably stored, so RAM never diverges from disk on a failed save.
     invalidate_settings_cache();
     crate::computer_use::set_active_max_tier(crate::computer_use::AutonomyTier::parse_setting(
         &max_tier_setting,
@@ -640,175 +391,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn groq_key_under_xai_migrates_to_groq_provider() {
-        let mut settings = AppSettings {
-            provider: "grok".to_string(),
-            model: "grok-2".to_string(),
-            script_model: "llama-3.3-70b-versatile".to_string(),
-            api_key: "gsk_testvalue".to_string(),
-            base_url: "https://api.x.ai/v1".to_string(),
-            ..Default::default()
-        };
-        if let Some(groq) = settings.providers.get_mut("groq") {
-            groq.default_model = "groq/compound-mini".to_string();
-            // Stale invalid duplicate in the per-provider snapshot: the
-            // top-level active key must win (verified live 2026-12-09).
-            groq.api_key = "gsk_staleinvalid".to_string();
-        }
-        migrate_groq_key_stored_under_xai(&mut settings);
-        assert_eq!(settings.provider, "groq");
-        assert_eq!(settings.base_url, "https://api.groq.com/openai/v1");
-        assert_eq!(settings.api_key, "gsk_testvalue");
-        assert_eq!(settings.model, "llama-3.3-70b-versatile");
-        assert_eq!(settings.providers.get("groq").unwrap().api_key, "gsk_testvalue");
+    fn default_settings_target_local_holo_llama_server() {
+        let s = AppSettings::default();
+        assert_eq!(s.model, "Holo3.1-4B");
+        assert_eq!(s.llama_port, 8080);
+        assert_eq!(s.effective_base_url(), "http://127.0.0.1:8080/v1");
+        assert!(s.wake_word_enabled);
+        assert!(!s.wake_word_muted);
     }
 
     #[test]
-    fn dpapi_key_roundtrip_and_legacy_plaintext() {
-        let plain = "gsk_testvalue123";
-        let encrypted = encrypt_api_key(plain);
-        assert!(encrypted.starts_with("dpapi:v1:"), "key must be encrypted at rest");
-        assert!(!encrypted.contains(plain));
-        assert_eq!(decrypt_api_key(&encrypted), plain);
-        // Legacy plaintext remains readable (migration path).
-        assert_eq!(decrypt_api_key(plain), plain);
-        assert_eq!(encrypt_api_key(""), "");
-        assert_eq!(decrypt_api_key("dpapi:v1:not-base64!!!"), "");
-    }
-
-    #[test]
-    fn xai_key_under_xai_is_untouched() {
-        let mut settings = AppSettings {
-            provider: "grok".to_string(),
-            model: "grok-2".to_string(),
-            api_key: "xai-realvalue".to_string(),
-            base_url: "https://api.x.ai/v1".to_string(),
-            ..Default::default()
-        };
-        migrate_groq_key_stored_under_xai(&mut settings);
-        assert_eq!(settings.provider, "grok");
-        assert_eq!(settings.model, "grok-2");
-    }
-
-    #[test]
-    fn groq_env_key_never_leaks_to_another_provider() {
-        // Groq credential must not be sent to api.openai.com (or any other
-        // endpoint) just because the process has GROQ_API_KEY exported.
-        let mut openai = AppSettings {
-            provider: "openai".to_string(),
-            ..Default::default()
-        };
-        apply_groq_env_key(&mut openai, Some("gsk_envvalue".to_string()));
-        assert!(openai.api_key.is_empty());
-
-        let mut groq = AppSettings {
-            provider: "groq".to_string(),
-            ..Default::default()
-        };
-        apply_groq_env_key(&mut groq, Some("  gsk_envvalue  ".to_string()));
-        assert_eq!(groq.api_key, "gsk_envvalue");
-
-        // A stored key always wins over the environment.
-        let mut stored = AppSettings {
-            provider: "groq".to_string(),
-            api_key: "gsk_stored".to_string(),
-            ..Default::default()
-        };
-        apply_groq_env_key(&mut stored, Some("gsk_envvalue".to_string()));
-        assert_eq!(stored.api_key, "gsk_stored");
-    }
-
-    /// Build a stored settings snapshot with per-provider keys.
-    fn stored_settings(provider: &str, api_key: &str, extra: &[(&str, &str)]) -> AppSettings {
-        let mut providers = HashMap::new();
-        providers.insert(
-            provider.to_lowercase(),
-            ProviderConfig {
-                api_key: api_key.to_string(),
-                ..Default::default()
-            },
-        );
-        for (name, key) in extra {
-            providers.insert(
-                name.to_lowercase(),
-                ProviderConfig {
-                    api_key: key.to_string(),
-                    ..Default::default()
-                },
-            );
-        }
-        AppSettings {
-            provider: provider.to_string(),
-            api_key: api_key.to_string(),
-            providers,
-            ..Default::default()
-        }
-    }
-
-    #[test]
-    fn provider_switch_never_inherits_previous_provider_key() {
-        // Stored: Groq active with a Groq credential.
-        let existing = stored_settings("groq", "gsk_groq", &[]);
-        // The UI switches to a provider that has no stored key. The masked
-        // DTO sends empty keys everywhere.
-        let merged = AppSettings {
-            provider: "anthropic".to_string(),
-            api_key: String::new(),
-            providers: HashMap::from([
-                (
-                    "groq".to_string(),
-                    ProviderConfig {
-                        api_key: "gsk_groq".to_string(),
-                        ..Default::default()
-                    },
-                ),
-                (
-                    "anthropic".to_string(),
-                    ProviderConfig::default(),
-                ),
-            ]),
-            ..Default::default()
-        };
-        let resolved = resolve_active_api_key(&merged, &existing);
-        assert!(
-            resolved.is_empty(),
-            "the Groq credential must not follow a provider switch (got {resolved:?})"
-        );
-    }
-
-    #[test]
-    fn provider_switch_adopts_only_the_new_providers_own_key() {
-        let existing = stored_settings("groq", "gsk_groq", &[("anthropic", "sk-ant")]);
-        let merged = AppSettings {
-            provider: "anthropic".to_string(),
-            api_key: String::new(),
-            providers: HashMap::from([(
-                "anthropic".to_string(),
-                ProviderConfig {
-                    api_key: "sk-ant".to_string(),
-                    ..Default::default()
-                },
-            )]),
-            ..Default::default()
-        };
-        assert_eq!(resolve_active_api_key(&merged, &existing), "sk-ant");
-    }
-
-    #[test]
-    fn same_provider_keeps_stored_key_and_pasted_key_wins() {
-        let existing = stored_settings("groq", "gsk_groq", &[]);
-        let masked = AppSettings {
-            provider: "groq".to_string(),
-            api_key: String::new(),
-            ..Default::default()
-        };
-        assert_eq!(resolve_active_api_key(&masked, &existing), "gsk_groq");
-
-        let pasted = AppSettings {
-            provider: "groq".to_string(),
-            api_key: "gsk_pasted".to_string(),
-            ..Default::default()
-        };
-        assert_eq!(resolve_active_api_key(&pasted, &existing), "gsk_pasted");
+    fn legacy_cloud_settings_json_deserializes_to_local_holo() {
+        let legacy = r#"{"provider":"groq","model":"llama-3.3-70b-versatile","api_key":"gsk_old","base_url":"https://api.groq.com/openai/v1"}"#;
+        let parsed: AppSettings = serde_json::from_str(legacy).expect("legacy JSON must deserialize");
+        assert_eq!(parsed.effective_base_url(), "http://127.0.0.1:8080/v1");
+        assert_eq!(parsed.llama_port, 8080);
     }
 }

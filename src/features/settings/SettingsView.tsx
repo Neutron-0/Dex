@@ -9,8 +9,7 @@ import { useOnboardingStore } from '../../stores/onboardingStore';
 import { AppSettings } from '../../types/settings';
 import { PrivacySettingsSection } from './PrivacySettingsSection';
 import { VoiceSettingsSection } from './VoiceSettingsSection';
-import { ProviderSettingsSection } from './ProviderSettingsSection';
-import { LayaSettingsSection } from './LayaSettingsSection';
+import { LlamaServerSettingsSection } from './LlamaServerSettingsSection';
 import { AutonomySettingsSection } from './AutonomySettingsSection';
 import { BridgeTokensSection } from './BridgeTokensSection';
 import { CyberCatGallery } from '../pet/CyberCatGallery';
@@ -18,23 +17,30 @@ import { SystemHealthSection } from './SystemHealthSection';
 
 export const SettingsView: React.FC = () => {
   const [settings, setSettings] = useState<AppSettings>({
-    provider: 'groq',
-    model: 'llama-3.3-70b-versatile',
-    api_key: '',
-    base_url: 'https://api.groq.com/openai/v1',
+    llama_binary_path: 'llama-server',
+    llama_model_path: '',
+    llama_mmproj_path: '',
+    llama_port: 8080,
+    llama_ctx_size: 8192,
+    llama_gpu_layers: 99,
+    model: 'Holo3.1-4B',
+    base_url: 'http://127.0.0.1:8080/v1',
     persona: '',
     auto_start: false,
     voice_language: 'en-us',
     hotkey: 'Ctrl+Shift+D',
     voice_hotkey: 'Ctrl+Shift+V',
-    script_model: 'llama-3.3-70b-versatile',
-    vision_model: 'llama-3.2-11b-vision-preview',
-    research_model: 'llama-3.3-70b-versatile',
+    wake_word_enabled: true,
+    wake_word_muted: false,
+    wake_word_mute_hotkey: 'Ctrl+Shift+M',
     max_autonomous_tier: 'tier2',
     require_plan_approval: false,
+    telegram_bot_token: '',
+    has_telegram_token: false,
+    telegram_chat_id: '',
+    mcp_servers: [],
   });
   const [saved, setSaved] = useState(false);
-  const [egressNotice, setEgressNotice] = useState<string | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   // The authoritative settings must load before anything may be written
   // back: saving the local defaults would overwrite the user's stored
@@ -89,37 +95,11 @@ export const SettingsView: React.FC = () => {
     try {
       await tauriService.saveAppSettings(settings);
     } catch (err: unknown) {
-      // A failed save must be visible: the backend now surfaces persistence
-      // failures, and swallowing them here would leave the user believing
-      // their settings were applied.
       setSaved(false);
-      setEgressNotice(null);
       setSaveError(`Settings were not saved: ${String(err)}`);
       return;
     }
-    // Never silently revoke the user's privacy guarantee: saving an unrelated
-    // preference (hotkey, persona) must not flip Strict Local-Only Mode off
-    // just because a provider key happens to be stored. Surface the block and
-    // let the user decide in the Privacy section instead.
-    // A stored (masked) key counts as configured: the backend returns an
-    // empty `api_key` with `has_api_key: true`, and ignoring that hid the
-    // egress block from users whose key was already saved.
-    const hasCredential =
-      settings.api_key.trim().length > 0 || settings.has_api_key === true;
-    if (
-      settings.provider !== 'ollama' &&
-      hasCredential &&
-      (policy.local_only_mode || !policy.allow_cloud_egress)
-    ) {
-      setEgressNotice(
-        'Saved. Cloud egress is currently blocked (Strict Local-Only Mode / cloud egress off), so requests to this provider will fail until you allow cloud egress in "Privacy Gate & Signal Permissions" above.'
-      );
-    } else {
-      setEgressNotice(null);
-    }
     setSaved(true);
-    // Tracked timer: rapid re-saves must not let an earlier timer clear
-    // the indicator early, and unmount must not set state afterwards.
     if (savedTimerRef.current !== null) window.clearTimeout(savedTimerRef.current);
     savedTimerRef.current = window.setTimeout(() => {
       savedTimerRef.current = null;
@@ -160,12 +140,7 @@ export const SettingsView: React.FC = () => {
             against the local defaults would be discarded by the late
             setSettings(load) (and could be saved over stored values). */}
         <div inert={!loaded} className="space-y-6">
-          <ProviderSettingsSection settings={settings} setSettings={setSettings} />
-
-          <LayaSettingsSection
-            settings={settings}
-            onChange={(patch) => setSettings((prev) => ({ ...prev, ...patch }))}
-          />
+          <LlamaServerSettingsSection settings={settings} setSettings={setSettings} />
 
           <AutonomySettingsSection
             settings={settings}
@@ -224,11 +199,6 @@ export const SettingsView: React.FC = () => {
           {voiceError && (
             <p className="text-[11px] text-rose-300 bg-rose-500/10 border border-rose-500/30 rounded-xl px-3 py-2">
               Voice/dictionary change was not saved: {voiceError}
-            </p>
-          )}
-          {egressNotice && (
-            <p className="text-[11px] text-amber-300 bg-amber-500/10 border border-amber-500/30 rounded-xl px-3 py-2">
-              {egressNotice}
             </p>
           )}
           <button

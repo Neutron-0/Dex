@@ -49,7 +49,6 @@ pub struct VoicePipeline {
     vad_threshold_db: f32,
     hangover_ms: u32,
     last_injected_len: usize,
-    laya_engine: Arc<crate::engine::LayaEngine>,
 }
 
 impl VoicePipeline {
@@ -64,13 +63,6 @@ impl VoicePipeline {
         // crashed headless CI runners with no audio endpoint and slowed
         // app startup for users who never dictate.
         let recorder = None;
-
-        let settings = crate::state::settings::load_settings();
-        let laya_engine = Arc::new(crate::engine::LayaEngine::new(
-            &settings.laya_endpoint,
-            settings.laya_enabled,
-            settings.laya_confidence_threshold,
-        ));
 
         let pipeline = Self {
             recorder,
@@ -91,7 +83,6 @@ impl VoicePipeline {
             vad_threshold_db,
             hangover_ms,
             last_injected_len: 0,
-            laya_engine,
         };
 
         (pipeline, rx)
@@ -100,10 +91,6 @@ impl VoicePipeline {
     pub fn set_runtime(&mut self, runtime: Arc<ExecutionRuntime>) {
         self.tools = runtime.get_tool_registry();
         self.runtime = Some(runtime);
-    }
-
-    pub fn set_laya_engine(&mut self, laya: Arc<crate::engine::LayaEngine>) {
-        self.laya_engine = laya;
     }
 
     pub fn subscribe(&self) -> broadcast::Receiver<VoiceEvent> {
@@ -256,7 +243,6 @@ impl VoicePipeline {
             inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: self.last_injected_len,
-            laya_engine: Arc::clone(&self.laya_engine),
         };
         let result = ctx.execute_deterministic_action(action).await;
         self.last_injected_len = ctx.last_injected_len;
@@ -311,7 +297,6 @@ impl VoicePipeline {
             inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: std::mem::take(&mut self.last_injected_len),
-            laya_engine: Arc::clone(&self.laya_engine),
         }))
     }
 
@@ -446,7 +431,6 @@ pub struct StopContext {
     inject_bound_hwnd: Arc<std::sync::Mutex<Option<isize>>>,
     vad_threshold_db: f32,
     last_injected_len: usize,
-    laya_engine: Arc<crate::engine::LayaEngine>,
 }
 
 impl StopContext {
@@ -622,7 +606,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         if session_type == VoiceSessionType::Assistant {
             *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Routing;
             let route_start = Instant::now();
-            let routing = VoiceRouter::route_with_laya(&transcript.text, &self.laya_engine).await;
+            let routing = VoiceRouter::route(&transcript.text);
 
             match routing {
                 RoutingDecision::Deterministic {

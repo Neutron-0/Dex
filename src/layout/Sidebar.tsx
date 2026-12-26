@@ -1,14 +1,14 @@
 // Sidebar Navigation Component
 
 import React, { useEffect, useRef } from 'react';
-import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compass, Cpu, MessageCircle, Zap, History } from 'lucide-react';
+import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compass, MessageCircle, Zap, History } from 'lucide-react';
 import { PetCanvas } from '../features/pet/PetCanvas';
 import { usePetStore, type PetMood } from '../stores/petStore';
 import { useProactiveStore } from '../stores/proactiveStore';
 import { useExecutionStore } from '../stores/executionStore';
 import { useVoiceStore } from '../stores/voiceStore';
 
-export type TabType = 'chat' | 'graph' | 'skills' | 'timeline' | 'history' | 'agents' | 'context' | 'models' | 'memory' | 'settings' | 'diagnostics';
+export type TabType = 'chat' | 'graph' | 'skills' | 'timeline' | 'history' | 'agents' | 'context' | 'memory' | 'settings' | 'diagnostics';
 
 interface SidebarProps {
   activeTab: TabType;
@@ -163,18 +163,6 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
           >
             <Compass className="w-4 h-4 text-cyan-400" />
             <span>Context & Styling</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('models')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'models'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Cpu className="w-4 h-4 text-violet-400" />
-            <span>Local Models</span>
           </button>
 
           <button

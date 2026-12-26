@@ -1,0 +1,154 @@
+import React, { useState } from 'react';
+import { Cpu, CheckCircle2, AlertCircle, Loader2, FolderOpen } from 'lucide-react';
+import { AppSettings } from '../../types/settings';
+import { safeInvoke } from '../../services/tauriBridge';
+
+interface LlamaServerSettingsSectionProps {
+  settings: AppSettings;
+  setSettings: React.Dispatch<React.SetStateAction<AppSettings>>;
+}
+
+export const LlamaServerSettingsSection: React.FC<LlamaServerSettingsSectionProps> = ({
+  settings,
+  setSettings,
+}) => {
+  const [testing, setTesting] = useState(false);
+  const [testResult, setTestResult] = useState<{ ok: boolean; msg: string } | null>(null);
+
+  const handleTest = async () => {
+    setTesting(true);
+    setTestResult(null);
+    try {
+      const msg = await safeInvoke<string>('test_llm_connection', { settings });
+      setTestResult({ ok: true, msg });
+    } catch (e) {
+      setTestResult({ ok: false, msg: String(e) });
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  return (
+    <section className="p-5 rounded-2xl bg-[#11121c] border border-[#1e2030] space-y-4">
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Cpu className="w-4 h-4 text-violet-400" />
+          <h3 className="text-sm font-semibold text-gray-200">
+            Local Holo3.1-4B (llama.cpp Vulkan Server)
+          </h3>
+        </div>
+        <span className="text-[10px] font-mono px-2 py-0.5 rounded bg-violet-600/20 text-violet-300 border border-violet-500/30">
+          127.0.0.1:{settings.llama_port || 8080}
+        </span>
+      </div>
+
+      <p className="text-xs text-gray-400">
+        Dex runs exclusively on your local <code className="text-violet-300">llama-server</code>{' '}
+        with <strong className="text-gray-200">Holo3.1-4B Q8_0</strong> and its{' '}
+        <code className="text-violet-300">mmproj</code> vision file. No cloud LLM APIs or keys.
+      </p>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
+        <label className="space-y-1">
+          <span className="text-gray-400 flex items-center gap-1">
+            <FolderOpen className="w-3 h-3" /> llama-server Binary Path
+          </span>
+          <input
+            type="text"
+            value={settings.llama_binary_path}
+            onChange={(e) => setSettings({ ...settings, llama_binary_path: e.target.value })}
+            placeholder="llama-server"
+            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-gray-100 focus:outline-none focus:border-violet-500"
+          />
+        </label>
+
+        <label className="space-y-1">
+          <span className="text-gray-400">Model Name</span>
+          <input
+            type="text"
+            value={settings.model}
+            onChange={(e) => setSettings({ ...settings, model: e.target.value })}
+            placeholder="Holo3.1-4B"
+            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-gray-100 focus:outline-none focus:border-violet-500"
+          />
+        </label>
+
+        <label className="space-y-1 md:col-span-2">
+          <span className="text-gray-400">Holo3.1-4B Q8_0 GGUF Path</span>
+          <input
+            type="text"
+            value={settings.llama_model_path}
+            onChange={(e) => setSettings({ ...settings, llama_model_path: e.target.value })}
+            placeholder="C:\Models\Holo3.1-4B-Q8_0.gguf"
+            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-gray-100 font-mono text-[11px] focus:outline-none focus:border-violet-500"
+          />
+        </label>
+
+        <label className="space-y-1 md:col-span-2">
+          <span className="text-gray-400">mmproj Vision File Path</span>
+          <input
+            type="text"
+            value={settings.llama_mmproj_path}
+            onChange={(e) => setSettings({ ...settings, llama_mmproj_path: e.target.value })}
+            placeholder="C:\Models\mmproj-Holo3.1-4B-F16.gguf"
+            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-gray-100 font-mono text-[11px] focus:outline-none focus:border-violet-500"
+          />
+        </label>
+
+        <label className="space-y-1">
+          <span className="text-gray-400">Loopback Port</span>
+          <input
+            type="number"
+            min={1024}
+            max={65535}
+            value={settings.llama_port}
+            onChange={(e) =>
+              setSettings({ ...settings, llama_port: Number(e.target.value) || 8080 })
+            }
+            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-gray-100 focus:outline-none focus:border-violet-500"
+          />
+        </label>
+
+        <label className="space-y-1">
+          <span className="text-gray-400">Context Size</span>
+          <input
+            type="number"
+            min={2048}
+            max={65536}
+            step={1024}
+            value={settings.llama_ctx_size}
+            onChange={(e) =>
+              setSettings({ ...settings, llama_ctx_size: Number(e.target.value) || 8192 })
+            }
+            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-gray-100 focus:outline-none focus:border-violet-500"
+          />
+        </label>
+      </div>
+
+      <div className="flex items-center gap-3 pt-1">
+        <button
+          onClick={() => void handleTest()}
+          disabled={testing}
+          className="px-3 py-1.5 rounded-xl bg-violet-600/20 hover:bg-violet-600/30 border border-violet-500/40 text-violet-200 text-xs font-medium flex items-center gap-1.5"
+        >
+          {testing ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : null}
+          Test Local Server
+        </button>
+        {testResult && (
+          <span
+            className={`text-xs flex items-center gap-1 ${
+              testResult.ok ? 'text-emerald-400' : 'text-rose-400'
+            }`}
+          >
+            {testResult.ok ? (
+              <CheckCircle2 className="w-3.5 h-3.5" />
+            ) : (
+              <AlertCircle className="w-3.5 h-3.5" />
+            )}
+            {testResult.msg}
+          </span>
+        )}
+      </div>
+    </section>
+  );
+};

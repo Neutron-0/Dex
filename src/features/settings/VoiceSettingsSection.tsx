@@ -71,9 +71,7 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
     const defaultVoice =
       next === 'piper'
         ? 'en_US-lessac-medium'
-        : next === 'edge'
-          ? 'en-US-ChristopherNeural'
-          : windowsVoices[0]?.id || 'Microsoft David Desktop';
+        : windowsVoices[0]?.id || 'Microsoft David Desktop';
     ttsService.setVoice(defaultVoice);
     setSelectedVoice(defaultVoice);
   };
@@ -103,7 +101,7 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
       if (seq !== previewSeqRef.current) return;
       if (!spoke) {
         setPreviewError(
-          'No speech engine produced audio for this voice. Install Piper (scripts/setup-piper.ps1), allow cloud egress for Edge Neural, or pick a Windows voice.'
+          'No speech engine produced audio for this voice. Install Piper (scripts/setup-piper.ps1) or pick a Windows voice.'
         );
       }
     } catch (e) {
@@ -207,22 +205,19 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
             <span>Voice Studio — spoken assistant voice</span>
           </div>
           <span className="text-[11px] text-cyan-400 font-medium">
-            {engine === 'edge' ? 'Edge Neural (cloud, free)' : engine === 'piper' ? 'Piper (local neural)' : engine === 'windows' ? 'Windows SAPI (local)' : 'Auto (local first)'}
+            {engine === 'piper' ? 'Piper (local neural)' : engine === 'windows' ? 'Windows SAPI (local)' : 'Auto (local first)'}
           </span>
         </div>
         <p className="text-gray-400 text-[11px]">
-          Pick the engine that actually speaks. <span className="text-gray-200">Auto</span> uses local Piper when
-          installed, otherwise Windows voices. <span className="text-gray-200">Edge Neural</span> is free and natural
-          but sends text to Microsoft's speech service (disabled in local-only mode). Preview plays the exact
-          selected engine and voice.
+          Pick the offline speech engine. <span className="text-gray-200">Auto</span> uses local Piper when
+          installed, otherwise Windows voices. Preview plays the exact selected engine and voice.
         </p>
 
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+        <div className="grid grid-cols-3 gap-2 pt-1">
           {(
             [
               ['auto', 'Auto (local)'],
               ['piper', 'Piper local'],
-              ['edge', 'Edge Neural'],
               ['windows', 'Windows'],
             ] as [TtsEngine, string][]
           ).map(([key, label]) => (
@@ -263,13 +258,11 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
-          {(engine === 'edge'
-            ? NEURAL_VOICES
-            : engine === 'piper'
-              ? PIPER_VOICES
-              : windowsVoices.length > 0
-                ? windowsVoices
-                : NEURAL_VOICES
+          {(engine === 'piper'
+            ? PIPER_VOICES
+            : windowsVoices.length > 0
+              ? windowsVoices
+              : NEURAL_VOICES
           ).map((v) => {
             const piperMissing =
               engine === 'piper' && ttsStatus !== null && !ttsStatus.piper_voices.includes(`${v.id}.onnx`);

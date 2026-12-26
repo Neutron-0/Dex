@@ -11,7 +11,6 @@ import { usePetStore } from './stores/petStore';
 import { useVoiceStore } from './stores/voiceStore';
 import { useOnboardingStore } from './stores/onboardingStore';
 import { useProactiveStore } from './stores/proactiveStore';
-import { useModelStore } from './stores/modelStore';
 import { ExecutionEvent } from './types/execution';
 import { dismissPetBootSurface } from './features/widget/petBootSurface';
 
@@ -30,7 +29,6 @@ export const App: React.FC = () => {
   const processPetEvent = usePetStore((s) => s.processEvent);
   const fetchStatus = useOnboardingStore((s) => s.fetchStatus);
   const fetchPetState = useProactiveStore((s) => s.fetchPetState);
-  const fetchModels = useModelStore((s) => s.fetchModels);
 
   // Window Identity Detection (Floating Widget vs Full Dashboard)
   useEffect(() => {
@@ -92,7 +90,6 @@ export const App: React.FC = () => {
         await Promise.all([
           fetchStatus(),      // Onboarding status
           fetchPetState(),    // Pet presence state
-          fetchModels(),      // Available models
         ]);
       } catch (error) {
         console.error('Failed to initialize app:', error);
@@ -101,7 +98,7 @@ export const App: React.FC = () => {
     };
 
     initializeApp();
-  }, [fetchStatus, fetchPetState, fetchModels]);
+  }, [fetchStatus, fetchPetState]);
 
   useEffect(() => {
     let unlisten: (() => void) | undefined;

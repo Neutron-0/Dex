@@ -130,13 +130,7 @@ impl AgentTurnLoop {
             "content": format!("User Goal: {}", self.goal)
         }));
 
-        let settings = crate::state::settings::load_settings();
-        let laya_engine = crate::engine::LayaEngine::new(
-            &settings.laya_endpoint,
-            settings.laya_enabled,
-            settings.laya_confidence_threshold,
-        );
-        let intensity = crate::engine::llm::evaluate_intensity_with_laya(&self.goal, &laya_engine).await;
+        let intensity = crate::engine::llm::TaskIntensity::Light;
 
         let mut turn_count = 0;
         let mut final_answer_str = String::new();

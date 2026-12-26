@@ -1,8 +1,8 @@
 //! Multi-Application Workflow Orchestrator
 //!
 //! Native window targeting (`requireWindowTarget`, `bring_to_front`) and cross-application shuttling.
-//! Enables Dex to orchestrate multi-app developer workflows (such as switching between Antigravity,
-//! ChatGPT, Spotify, and VS Code) using safe clipboard staging and Win32 foreground activation.
+//! Enables Dex to orchestrate multi-app desktop workflows (switching focus, copying selections,
+//! pasting text) using safe clipboard staging and Win32 foreground activation.
 
 use super::registry::{Tool, ToolCategory, ToolError, ToolOutput};
 use crate::native::cdp_client::CdpClient;
@@ -183,7 +183,7 @@ impl Tool for MultiAppOrchestratorTool {
     }
 
     fn description(&self) -> &'static str {
-        "Coordinate complex workflows across multiple desktop applications and browser tabs (e.g. Antigravity, ChatGPT, Spotify, VS Code). Switch focus, copy active selection, paste text, or execute end-to-end multi-app pipelines."
+        "Coordinate workflows across multiple desktop applications and browser tabs. Switch focus, copy active selection, or paste text cleanly."
     }
 
     fn category(&self) -> ToolCategory {
@@ -201,14 +201,13 @@ impl Tool for MultiAppOrchestratorTool {
                         "switch_app",
                         "copy_selection",
                         "paste_text",
-                        "antigravity_to_chatgpt",
                         "list_targets"
                     ],
                     "description": "Multi-app action to perform"
                 },
                 "target_app": {
                     "type": "string",
-                    "description": "Name or title substring of the target application (e.g. 'Antigravity', 'ChatGPT', 'Spotify', 'Code')"
+                    "description": "Name or title substring of the target application (e.g. 'Notepad', 'Spotify', 'Code')"
                 },
                 "text": {
                     "type": "string",
@@ -314,76 +313,6 @@ impl Tool for MultiAppOrchestratorTool {
 
                 Self::paste_text(text, restore).await.map_err(ToolError::ExecutionFailed)?;
                 Ok(ToolOutput::text(format!("Pasted {} characters into foreground window", text.len())))
-            }
-
-            "antigravity_to_chatgpt" => {
-                // 1. Focus Antigravity window
-                let ag_hwnd = win32::find_window_by_title("Antigravity")
-                    .or_else(|| win32::find_window_by_title("Dex"))
-                    .ok_or_else(|| ToolError::ExecutionFailed("Antigravity window not found".into()))?;
-
-                Self::bring_window_to_front(ag_hwnd).map_err(ToolError::ExecutionFailed)?;
-                tokio::time::sleep(Duration::from_millis(200)).await;
-
-                // 2. Copy active error or use provided prompt text
-                let provided_text = arguments.get("text").and_then(|v| v.as_str());
-                let context_text = if let Some(pt) = provided_text {
-                    pt.to_string()
-                } else {
-                    Self::copy_selection().await.unwrap_or_default()
-                };
-
-                // 3. Switch to ChatGPT (either browser tab or app)
-                let cdp = CdpClient::default();
-                if cdp.is_available().await {
-                    if let Ok(Some(tab)) = cdp.find_tab("chatgpt").await {
-                        // Only count as switched on checked success; a failed
-                        // activation must fall through to the desktop path.
-                        match cdp.activate_tab(&tab.id).await {
-                            Ok(()) => {
-                                // Try typing directly into prompt textarea via CDP if available
-                                if let Some(ws_url) = tab.ws_debugger_url {
-                                    let prompt = format!("Here is the error from Antigravity:\n\n{}\n\nPlease explain what causes this and how to fix it.", context_text);
-                                    match cdp.fill_element(&ws_url, "textarea, #prompt-textarea", &prompt).await {
-                                        Ok(_) => {
-                                            cdp.click_element(&ws_url, "button[data-testid='send-button'], button[aria-label='Send prompt']")
-                                                .await
-                                                .map_err(|e| ToolError::ExecutionFailed(format!("Prompt filled but send-button click failed: {e}")))?;
-                                            return Ok(ToolOutput::with_data(
-                                                "Successfully submitted error from Antigravity to active ChatGPT session",
-                                                json!({
-                                                    "flow": "antigravity_to_chatgpt",
-                                                    "submitted_prompt_length": prompt.len(),
-                                                    "chatgpt_url": tab.url
-                                                }),
-                                            ));
-                                        }
-                                        Err(e) => {
-                                            log::warn!(target: "orchestrator", "ChatGPT prompt fill failed, falling back to desktop paste: {e}");
-                                        }
-                                    }
-                                }
-                            }
-                            Err(e) => {
-                                log::warn!(target: "orchestrator", "ChatGPT tab activation failed, falling back to desktop window: {e}");
-                            }
-                        }
-                    }
-                }
-
-                if let Some(hwnd) = win32::find_window_by_title("ChatGPT") {
-                    Self::bring_window_to_front(hwnd).map_err(ToolError::ExecutionFailed)?;
-                    tokio::time::sleep(Duration::from_millis(200)).await;
-                    let prompt = format!("Here is the error from Antigravity:\n\n{}\n\nPlease explain how to fix it.", context_text);
-                    Self::paste_text(&prompt, true).await.map_err(ToolError::ExecutionFailed)?;
-                    win32::send_hotkey("Enter").map_err(ToolError::ExecutionFailed)?;
-                    return Ok(ToolOutput::text("Switched to ChatGPT desktop window and submitted error prompt."));
-                }
-
-                Ok(ToolOutput::text(format!(
-                    "Captured {} characters from Antigravity, but NOT submitted: no reachable ChatGPT target (start Chrome with --remote-debugging-port=9222 or open the ChatGPT window).",
-                    context_text.len()
-                )))
             }
 
             other => Err(ToolError::InvalidArguments(format!("Unknown action: {other}"))),

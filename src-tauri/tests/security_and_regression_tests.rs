@@ -1,4 +1,3 @@
-use dex_lib::engine::laya::LayaEngine;
 use dex_lib::engine::llm::LlmClient;
 use dex_lib::privacy::{DataEgressPolicy, PrivacyGate, PrivacyPolicy, SecretRedactor};
 use dex_lib::tools::code::CodeEditTool;
@@ -49,7 +48,7 @@ fn test_secret_redactor_unicode_and_extended_patterns() {
 }
 
 #[test]
-fn test_llm_can_dispatch_respects_local_only_without_mutating_policy() {
+fn test_llm_can_dispatch_only_allows_local_loopback_endpoint() {
     let gate = PrivacyGate::with_policy(PrivacyPolicy {
         local_only_mode: true,
         allow_cloud_egress: false,
@@ -57,31 +56,22 @@ fn test_llm_can_dispatch_respects_local_only_without_mutating_policy() {
     });
 
     let cloud_llm = LlmClient::new(
-        "groq".to_string(),
-        "llama-3.3-70b-versatile".to_string(),
-        "sk-abcdefghijklmnopqrstuvwxyz".to_string(),
+        "llama-server".to_string(),
+        "Holo3.1-4B".to_string(),
+        String::new(),
         "https://api.groq.com/openai/v1".to_string(),
     );
-
     assert!(!cloud_llm.can_dispatch(&gate));
-    // Must NOT silently mutate the user's local_only_mode setting!
     assert!(gate.get_policy().local_only_mode);
     assert!(!gate.get_policy().allow_cloud_egress);
 
     let local_llm = LlmClient::new(
-        "ollama".to_string(),
-        "llama3:8b".to_string(),
+        "llama-server".to_string(),
+        "Holo3.1-4B".to_string(),
         String::new(),
-        "http://127.0.0.1:11434/v1".to_string(),
+        "http://127.0.0.1:8080/v1".to_string(),
     );
     assert!(local_llm.can_dispatch(&gate));
-}
-
-#[tokio::test]
-async fn test_laya_ping_fails_on_unreachable_endpoint() {
-    let engine = LayaEngine::new("http://127.0.0.1:59999/api/decide", true, 0.80);
-    let res = engine.ping().await;
-    assert!(res.is_err(), "LayaEngine::ping() must fail when endpoint is unreachable");
 }
 
 #[test]

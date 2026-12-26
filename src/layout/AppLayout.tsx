@@ -16,7 +16,6 @@ const ActivityTimeline = lazy(() => import('../features/timeline/ActivityTimelin
 const HistoryView = lazy(() => import('../features/history/HistoryView').then(m => ({ default: m.HistoryView })));
 const AgentMonitorView = lazy(() => import('../features/agents/AgentMonitorView').then(m => ({ default: m.AgentMonitorView })));
 const ContextInspectorView = lazy(() => import('../features/context/ContextInspectorView').then(m => ({ default: m.ContextInspectorView })));
-const ModelManagementView = lazy(() => import('../features/models/ModelManagementView').then(m => ({ default: m.ModelManagementView })));
 const MemoryView = lazy(() => import('../features/memory/MemoryView').then(m => ({ default: m.MemoryView })));
 const AttentionDiagnostics = lazy(() => import('../features/attention/AttentionDiagnostics').then(m => ({ default: m.AttentionDiagnostics })));
 const SettingsView = lazy(() => import('../features/settings/SettingsView').then(m => ({ default: m.SettingsView })));
@@ -52,7 +51,7 @@ export const AppLayout: React.FC = () => {
     // Settings view.
     const TAB_NAMES: TabType[] = [
       'chat', 'graph', 'skills', 'timeline', 'history', 'agents',
-      'context', 'models', 'memory', 'settings', 'diagnostics',
+      'context', 'memory', 'settings', 'diagnostics',
     ];
     const isTab = (v: unknown): v is TabType =>
       typeof v === 'string' && (TAB_NAMES as string[]).includes(v);
@@ -129,8 +128,6 @@ export const AppLayout: React.FC = () => {
                 ? 'Coding Agent Observation'
                 : activeTab === 'context'
                 ? 'Context Engine & Grounding'
-                : activeTab === 'models'
-                ? 'Local Model Management'
                 : activeTab}
             </span>
 
@@ -246,8 +243,6 @@ export const AppLayout: React.FC = () => {
                 <AgentMonitorView />
               ) : activeTab === 'context' ? (
                 <ContextInspectorView />
-              ) : activeTab === 'models' ? (
-                <ModelManagementView />
               ) : activeTab === 'memory' ? (
                 <MemoryView />
               ) : activeTab === 'diagnostics' ? (

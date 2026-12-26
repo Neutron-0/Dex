@@ -1,8 +1,7 @@
 //! Native Windows Text-to-Speech (TTS) Engine
 //!
-//! Provides ultra-low-latency, zero-subscription desktop speech synthesis
-//! leveraging installed Windows SAPI/OneCore voice actors (e.g. Hazel for UK English,
-//! David for Butler/Jarvis, Zira for companion) and optional OpenAI Neural TTS.
+//! Provides ultra-low-latency, zero-subscription offline desktop speech synthesis
+//! using Piper neural TTS with Windows SAPI/OneCore fallback.
 //! Features instant interruption (barge-in) and installed voice discovery.
 
 use base64::Engine;
@@ -35,7 +34,6 @@ pub struct TtsStatus {
     pub piper_path: Option<String>,
     pub piper_voices: Vec<String>,
     pub sapi_available: bool,
-    pub edge_available: bool,
 }
 
 /// Piper voice model files Dex knows how to use, in preference order per persona below.
@@ -126,7 +124,6 @@ pub fn tts_status() -> TtsStatus {
         piper_path: piper_path.map(|p| p.display().to_string()),
         piper_voices: available_piper_voices(),
         sapi_available: true,
-        edge_available: true,
     }
 }
 
@@ -222,13 +219,10 @@ impl NativeTtsEngine {
         self.is_speaking.load(Ordering::SeqCst)
     }
 
-    /// Speak text with the requested engine:
+    /// Speak text with the requested offline engine:
     /// - `piper`   local neural TTS (requires scripts/setup-piper.ps1 install)
-    /// - `windows` local Windows SAPI voices (robotic but always available)
+    /// - `windows` local Windows SAPI voices (always available offline)
     /// - `auto`    Piper when installed, otherwise Windows SAPI
-    ///
-    /// Edge Neural TTS is synthesized in the frontend (WebSocket) and never
-    /// reaches this backend path.
     pub async fn speak(&self, text: &str, requested_voice: Option<&str>, engine: Option<&str>, rate: Option<f32>) -> Result<(), String> {
         let clean_text = text.trim();
         if clean_text.is_empty() {
@@ -244,7 +238,6 @@ impl NativeTtsEngine {
         match engine.as_str() {
             "piper" => self.piper_speak(clean_text, requested_voice, rate, generation).await,
             "windows" | "sapi" => self.sapi_speak(clean_text, requested_voice, rate, generation).await,
-            "edge" => Err("Edge Neural TTS is handled by the frontend synthesizer".to_string()),
             _ => {
                 if find_piper().is_some() && !available_piper_voices().is_empty() {
                     self.piper_speak(clean_text, requested_voice, rate, generation).await

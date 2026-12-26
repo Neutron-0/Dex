@@ -7,7 +7,6 @@ pub mod bridge_tokens;
 pub mod context;
 pub mod execution;
 pub mod memory_ipc;
-pub mod models;
 pub mod onboarding;
 pub mod personalization;
 pub mod privacy;

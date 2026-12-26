@@ -12,7 +12,6 @@
 use dex_lib::activity::{ActivityBus, ActivityCorrelation, ActivityItem, ActivitySeverity, ActivitySource, ActivityStatus};
 use dex_lib::attention::{AttentionDecision, AttentionMode, AttentionPolicy, DexAttentionState};
 use dex_lib::context::ContextSnapshot;
-use dex_lib::models::ModelManager;
 use dex_lib::personalization::{PersonalizationManager, PersonalizationProfile};
 use dex_lib::privacy::{DataEgressPolicy, PrivacyGate, PrivacyPolicy, PurposeTag, SignalType};
 use dex_lib::proactive::ProactiveEngine;
@@ -163,27 +162,4 @@ fn test_e2e_privacy_gate_lockdown() {
 
     let screen_check = gate.check_access(&dex_lib::privacy::ContextRequest::new(SignalType::ScreenCapture, PurposeTag::DirectTool));
     assert!(screen_check.is_err());
-}
-
-#[tokio::test]
-async fn test_e2e_model_manager_warmup_and_switching() {
-    let temp_dir = std::env::temp_dir().join(format!("dex_e2e_models_{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
-    let _ = std::fs::create_dir_all(&temp_dir);
-
-    // Create a local dummy model binary for deterministic offline testing
-    let model_file = temp_dir.join("ggml-base.en.bin");
-    let _ = std::fs::write(&model_file, vec![0u8; 1024 * 1024]);
-
-    let manager = Arc::new(ModelManager::with_models_dir(temp_dir.clone()));
-
-    // 1. Set as active model
-    let switch_res = manager.set_active_model("whisper-base-en-ggml");
-    assert!(switch_res.is_ok(), "Switching to installed model should succeed: {:?}", switch_res.err());
-
-    // 2. Warm up model
-    let warmup_res = manager.warmup_model("whisper-base-en-ggml");
-    assert!(warmup_res.is_ok());
-    assert!(warmup_res.unwrap().contains("successfully warmed up"));
-
-    let _ = std::fs::remove_dir_all(&temp_dir);
 }
