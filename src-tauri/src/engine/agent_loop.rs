@@ -749,6 +749,15 @@ impl AgentTurnLoop {
                         observation_text.clone()
                     };
 
+                    let model_observation = if matches!(
+                        tool_name.as_str(),
+                        "file_read" | "fetch_url" | "web_search" | "deep_research" | "browser_action" | "coding_agent" | "mcp_call"
+                    ) {
+                        crate::tools::coding_agent::wrap_untrusted_data(&tool_name, &truncated_observation)
+                    } else {
+                        truncated_observation
+                    };
+
                     // FEED OBSERVATION BACK TO MODEL
                     // We append the assistant's previous call and the user/system observation
                     messages.push(json!({
@@ -758,7 +767,7 @@ impl AgentTurnLoop {
 
                     messages.push(json!({
                         "role": "user",
-                        "content": format!("Observation: {}", truncated_observation)
+                        "content": format!("Observation: {}", model_observation)
                     }));
 
                     // Sliding window context management: keep system prompt [0] + user goal [1] + summary marker + last 8 turns
