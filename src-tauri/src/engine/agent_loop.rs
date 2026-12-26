@@ -751,7 +751,7 @@ impl AgentTurnLoop {
 
                     let model_observation = if matches!(
                         tool_name.as_str(),
-                        "file_read" | "fetch_url" | "web_search" | "deep_research" | "browser_action" | "coding_agent" | "mcp_call"
+                        "read_file" | "fetch_url" | "web_search" | "deep_research" | "browser_actuate" | "browser_dom_inspect" | "coding_agent" | "mcp_call"
                     ) {
                         crate::tools::coding_agent::wrap_untrusted_data(&tool_name, &truncated_observation)
                     } else {
@@ -811,7 +811,7 @@ impl AgentTurnLoop {
         "You are Dex, a local-first Windows desktop AI assistant powered by Holo3.1-4B.\n\
          You solve the user's request via native function calling and verify every action.\n\n\
          RELIABILITY & BEHAVIOR RULES:\n\
-         1. RELIABILITY ORDER: Prefer direct commands/APIs (e.g. `launch_app`, `control_hardware_setting`, `file_read`, `execute_terminal`) first, then UI Automation (`uia_inspect`), then visual grounding (`vlm_visual_ground` + `computer`) only when semantic UIA is unavailable.\n\
+         1. RELIABILITY ORDER: Prefer direct commands/APIs (e.g. `launch_app`, `control_hardware_setting`, `read_file`, `execute_terminal`) first, then UI Automation (`find_ui_element`, `ui_automation_actuator`), then visual grounding (`vlm_visual_ground` + `computer`) only when semantic UIA is unavailable.\n\
          2. VERIFY EVERY ACTION: After acting, inspect the observation or screen/window state to confirm the change actually happened. Stop after 3 failed attempts and report the exact failure.\n\
          3. SCREEN COORDINATES: Visual coordinates are normalized in [0, 1000] relative to the screen.\n\
          4. CODING DELEGATION: Never write project code directly—delegate coding tasks to `coding_agent`.\n\
@@ -855,20 +855,25 @@ pub fn select_scoped_tools(
     // Desktop / app / UI interaction
     if g.contains("open") || g.contains("launch") || g.contains("start") || g.contains("app") || g.contains("window") {
         push_id("launch_app");
-        push_id("get_active_window");
-        push_id("uia_inspect");
+        push_id("get_active_context");
+        push_id("list_windows");
+        push_id("focus_window");
+        push_id("find_ui_element");
     }
     if g.contains("click") || g.contains("button") || g.contains("screen") || g.contains("type")
         || g.contains("scroll") || g.contains("screenshot") || g.contains("ui") || g.contains("mouse")
     {
-        push_id("uia_inspect");
+        push_id("find_ui_element");
+        push_id("ui_automation_actuator");
+        push_id("dump_window_accessibility_tree");
         push_id("vlm_visual_ground");
         push_id("computer");
-        push_id("get_active_window");
+        push_id("get_active_context");
     }
     if g.contains("copy") || g.contains("paste") || g.contains("clipboard") || g.contains("between") || g.contains("switch") {
         push_id("multi_app_orchestrator");
-        push_id("get_active_window");
+        push_id("get_active_context");
+        push_id("focus_window");
         push_id("computer");
     }
     if g.contains("volume") || g.contains("mute") || g.contains("music") || g.contains("spotify")
@@ -880,8 +885,8 @@ pub fn select_scoped_tools(
     if g.contains("file") || g.contains("folder") || g.contains("read") || g.contains("write")
         || g.contains("save") || g.contains("edit") || g.contains("directory")
     {
-        push_id("file_read");
-        push_id("file_write");
+        push_id("read_file");
+        push_id("write_file");
         push_id("list_directory");
     }
     if g.contains("terminal") || g.contains("command") || g.contains("powershell") || g.contains("run")
@@ -892,7 +897,9 @@ pub fn select_scoped_tools(
     if g.contains("browser") || g.contains("web") || g.contains("url") || g.contains("search")
         || g.contains("site") || g.contains("page") || g.contains("tab") || g.contains("http")
     {
-        push_id("browser_action");
+        push_id("browser_dom_inspect");
+        push_id("browser_actuate");
+        push_id("browser_tabs");
         push_id("web_search");
         push_id("fetch_url");
     }
@@ -902,8 +909,9 @@ pub fn select_scoped_tools(
         push_id("coding_agent");
     }
     if g.contains("remember") || g.contains("memory") || g.contains("forget") || g.contains("recall") {
-        push_id("memory_remember");
-        push_id("memory_recall");
+        push_id("remember");
+        push_id("recall");
+        push_id("list_memories");
     }
     if g.contains("schedule") || g.contains("remind") || g.contains("every") || g.contains("timer") || g.contains("cron") {
         push_id("scheduler_manage");
@@ -914,7 +922,7 @@ pub fn select_scoped_tools(
         .filter(|t| {
             selected_ids.iter().any(|&id| id == t.id)
                 || last_tool == Some(t.id.as_str())
-                || (t.id.starts_with("mcp_") && g.contains("mcp"))
+                || (t.id == "mcp_call" && g.contains("mcp"))
         })
         .cloned()
         .collect();
@@ -922,13 +930,13 @@ pub fn select_scoped_tools(
     // If nothing matched (e.g. generic/ambiguous task), provide a compact core set
     if out.is_empty() && !is_pure_conversational_prompt(&g) {
         let core = [
-            "get_active_window",
+            "get_active_context",
             "launch_app",
-            "uia_inspect",
+            "find_ui_element",
             "computer",
-            "file_read",
+            "read_file",
             "execute_terminal",
-            "memory_recall",
+            "recall",
         ];
         out = all_tools
             .iter()
