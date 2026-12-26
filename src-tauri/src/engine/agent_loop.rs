@@ -130,13 +130,13 @@ impl AgentTurnLoop {
             "content": format!("User Goal: {}", self.goal)
         }));
 
-        let intensity = crate::engine::llm::TaskIntensity::Light;
-
         let mut turn_count = 0;
         let mut final_answer_str = String::new();
         let mut executed_tools_count = 0usize;
         let mut failed_tools_count = 0usize;
         let mut last_tool_failed = false;
+        let mut last_tool_name: Option<String> = None;
+        let mut invalid_retry_used = false;
         // Previous step id for ControlFlow dependency chaining (the field
         // was serialized but always empty on the agent path).
         let mut last_step_id: Option<String> = None;
@@ -147,6 +147,8 @@ impl AgentTurnLoop {
         // rest). Captured once at loop start like the autonomy snapshot.
         let require_plan_approval =
             crate::state::settings::load_settings().require_plan_approval;
+
+        let all_tools = self.tools.list_definitions();
 
         while turn_count < self.max_turns {
             turn_count += 1;
@@ -200,17 +202,15 @@ impl AgentTurnLoop {
                 }
             }
 
-            // Call LLM with the full conversation history
-            let llm_output = match self.llm.complete_messages_with_intensity(&messages, intensity).await {
+            // Scope tools offered to Holo3.1-4B to only those relevant to this step
+            let scoped_tools = select_scoped_tools(&self.goal, last_tool_name.as_deref(), &all_tools);
+            let openai_tools = to_openai_tools(&scoped_tools);
+
+            // Call local Holo3.1-4B with native function calling
+            let llm_resp = match self.llm.complete_with_tools(&messages, &openai_tools).await {
                 Ok(out) => out,
                 Err(e) => {
-                    let friendly_err = if e.contains("401") || e.to_lowercase().contains("invalid api key") || e.to_lowercase().contains("unauthorized") {
-                        format!("Authentication failed with {} (401 Unauthorized). Please verify your API key in Settings.", self.llm.provider)
-                    } else if e.contains("429") || e.to_lowercase().contains("rate limit") {
-                        format!("Rate limit reached for {} (429 Too Many Requests). Please wait a moment or switch models in Settings.", self.llm.provider)
-                    } else {
-                        format!("AI provider request failed at turn {}: {}", turn_count, e)
-                    };
+                    let friendly_err = format!("Local llama-server request failed at turn {}: {}", turn_count, e);
                     let _ = self.event_tx.send(ExecutionEvent::StepFailed {
                         execution_id: self.execution_id.clone(),
                         step_id: uuid::Uuid::new_v4().to_string(),
@@ -221,9 +221,6 @@ impl AgentTurnLoop {
                     return Err(friendly_err);
                 }
             };
-
-            // Parse model decision
-            let decision = parse_agent_decision(&llm_output);
 
             // Re-check cancellation after the LLM await: the user may have
             // cancelled while the model was thinking; without this the
@@ -245,6 +242,79 @@ impl AgentTurnLoop {
                     return Err("Execution was cancelled by user".to_string());
                 }
             }
+
+            // Convert native tool response + validate arguments against schema
+            let decision = match llm_resp {
+                crate::engine::llm::LlmToolResponse::FinalAnswer { thought, content } => {
+                    invalid_retry_used = false;
+                    AgentDecision::FinalAnswer {
+                        thought,
+                        text: content,
+                    }
+                }
+                crate::engine::llm::LlmToolResponse::ToolCall {
+                    id: _,
+                    name,
+                    arguments,
+                    thought,
+                } => {
+                    if let Some(def) = all_tools.iter().find(|t| t.id == name) {
+                        if let Err(schema_err) = crate::engine::llm::validate_tool_arguments(&def.input_schema, &arguments) {
+                            if !invalid_retry_used {
+                                invalid_retry_used = true;
+                                last_tool_failed = true;
+                                messages.push(json!({
+                                    "role": "user",
+                                    "content": format!(
+                                        "TOOL ARGUMENT ERROR for '{}': {}. Expected schema: {}. Please retry with valid arguments.",
+                                        name, schema_err, def.input_schema
+                                    )
+                                }));
+                                continue;
+                            }
+                            return Err(format!("Holo3.1-4B produced invalid arguments for '{}' twice: {}", name, schema_err));
+                        }
+                        invalid_retry_used = false;
+                        last_tool_name = Some(name.clone());
+                        AgentDecision::ToolCall {
+                            thought,
+                            tool_name: name,
+                            tool_args: arguments,
+                        }
+                    } else if !invalid_retry_used {
+                        invalid_retry_used = true;
+                        last_tool_failed = true;
+                        let allowed: Vec<&str> = scoped_tools.iter().map(|t| t.id.as_str()).collect();
+                        messages.push(json!({
+                            "role": "user",
+                            "content": format!(
+                                "UNKNOWN TOOL '{}'. Choose only from: [{}] or provide a direct final answer.",
+                                name,
+                                allowed.join(", ")
+                            )
+                        }));
+                        continue;
+                    } else {
+                        return Err(format!("Holo3.1-4B called unknown tool '{}' twice", name));
+                    }
+                }
+                crate::engine::llm::LlmToolResponse::Invalid { raw, reason } => {
+                    if !invalid_retry_used {
+                        invalid_retry_used = true;
+                        last_tool_failed = true;
+                        messages.push(json!({
+                            "role": "user",
+                            "content": format!(
+                                "FORMAT ERROR ({}). Call a tool using native function calling or reply with a clear final answer. Output began: {}",
+                                reason,
+                                crate::utils::truncate_str(&raw, 250)
+                            )
+                        }));
+                        continue;
+                    }
+                    return Err(format!("Holo3.1-4B produced invalid output twice: {}", reason));
+                }
+            };
 
             match decision {
                 AgentDecision::InvalidFormat { thought, text } => {
@@ -681,42 +751,147 @@ impl AgentTurnLoop {
         Ok(final_answer_str)
     }
 
-    /// Build comprehensive system prompt with all registered tools and their exact argument schemas
+    /// Build concise system prompt for Holo3.1-4B native function calling
     fn build_system_prompt(&self) -> String {
-        let tools_list = self.tools.list_definitions();
-        let mut tools_desc = String::new();
-        for t in &tools_list {
-            let schema_str = serde_json::to_string(&t.input_schema).unwrap_or_else(|_| "{}".to_string());
-            tools_desc.push_str(&format!("- {}: {}\n  Parameters: {}\n", t.id, t.description, schema_str));
-        }
-
-        format!(
-            "You are Dex, an autonomous ambient desktop AI assistant on Windows with direct OS and desktop actuation capabilities.\n\
-             You solve the user's request through a dynamic, iterative Reason + Act (ReAct) turn loop.\n\n\
-             AVAILABLE TOOLS AND SCHEMAS:\n{}\n\n\
-             DECISION FORMAT RULES:\n\
-             On each turn, you MUST output a valid JSON object with NO surrounding markdown or backticks (or a clean ```json block).\n\
-             To call a tool, respond with:\n\
-             {{\n\
-               \"thought\": \"your step-by-step reasoning on what to do next based on observations\",\n\
-               \"action\": \"tool_name\",\n\
-               \"action_input\": {{ \"exact_parameter_name\": \"value\" }}\n\
-             }}\n\n\
-             When you have achieved the goal, gathered enough information, or completed all requested actions, respond with:\n\
-             {{\n\
-               \"thought\": \"why the goal is now achieved\",\n\
-               \"final_answer\": \"your direct, comprehensive, helpful answer to the user confirming actions or summarizing findings\"\n\
-             }}\n\n\
-             CRITICAL BEHAVIOR RULES:\n\
-             1. DIRECT OS COMMANDS: When the user asks to open an app (e.g. 'open Spotify', 'launch VS Code'), immediately call 'launch_app' with {{\"app_name\": \"Spotify\"}}. Once the tool succeeds, confirm the action in 'final_answer' (e.g. 'I launched Spotify.'). NEVER say you cannot open an app if the tool reported success!\n\
-             2. DESKTOP MEDIA & HARDWARE: To play/pause music, use 'control_hardware_setting' with {{\"action\": \"media_play_pause\"}}. To adjust volume, use 'control_hardware_setting' with 'volume_up', 'volume_down', or 'volume_mute'. Never search the web for local playback.\n\
-             3. VISUAL SCREEN PERCEPTION: To locate specific buttons or text visually on screen (e.g. 'play button', 'search box'), call 'vlm_visual_ground' with {{\"target_description\": \"...\"}} or 'computer' with {{\"action\": \"screenshot\"}}. Use the returned coordinates to click using 'computer' with {{\"action\": \"left_click\", \"coordinate\": [x, y]}}.\n\
-             4. WEB SEARCH & RESEARCH: ONLY use 'web_search' or 'deep_research' when the user explicitly asks to look up information online or research a topic. NEVER use web search to perform local desktop actions.\n\
-             5. MULTI-APP ORCHESTRATION: To shuttle between Antigravity, ChatGPT, Spotify, and VS Code, use 'multi_app_orchestrator' with 'switch_app', 'copy_selection', or 'paste_text'.\n\
-             6. CONVERSATIONAL VS OS ACTUATION: If the user is asking a general question, coding question, explanation, greeting, or fact query (e.g. 'explain async in Rust', 'write a python snippet', 'who created Linux', 'hello'), immediately provide your complete, detailed Markdown response in 'final_answer' on turn 1! Do NOT call tools or search the web unless explicitly requested. If the user gives a desktop command, execute the relevant tool first.",
-            tools_desc
-        )
+        "You are Dex, a local-first Windows desktop AI assistant powered by Holo3.1-4B.\n\
+         You solve the user's request via native function calling and verify every action.\n\n\
+         RELIABILITY & BEHAVIOR RULES:\n\
+         1. RELIABILITY ORDER: Prefer direct commands/APIs (e.g. `launch_app`, `control_hardware_setting`, `file_read`, `execute_terminal`) first, then UI Automation (`uia_inspect`), then visual grounding (`vlm_visual_ground` + `computer`) only when semantic UIA is unavailable.\n\
+         2. VERIFY EVERY ACTION: After acting, inspect the observation or screen/window state to confirm the change actually happened. Stop after 3 failed attempts and report the exact failure.\n\
+         3. SCREEN COORDINATES: Visual coordinates are normalized in [0, 1000] relative to the screen.\n\
+         4. CODING DELEGATION: Never write project code directly—delegate coding tasks to `coding_agent`.\n\
+         5. CONVERSATIONAL QUERIES: If the user asks a general question or greeting that needs no desktop action, answer directly in plain text without calling tools."
+            .to_string()
     }
+}
+
+/// Convert `ToolDefinition`s into OpenAI `tools` JSON array for `llama-server --jinja`.
+pub fn to_openai_tools(defs: &[crate::tools::ToolDefinition]) -> Vec<Value> {
+    defs.iter()
+        .map(|t| {
+            json!({
+                "type": "function",
+                "function": {
+                    "name": t.id,
+                    "description": t.description,
+                    "parameters": t.input_schema
+                }
+            })
+        })
+        .collect()
+}
+
+/// Select only the tools relevant to the current goal/step (capped to keep
+/// Holo3.1-4B's context tight and tool selection accurate).
+pub fn select_scoped_tools(
+    goal: &str,
+    last_tool: Option<&str>,
+    all_tools: &[crate::tools::ToolDefinition],
+) -> Vec<crate::tools::ToolDefinition> {
+    let g = goal.to_lowercase();
+    let mut selected_ids: Vec<&str> = Vec::new();
+
+    let mut push_id = |id: &'static str| {
+        if !selected_ids.contains(&id) {
+            selected_ids.push(id);
+        }
+    };
+
+    // Desktop / app / UI interaction
+    if g.contains("open") || g.contains("launch") || g.contains("start") || g.contains("app") || g.contains("window") {
+        push_id("launch_app");
+        push_id("get_active_window");
+        push_id("uia_inspect");
+    }
+    if g.contains("click") || g.contains("button") || g.contains("screen") || g.contains("type")
+        || g.contains("scroll") || g.contains("screenshot") || g.contains("ui") || g.contains("mouse")
+    {
+        push_id("uia_inspect");
+        push_id("vlm_visual_ground");
+        push_id("computer");
+        push_id("get_active_window");
+    }
+    if g.contains("copy") || g.contains("paste") || g.contains("clipboard") || g.contains("between") || g.contains("switch") {
+        push_id("multi_app_orchestrator");
+        push_id("get_active_window");
+        push_id("computer");
+    }
+    if g.contains("volume") || g.contains("mute") || g.contains("music") || g.contains("spotify")
+        || g.contains("media") || g.contains("play") || g.contains("pause") || g.contains("brightness")
+    {
+        push_id("control_hardware_setting");
+        push_id("launch_app");
+    }
+    if g.contains("file") || g.contains("folder") || g.contains("read") || g.contains("write")
+        || g.contains("save") || g.contains("edit") || g.contains("directory")
+    {
+        push_id("file_read");
+        push_id("file_write");
+        push_id("list_directory");
+    }
+    if g.contains("terminal") || g.contains("command") || g.contains("powershell") || g.contains("run")
+        || g.contains("git") || g.contains("build") || g.contains("test") || g.contains("script")
+    {
+        push_id("execute_terminal");
+    }
+    if g.contains("browser") || g.contains("web") || g.contains("url") || g.contains("search")
+        || g.contains("site") || g.contains("page") || g.contains("tab") || g.contains("http")
+    {
+        push_id("browser_action");
+        push_id("web_search");
+        push_id("fetch_url");
+    }
+    if g.contains("code") || g.contains("implement") || g.contains("refactor") || g.contains("fix bug")
+        || g.contains("claude") || g.contains("codex") || g.contains("agy") || g.contains("antigravity")
+    {
+        push_id("coding_agent");
+    }
+    if g.contains("remember") || g.contains("memory") || g.contains("forget") || g.contains("recall") {
+        push_id("memory_remember");
+        push_id("memory_recall");
+    }
+    if g.contains("schedule") || g.contains("remind") || g.contains("every") || g.contains("timer") || g.contains("cron") {
+        push_id("scheduler_manage");
+    }
+
+    let mut out: Vec<crate::tools::ToolDefinition> = all_tools
+        .iter()
+        .filter(|t| {
+            selected_ids.iter().any(|&id| id == t.id)
+                || last_tool == Some(t.id.as_str())
+                || (t.id.starts_with("mcp_") && g.contains("mcp"))
+        })
+        .cloned()
+        .collect();
+
+    // If nothing matched (e.g. generic/ambiguous task), provide a compact core set
+    if out.is_empty() && !is_pure_conversational_prompt(&g) {
+        let core = [
+            "get_active_window",
+            "launch_app",
+            "uia_inspect",
+            "computer",
+            "file_read",
+            "execute_terminal",
+            "memory_recall",
+        ];
+        out = all_tools
+            .iter()
+            .filter(|t| core.contains(&t.id.as_str()))
+            .cloned()
+            .collect();
+    }
+
+    out.truncate(12);
+    out
+}
+
+fn is_pure_conversational_prompt(g: &str) -> bool {
+    let trimmed = g.trim();
+    matches!(trimmed, "hi" | "hello" | "hey" | "thanks" | "thank you")
+        || trimmed.starts_with("explain ")
+        || trimmed.starts_with("what is ")
+        || trimmed.starts_with("who is ")
 }
 
 /// ReAct-path plan gate: with `require_plan_approval` on, the FIRST tool

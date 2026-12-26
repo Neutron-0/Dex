@@ -662,6 +662,27 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       // is string-on-success / throw-on-failure.
       throw new Error('Browser preview: no backend available to test the connection. Use the desktop app.');
 
+    case 'llama_server_status':
+    case 'stop_llama_server':
+      return {
+        running: false,
+        healthy: false,
+        pid: null,
+        port: 8080,
+        base_url: 'http://127.0.0.1:8080/v1',
+        binary_path: 'llama-server',
+        model_path: '',
+        mmproj_path: '',
+        ctx_size: 8192,
+        gpu_layers: 99,
+        restarts: 0,
+        last_error: null,
+      } as unknown as T;
+
+    case 'start_llama_server':
+    case 'restart_llama_server':
+      throw new Error('Browser preview: llama-server can only be started in the desktop app.');
+
     case 'show_main_window':
     case 'hide_pet_window':
     case 'pet_drag_start':

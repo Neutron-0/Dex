@@ -225,6 +225,10 @@ impl Tool for ComputerTool {
                 "frameId": {
                     "type": "string",
                     "description": "Optional frame ID the action was planned against"
+                },
+                "normalized": {
+                    "type": "boolean",
+                    "description": "If true, interpret [x, y] as Holo3.1-4B normalized [0, 1000] coordinates"
                 }
             }
         })
@@ -249,7 +253,7 @@ impl Tool for ComputerTool {
             other => other,
         };
 
-        let coord = arguments
+        let raw_coord = arguments
             .get("coordinate")
             .or_else(|| arguments.get("coords"))
             .or_else(|| arguments.get("point"))
@@ -270,6 +274,21 @@ impl Tool for ComputerTool {
                 let y = i32::try_from(arguments.get("y").and_then(|v| v.as_i64())?).ok()?;
                 Some((x, y))
             });
+
+        let is_normalized = arguments
+            .get("normalized")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false);
+        let coord = raw_coord.map(|(x, y)| {
+            if is_normalized {
+                let (vl, vt, vw, vh) = virtual_desktop_bounds();
+                crate::native::dpi::DpiCoordinateNormalizer::holo_to_virtual_desktop_pixel(
+                    x as f64, y as f64, vl, vt, vw, vh,
+                )
+            } else {
+                (x, y)
+            }
+        });
 
         match action {
             "screenshot" => {
@@ -579,6 +598,24 @@ impl Tool for ComputerTool {
             other => Err(ToolError::InvalidArguments(format!("Unknown action: {other}"))),
         }
     }
+}
+
+fn virtual_desktop_bounds() -> (i32, i32, i32, i32) {
+    #[cfg(target_os = "windows")]
+    unsafe {
+        use windows::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN,
+        };
+        let vl = GetSystemMetrics(SM_XVIRTUALSCREEN);
+        let vt = GetSystemMetrics(SM_YVIRTUALSCREEN);
+        let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+        let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+        if vw > 0 && vh > 0 {
+            return (vl, vt, vw, vh);
+        }
+    }
+    (0, 0, 1920, 1080)
 }
 
 #[cfg(test)]

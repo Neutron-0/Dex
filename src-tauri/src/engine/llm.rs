@@ -6,6 +6,24 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
+#[derive(Debug, Clone, PartialEq)]
+pub enum LlmToolResponse {
+    ToolCall {
+        id: String,
+        name: String,
+        arguments: Value,
+        thought: String,
+    },
+    FinalAnswer {
+        thought: String,
+        content: String,
+    },
+    Invalid {
+        raw: String,
+        reason: String,
+    },
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PlanStepDto {
     pub intent: String,
@@ -368,6 +386,275 @@ impl LlmClient {
         let res = self.complete_chat("You are Dex assistant verification.", prompt).await?;
         Ok(format!("Connected to local llama-server ({model}): {}", res.trim()))
     }
+
+    /// Call local `llama-server` with OpenAI-compatible `tools` definitions
+    /// (`--jinja`) and parse either structured `tool_calls` or Holo3.1-4B
+    /// `<tool_call><function=...><parameter=...>` XML fallback.
+    pub async fn complete_with_tools(
+        &self,
+        messages: &[Value],
+        openai_tools: &[Value],
+    ) -> Result<LlmToolResponse, String> {
+        let base_url = self.resolve_base_url();
+        if !crate::utils::is_local_url(&base_url) {
+            return Err(format!(
+                "Refusing non-local LLM endpoint '{base_url}': Dex only connects to local llama-server on 127.0.0.1."
+            ));
+        }
+
+        let gate = crate::privacy::PrivacyGate::shared();
+        let payload_sample = messages
+            .iter()
+            .filter_map(|m| m["content"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        gate.validate_egress(&payload_sample, &base_url)
+            .map_err(|e| format!("Privacy policy blocked LLM request: {e}"))?;
+
+        let url = format!("{base_url}/chat/completions");
+        let mut body = json!({
+            "model": self.resolve_model(),
+            "messages": messages,
+            "temperature": 0.2,
+            "max_tokens": 2048
+        });
+        if !openai_tools.is_empty() {
+            body["tools"] = Value::Array(openai_tools.to_vec());
+            body["tool_choice"] = json!("auto");
+        }
+
+        let client = crate::utils::shared_http_client();
+        let resp = client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("Local llama-server request to {url} failed: {e}"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = read_error_capped(resp).await;
+            return Err(format!("Local llama-server returned HTTP {status}: {err_body}"));
+        }
+
+        let resp_json: Value = read_json_capped(resp).await?;
+        Ok(parse_holo_tool_response(&resp_json))
+    }
+}
+
+fn split_think_block(raw: &str) -> (String, String) {
+    let trimmed = raw.trim();
+    if let Some(start) = trimmed.find("<think>") {
+        if let Some(end_rel) = trimmed[start + 7..].find("</think>") {
+            let end = start + 7 + end_rel;
+            let thought = trimmed[start + 7..end].trim().to_string();
+            let rest = format!(
+                "{}{}",
+                trimmed[..start].trim(),
+                trimmed[end + 8..].trim()
+            );
+            return (thought, rest.trim().to_string());
+        }
+    }
+    (String::new(), trimmed.to_string())
+}
+
+fn parse_xml_param_value(raw: &str) -> Value {
+    let s = raw.trim();
+    if s.is_empty() {
+        return Value::String(String::new());
+    }
+    if s.starts_with('{')
+        || s.starts_with('[')
+        || s == "true"
+        || s == "false"
+        || s == "null"
+        || s.parse::<i64>().is_ok()
+        || s.parse::<f64>().is_ok()
+    {
+        if let Ok(parsed) = serde_json::from_str::<Value>(s) {
+            return parsed;
+        }
+    }
+    Value::String(s.to_string())
+}
+
+/// Parse an OpenAI `/v1/chat/completions` JSON response from `llama-server`
+/// running Holo3.1-4B (supporting native `message.tool_calls` and Holo3.1 XML
+/// `<tool_call><function=NAME><parameter=K>V</parameter></function></tool_call>`).
+pub fn parse_holo_tool_response(resp_json: &Value) -> LlmToolResponse {
+    let msg = &resp_json["choices"][0]["message"];
+    let raw_content = msg["content"].as_str().unwrap_or("");
+    let (thought, rest) = split_think_block(raw_content);
+
+    if let Some(tool_calls) = msg["tool_calls"].as_array() {
+        if let Some(tc) = tool_calls.first() {
+            let id = tc["id"].as_str().unwrap_or("call_0").to_string();
+            let name = tc["function"]["name"]
+                .as_str()
+                .unwrap_or("")
+                .trim()
+                .to_string();
+            if name.is_empty() {
+                return LlmToolResponse::Invalid {
+                    raw: tc.to_string(),
+                    reason: "tool_calls entry missing function.name".to_string(),
+                };
+            }
+            let args_val = match &tc["function"]["arguments"] {
+                Value::String(s) => {
+                    let s_trimmed = s.trim();
+                    if s_trimmed.is_empty() {
+                        json!({})
+                    } else {
+                        match serde_json::from_str::<Value>(s_trimmed) {
+                            Ok(v) => v,
+                            Err(e) => {
+                                return LlmToolResponse::Invalid {
+                                    raw: s.clone(),
+                                    reason: format!("Invalid JSON in tool_calls arguments: {e}"),
+                                };
+                            }
+                        }
+                    }
+                }
+                Value::Object(obj) => Value::Object(obj.clone()),
+                Value::Null => json!({}),
+                other => other.clone(),
+            };
+            return LlmToolResponse::ToolCall {
+                id,
+                name,
+                arguments: args_val,
+                thought,
+            };
+        }
+    }
+
+    // Holo3.1 XML tool-call fallback:
+    // <tool_call><function=NAME><parameter=PARAM>VALUE</parameter></function></tool_call>
+    if let Some(tc_start) = rest.find("<tool_call>") {
+        let Some(tc_end_rel) = rest[tc_start + 11..].find("</tool_call>") else {
+            return LlmToolResponse::Invalid {
+                raw: rest,
+                reason: "Unclosed <tool_call> block".to_string(),
+            };
+        };
+        let block = &rest[tc_start + 11..tc_start + 11 + tc_end_rel];
+        let Some(fn_start) = block.find("<function=") else {
+            return LlmToolResponse::Invalid {
+                raw: rest,
+                reason: "Missing <function=...> inside <tool_call>".to_string(),
+            };
+        };
+        let after_eq = &block[fn_start + 10..];
+        let Some(gt_pos) = after_eq.find('>') else {
+            return LlmToolResponse::Invalid {
+                raw: rest,
+                reason: "Malformed <function=...> tag".to_string(),
+            };
+        };
+        let fn_name = after_eq[..gt_pos].trim().to_string();
+        if fn_name.is_empty() {
+            return LlmToolResponse::Invalid {
+                raw: rest,
+                reason: "Empty function name in <tool_call>".to_string(),
+            };
+        }
+
+        let body_end = after_eq[gt_pos + 1..]
+            .find("</function>")
+            .map(|p| gt_pos + 1 + p)
+            .unwrap_or(after_eq.len());
+        let mut cursor = &after_eq[gt_pos + 1..body_end];
+        let mut map = serde_json::Map::new();
+        while let Some(p_start) = cursor.find("<parameter=") {
+            let p_after = &cursor[p_start + 11..];
+            let Some(p_gt) = p_after.find('>') else {
+                break;
+            };
+            let key = p_after[..p_gt].trim().to_string();
+            let val_area = &p_after[p_gt + 1..];
+            let Some(p_end) = val_area.find("</parameter>") else {
+                return LlmToolResponse::Invalid {
+                    raw: rest,
+                    reason: format!("Unclosed <parameter={key}> tag"),
+                };
+            };
+            let val_str = &val_area[..p_end];
+            if !key.is_empty() {
+                map.insert(key, parse_xml_param_value(val_str));
+            }
+            cursor = &val_area[p_end + 12..];
+        }
+
+        return LlmToolResponse::ToolCall {
+            id: "call_holo_xml_0".to_string(),
+            name: fn_name,
+            arguments: Value::Object(map),
+            thought,
+        };
+    }
+
+    if !rest.is_empty() {
+        return LlmToolResponse::FinalAnswer {
+            thought,
+            content: rest,
+        };
+    }
+
+    LlmToolResponse::Invalid {
+        raw: resp_json.to_string(),
+        reason: "Empty assistant message with no tool_calls".to_string(),
+    }
+}
+
+/// Validate parsed tool arguments against a tool's JSON `input_schema`.
+pub fn validate_tool_arguments(schema: &Value, args: &Value) -> Result<(), String> {
+    let obj = args
+        .as_object()
+        .ok_or_else(|| "Tool arguments must be a JSON object".to_string())?;
+
+    if let Some(required) = schema.get("required").and_then(|r| r.as_array()) {
+        for req in required {
+            if let Some(key) = req.as_str() {
+                match obj.get(key) {
+                    None | Some(Value::Null) => {
+                        return Err(format!("Missing required parameter '{key}'"));
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    if let Some(props) = schema.get("properties").and_then(|p| p.as_object()) {
+        for (key, val) in obj {
+            if val.is_null() {
+                continue;
+            }
+            if let Some(prop_schema) = props.get(key) {
+                if let Some(expected_type) = prop_schema.get("type").and_then(|t| t.as_str()) {
+                    let valid = match expected_type {
+                        "string" => val.is_string(),
+                        "integer" => val.is_i64() || val.is_u64(),
+                        "number" => val.is_number(),
+                        "boolean" => val.is_boolean(),
+                        "array" => val.is_array(),
+                        "object" => val.is_object(),
+                        _ => true,
+                    };
+                    if !valid {
+                        return Err(format!(
+                            "Parameter '{key}' expected type '{expected_type}', got {val}"
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    Ok(())
 }
 
 fn extract_json_array_str(text: &str) -> &str {
@@ -413,5 +700,67 @@ mod tests {
         assert!(local.is_local_endpoint());
         assert!(local.is_configured());
         assert_eq!(local.resolve_model(), "Holo3.1-4B");
+    }
+
+    #[test]
+    fn parse_holo_native_tool_calls_and_xml_fallback() {
+        let native_resp = json!({
+            "choices": [{
+                "message": {
+                    "content": "<think>Need to launch Spotify</think>",
+                    "tool_calls": [{
+                        "id": "call_1",
+                        "type": "function",
+                        "function": {
+                            "name": "launch_app",
+                            "arguments": "{\"app_name\":\"Spotify\"}"
+                        }
+                    }]
+                }
+            }]
+        });
+        match parse_holo_tool_response(&native_resp) {
+            LlmToolResponse::ToolCall { id, name, arguments, thought } => {
+                assert_eq!(id, "call_1");
+                assert_eq!(name, "launch_app");
+                assert_eq!(arguments["app_name"], "Spotify");
+                assert_eq!(thought, "Need to launch Spotify");
+            }
+            other => panic!("Expected ToolCall, got {other:?}"),
+        }
+
+        let xml_resp = json!({
+            "choices": [{
+                "message": {
+                    "content": "<think>Click button</think><tool_call><function=computer><parameter=action>left_click</parameter><parameter=coordinate>[500, 250]</parameter></function></tool_call>"
+                }
+            }]
+        });
+        match parse_holo_tool_response(&xml_resp) {
+            LlmToolResponse::ToolCall { name, arguments, thought, .. } => {
+                assert_eq!(name, "computer");
+                assert_eq!(thought, "Click button");
+                assert_eq!(arguments["action"], "left_click");
+                assert_eq!(arguments["coordinate"], json!([500, 250]));
+            }
+            other => panic!("Expected XML ToolCall, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn validate_tool_arguments_enforces_required_and_types() {
+        let schema = json!({
+            "type": "object",
+            "properties": {
+                "app_name": { "type": "string" },
+                "wait_ms": { "type": "integer" }
+            },
+            "required": ["app_name"]
+        });
+
+        assert!(validate_tool_arguments(&schema, &json!({ "app_name": "Notepad" })).is_ok());
+        assert!(validate_tool_arguments(&schema, &json!({})).is_err());
+        assert!(validate_tool_arguments(&schema, &json!({ "app_name": 123 })).is_err());
+        assert!(validate_tool_arguments(&schema, &json!({ "app_name": "Notepad", "wait_ms": "fast" })).is_err());
     }
 }

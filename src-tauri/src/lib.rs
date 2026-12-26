@@ -9,6 +9,7 @@ pub mod commands;
 pub mod computer_use;
 pub mod context;
 pub mod engine;
+pub mod llama_server;
 pub mod logging;
 pub mod native;
 pub mod onboarding;
@@ -528,6 +529,10 @@ pub fn run() {
             commands::settings::get_app_settings,
             commands::settings::save_app_settings,
             commands::settings::test_llm_connection,
+            commands::settings::llama_server_status,
+            commands::settings::start_llama_server,
+            commands::settings::stop_llama_server,
+            commands::settings::restart_llama_server,
             commands::system::get_system_stats,
             commands::system::list_desktop_windows,
             commands::system::show_main_window,
@@ -588,6 +593,7 @@ pub fn run() {
         .expect("error while building Dex application")
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
+                crate::llama_server::LlamaServerManager::shared().stop();
                 // Timeline writes are debounced; flush the pending entries so
                 // the last minutes of activity survive the shutdown.
                 let timeline = app_handle.state::<Arc<TimelineStore>>();
