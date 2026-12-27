@@ -29,6 +29,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
 
 pub struct VoicePipeline {
     recorder: Option<AudioCaptureHandle>,
+    wake_recorder: Option<AudioCaptureHandle>,
     asr: Arc<dyn AsrEngine>,
     injector: TextInjector,
     pub dictionary: PersonalDictionary,
@@ -68,6 +69,7 @@ impl VoicePipeline {
 
         let pipeline = Self {
             recorder,
+            wake_recorder: None,
             asr,
             injector: TextInjector::new(InjectionMode::Paste),
             dictionary: PersonalDictionary::new(),
@@ -116,6 +118,55 @@ impl VoicePipeline {
     pub fn process_wake_chunk(&self, samples: &[f32]) -> crate::voice::wakeword::WakeWordResult {
         let clean = self.aec.process_microphone_chunk(samples);
         self.wake_word.process_audio_with_asr(&clean, self.asr.as_ref())
+    }
+
+    pub fn ensure_wake_listener_started(&mut self) -> Result<(), String> {
+        if !self.wake_word.is_enabled() || self.wake_word.is_muted() {
+            return Ok(());
+        }
+        if self.wake_recorder.is_none() {
+            let rec = AudioCaptureHandle::new(None)?;
+            rec.start()?;
+            self.wake_recorder = Some(rec);
+        }
+        Ok(())
+    }
+
+    pub fn stop_wake_listener(&mut self) {
+        if let Some(rec) = self.wake_recorder.take() {
+            let _ = rec.stop();
+        }
+    }
+
+    /// Poll the low-CPU idle wake-word listener. Returns `Some("hey dex")` or `Some("stop")`.
+    pub fn poll_wake_listener(&mut self) -> Option<String> {
+        if !self.wake_word.is_enabled() || self.wake_word.is_muted() {
+            self.stop_wake_listener();
+            return None;
+        }
+        let state = self.get_state();
+        if state != VoiceState::Idle && !self.wake_word.is_playback_active() {
+            return None;
+        }
+        let rec = self.wake_recorder.as_mut()?;
+        if rec.is_stream_dead() || rec.is_capped() {
+            self.stop_wake_listener();
+            return None;
+        }
+        let chunk = rec.drain_new();
+        if chunk.is_empty() {
+            return None;
+        }
+        let res = self.process_wake_chunk(&chunk);
+        if res.detected {
+            if let Some(kw) = res.keyword {
+                let _ = self.event_tx.send(VoiceEvent::WakeWordDetected {
+                    keyword: kw.clone(),
+                });
+                return Some(kw);
+            }
+        }
+        None
     }
 
     pub fn barge_in_stop(&mut self) {
@@ -639,6 +690,9 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         // Barge-in / voice "stop" command stops TTS and cancels active execution.
         if crate::voice::wakeword::WakeWordEngine::is_stop_command(&transcript.text) {
             crate::voice::tts::stop_speaking();
+            if let Some(ref rt) = self.runtime {
+                let _ = rt.cancel_all_active().await;
+            }
             self.handle_cancelled(&session_id, "Voice stop command");
             return Ok(None);
         }

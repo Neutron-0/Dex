@@ -298,6 +298,17 @@ pub fn run() {
                 loop {
                     match voice_rx.recv().await {
                         Ok(event) => {
+                            let state_label = match &event {
+                                crate::voice::events::VoiceEvent::RecordingStarted { .. } => Some("Listening"),
+                                crate::voice::events::VoiceEvent::AssistantActionStarted { .. } => Some("Acting"),
+                                crate::voice::events::VoiceEvent::AssistantActionCompleted { .. }
+                                | crate::voice::events::VoiceEvent::Cancelled { .. }
+                                | crate::voice::events::VoiceEvent::Error { .. } => Some("Idle"),
+                                _ => None,
+                            };
+                            if let Some(lbl) = state_label {
+                                let _ = app_handle_voice.emit("assistant:state", lbl);
+                            }
                             let _ = app_handle_voice.emit("voice:event", &event);
                         }
                         Err(tokio::sync::broadcast::error::RecvError::Lagged(n)) => {
@@ -524,6 +535,132 @@ pub fn run() {
                             for task in due {
                                 let _ = runtime.start_execution(task.goal).await;
                             }
+                        }
+                    }
+                });
+            }
+
+            // 5. Bind TTS to shared AEC & WakeWordEngine + auto-start/health-check llama-server
+            {
+                let tts_state = app.state::<commands::voice::NativeTtsHandle>().inner().clone();
+                let voice_for_bind = app.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                tauri::async_runtime::spawn(async move {
+                    {
+                        let p = voice_for_bind.0.lock().await;
+                        tts_state.0.bind_voice_loop(p.aec.clone(), p.wake_word.clone());
+                    }
+
+                    // Auto-start local Holo3.1-4B llama-server on launch if configured
+                    let initial_settings = crate::state::settings::load_settings();
+                    if !initial_settings.llama_model_path.trim().is_empty() {
+                        if let Err(err) = crate::llama_server::LlamaServerManager::shared()
+                            .start(&initial_settings)
+                            .await
+                        {
+                            log::error!(target: "llama_server", "Auto-start failed: {err}");
+                            let _ = tts_state
+                                .0
+                                .speak(
+                                    "Local Holo model server could not start. Please check your model path in Settings.",
+                                    None,
+                                    None,
+                                    None,
+                                )
+                                .await;
+                        }
+                    }
+
+                    // Periodic health-check & crash-restart with exponential backoff (2s, 4s, 8s)
+                    let mut consecutive_crashes = 0u32;
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+                        let s = crate::state::settings::load_settings();
+                        if s.llama_model_path.trim().is_empty() {
+                            continue;
+                        }
+                        let mgr = crate::llama_server::LlamaServerManager::shared();
+                        let healthy = crate::llama_server::LlamaServerManager::health_check(s.llama_port)
+                            .await
+                            .unwrap_or(false);
+                        if healthy {
+                            consecutive_crashes = 0;
+                            continue;
+                        }
+                        if !mgr.is_child_running() && consecutive_crashes < 3 {
+                            let backoff_secs = 2u64 << consecutive_crashes;
+                            consecutive_crashes += 1;
+                            log::warn!(
+                                target: "llama_server",
+                                "llama-server unhealthy; restarting in {backoff_secs}s (attempt {consecutive_crashes}/3)"
+                            );
+                            tokio::time::sleep(std::time::Duration::from_secs(backoff_secs)).await;
+                            if let Err(e) = mgr.restart(&s).await {
+                                log::error!(target: "llama_server", "Restart failed: {e}");
+                                if consecutive_crashes >= 3 {
+                                    let _ = tts_state
+                                        .0
+                                        .speak(
+                                            "Local Holo model server crashed and could not restart.",
+                                            None,
+                                            None,
+                                            None,
+                                        )
+                                        .await;
+                                }
+                            }
+                        }
+                    }
+                });
+            }
+
+            // 6. Continuous low-CPU wake-word listener loop ("Hey Dex" + "stop" barge-in)
+            {
+                let wake_app = app.handle().clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                        let settings = crate::state::settings::load_settings();
+                        let voice_state = wake_app.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                        let tts_state = wake_app.state::<commands::voice::NativeTtsHandle>().inner().clone();
+                        let rt_state = wake_app.state::<ExecutionRuntime>().inner().clone();
+
+                        if !settings.wake_word_enabled || settings.wake_word_muted {
+                            let mut guard = voice_state.0.lock().await;
+                            guard.stop_wake_listener();
+                            continue;
+                        }
+
+                        let detected = {
+                            let mut guard = voice_state.0.lock().await;
+                            if guard.ensure_wake_listener_started().is_err() {
+                                None
+                            } else {
+                                guard.poll_wake_listener()
+                            }
+                        };
+
+                        let Some(kw) = detected else {
+                            continue;
+                        };
+
+                        if kw == "stop" {
+                            tts_state.0.stop().await;
+                            let _ = rt_state.cancel_all_active().await;
+                            let mut guard = voice_state.0.lock().await;
+                            guard.barge_in_stop();
+                            let _ = wake_app.emit("assistant:state", "Idle");
+                        } else if kw == "hey dex" {
+                            {
+                                let mut guard = voice_state.0.lock().await;
+                                guard.stop_wake_listener();
+                            }
+                            let _ = wake_app.emit("assistant:state", "Listening");
+                            let _ = tts_state.0.speak("Yes?", None, None, None).await;
+                            let mut guard = voice_state.0.lock().await;
+                            let _ = guard.start_session(
+                                crate::voice::events::DictationMode::Toggle,
+                                crate::voice::events::VoiceSessionType::Assistant,
+                            );
                         }
                     }
                 });

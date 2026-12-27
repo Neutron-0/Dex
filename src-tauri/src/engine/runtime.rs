@@ -1052,6 +1052,30 @@ impl ExecutionRuntime {
         }
     }
 
+    /// Cancel all currently running/paused/waiting executions (e.g. voice "stop" or kill switch).
+    pub async fn cancel_all_active(&self) -> usize {
+        let ids: Vec<String> = {
+            let active = self.active_executions.read().await;
+            active
+                .iter()
+                .filter(|(_, e)| {
+                    !matches!(
+                        e.status,
+                        ExecutionStatus::Completed | ExecutionStatus::Failed | ExecutionStatus::Cancelled
+                    )
+                })
+                .map(|(id, _)| id.clone())
+                .collect()
+        };
+        let mut count = 0usize;
+        for id in ids {
+            if self.cancel_execution(&id).await.is_ok() {
+                count += 1;
+            }
+        }
+        count
+    }
+
     /// Pause a running execution. The run loop parks on Paused at the next
     /// step/turn boundary; in-flight tools finish first.
     pub async fn pause_execution(&self, execution_id: &str) -> Result<(), String> {

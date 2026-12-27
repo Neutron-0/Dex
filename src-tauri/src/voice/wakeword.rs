@@ -42,6 +42,7 @@ pub struct WakeWordEngine {
     config: WakeWordConfig,
     active: Arc<AtomicBool>,
     muted: Arc<AtomicBool>,
+    playback_active: Arc<AtomicBool>,
     audio_history: std::sync::Mutex<VecDeque<f32>>,
     last_detection: std::sync::Mutex<Option<Instant>>,
 }
@@ -54,9 +55,18 @@ impl WakeWordEngine {
             config,
             active: Arc::new(AtomicBool::new(enabled)),
             muted: Arc::new(AtomicBool::new(false)),
+            playback_active: Arc::new(AtomicBool::new(false)),
             audio_history: std::sync::Mutex::new(VecDeque::with_capacity(max_history.max(32_000))),
             last_detection: std::sync::Mutex::new(None),
         }
+    }
+
+    pub fn set_playback_active(&self, playing: bool) {
+        self.playback_active.store(playing, Ordering::SeqCst);
+    }
+
+    pub fn is_playback_active(&self) -> bool {
+        self.playback_active.load(Ordering::SeqCst)
     }
 
     pub fn set_enabled(&self, enabled: bool) {
@@ -163,8 +173,17 @@ impl WakeWordEngine {
             buf.iter().copied().collect()
         };
 
+        if window.len() < 4000 {
+            return WakeWordResult {
+                detected: false,
+                keyword: None,
+                confidence: 0.0,
+                latency_ms: start_time.elapsed().as_millis() as u32,
+            };
+        }
+
         let acoustic = self.process_audio_chunk(chunk);
-        if !acoustic.detected || window.len() < 4000 {
+        if acoustic.confidence < 0.35 {
             return WakeWordResult {
                 detected: false,
                 keyword: None,
@@ -173,8 +192,22 @@ impl WakeWordEngine {
             };
         }
 
-        if let Ok(transcript) = asr.transcribe(&window, &crate::voice::asr::AsrOptions::default()) {
-            if Self::matches_wake_phrase(&transcript.text) {
+        const WAKE_GRAMMAR: &[&str] = &["hey dex", "dex", "stop", "cancel", "[unk]"];
+        if let Ok(transcript) = asr.transcribe_grammar(&window, WAKE_GRAMMAR) {
+            let playing = self.is_playback_active();
+            if Self::is_stop_command(&transcript.text) {
+                if let Ok(mut buf) = self.audio_history.lock() {
+                    buf.clear();
+                }
+                return WakeWordResult {
+                    detected: true,
+                    keyword: Some("stop".to_string()),
+                    confidence: 0.95,
+                    latency_ms: start_time.elapsed().as_millis() as u32,
+                };
+            }
+            // During TTS playback, ignore wake words (AEC residual protection); only "stop" is accepted.
+            if !playing && Self::matches_wake_phrase(&transcript.text) {
                 if let Ok(mut buf) = self.audio_history.lock() {
                     buf.clear();
                 }

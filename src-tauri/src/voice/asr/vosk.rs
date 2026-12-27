@@ -169,4 +169,39 @@ impl AsrEngine for VoskEngine {
             language: options.language.clone(),
         })
     }
+
+    fn transcribe_grammar(&self, samples: &[f32], phrases: &[&str]) -> Result<Transcript, String> {
+        let start = Instant::now();
+        self.cancel_flag.store(false, Ordering::SeqCst);
+        self.ensure_loaded()?;
+
+        let guard = self.model.lock().map_err(|e| e.to_string())?;
+        let model = guard
+            .as_ref()
+            .ok_or_else(|| format!("Vosk model not loaded from {}", self.model_path.display()))?;
+
+        let mut recognizer = vosk::Recognizer::new_with_grammar(model, 16000.0, phrases)
+            .ok_or_else(|| "Failed to create Vosk grammar recognizer".to_string())?;
+
+        let pcm_samples: Vec<i16> = samples
+            .iter()
+            .map(|&s| (s.clamp(-1.0, 1.0) * 32767.0) as i16)
+            .collect();
+
+        for chunk in pcm_samples.chunks(8000) {
+            if self.cancel_flag.load(Ordering::SeqCst) {
+                return Err("Transcription cancelled".to_string());
+            }
+            let _ = recognizer.accept_waveform(chunk);
+        }
+        let result = recognizer.final_result();
+        let text = result.single().map(|s| s.text).unwrap_or_default();
+
+        Ok(Transcript {
+            text: text.to_string(),
+            confidence: None,
+            duration: start.elapsed(),
+            language: None,
+        })
+    }
 }

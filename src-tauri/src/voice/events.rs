@@ -76,6 +76,9 @@ pub enum VoiceEvent {
         session_id: String,
         reason: String,
     },
+    WakeWordDetected {
+        keyword: String,
+    },
     Error {
         session_id: Option<String>,
         error: String,

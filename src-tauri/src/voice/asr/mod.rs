@@ -40,6 +40,11 @@ pub trait AsrEngine: Send + Sync {
     /// Transcribe 16 kHz mono f32 audio samples
     fn transcribe(&self, audio: &[f32], options: &AsrOptions) -> Result<Transcript, String>;
 
+    /// Transcribe with a restricted phrase grammar (for low-CPU wake-word / stop spotting).
+    fn transcribe_grammar(&self, audio: &[f32], _phrases: &[&str]) -> Result<Transcript, String> {
+        self.transcribe(audio, &AsrOptions::default())
+    }
+
     /// Abort active decode if supported
     fn cancel(&self);
 

@@ -27,7 +27,7 @@ import { useExecutionStore } from '../../stores/executionStore';
 import { useChatStore } from '../../stores/chatStore';
 import { ttsService } from '../../services/ttsService';
 import { webSpeechService } from '../../services/webSpeechService';
-import { safeInvoke, isTauri } from '../../services/tauriBridge';
+import { safeInvoke, isTauri, listenOwned } from '../../services/tauriBridge';
 
 export const FloatingWidget: React.FC = () => {
   const mood = usePetStore((s) => s.mood);
@@ -54,7 +54,27 @@ export const FloatingWidget: React.FC = () => {
   const overrideTimerRef = React.useRef<number | null>(null);
   const annoyedTimerRef = React.useRef<number | null>(null);
   const [isDraggingPet, setIsDraggingPet] = useState(false);
+  const [wakeMuted, setWakeMuted] = useState(false);
   const clickStreakRef = React.useRef<number[]>([]);
+
+  useEffect(() => {
+    void safeInvoke<{ enabled: boolean; muted: boolean }>('get_wake_word_status')
+      .then((s) => setWakeMuted(Boolean(s?.muted)))
+      .catch(() => {});
+    void listenOwned<boolean>('widget:wake-mute', 'voice:wake-mute-toggled', (ev) => {
+      setWakeMuted(Boolean(ev.payload));
+    });
+  }, []);
+
+  const execStatusForLabel = useExecutionStore((s) => s.status);
+  const assistantStateLabel = React.useMemo(() => {
+    if (execStatusForLabel === 'waiting_approval') return 'Awaiting approval';
+    if (voiceState === 'listening') return 'Listening';
+    if (voiceState === 'transcribing' || voiceState === 'routing' || execStatusForLabel === 'planning') return 'Thinking';
+    if (execStatusForLabel === 'executing' || execStatusForLabel === 'observing' || execStatusForLabel === 'recovering') return 'Acting';
+    if (mood === 'speaking') return 'Speaking';
+    return 'Idle';
+  }, [execStatusForLabel, voiceState, mood]);
 
   // Clear widget timers on unmount (override clip + annoyed mood).
   React.useEffect(() => {
@@ -520,6 +540,23 @@ export const FloatingWidget: React.FC = () => {
       className="w-[260px] h-[320px] select-none flex flex-col items-center justify-center relative bg-transparent overflow-hidden"
     >
       {/* 1. Dynamic Floating Speech Bubble (Only appears when talking, listening, or on feedback) */}
+      <div className="flex items-center gap-1.5 mb-0.5">
+        <span className="px-2 py-0.5 rounded-full bg-[#131422]/90 border border-[#2a2c44] text-[10px] font-medium text-gray-200 shadow">
+          {assistantStateLabel}
+        </span>
+        {wakeMuted && (
+          <button
+            onClick={(e) => {
+              e.stopPropagation();
+              void safeInvoke<boolean>('toggle_wake_word_mute').then((m) => setWakeMuted(Boolean(m))).catch(() => {});
+            }}
+            title="Wake word muted (click or press Ctrl+Shift+M to unmute)"
+            className="px-2 py-0.5 rounded-full bg-rose-600/90 text-white text-[10px] font-semibold flex items-center gap-1 shadow"
+          >
+            <MicOff className="w-2.5 h-2.5" /> MUTED
+          </button>
+        )}
+      </div>
       <div
         data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
