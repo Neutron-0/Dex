@@ -135,6 +135,8 @@ impl AgentTurnLoop {
         let mut executed_tools_count = 0usize;
         let mut failed_tools_count = 0usize;
         let mut consecutive_failures = 0u32;
+        let mut last_observation_hash: Option<u64> = None;
+        let mut identical_state_count = 0u32;
         let mut last_tool_failed = false;
         let mut last_tool_name: Option<String> = None;
         let mut invalid_retry_used = false;
@@ -758,8 +760,34 @@ impl AgentTurnLoop {
                         truncated_observation
                     };
 
+                    // Detect repeated identical state across actuation steps
+                    let obs_hash = fnv1a_hash(&observation_text);
+                    let is_act_tool = !matches!(
+                        tool_name.as_str(),
+                        "read_file" | "list_directory" | "search_files" | "get_active_context" | "list_windows" | "dump_window_accessibility_tree" | "recall" | "list_memories"
+                    );
+                    if is_act_tool && last_observation_hash == Some(obs_hash) {
+                        identical_state_count = identical_state_count.saturating_add(1);
+                        if identical_state_count >= 2 {
+                            execution.status = ExecutionStatus::Failed;
+                            return Err(format!(
+                                "Stopped after repeated identical state following '{}' — the desktop state did not change.",
+                                tool_name
+                            ));
+                        }
+                    } else {
+                        identical_state_count = 0;
+                    }
+                    last_observation_hash = Some(obs_hash);
+
                     // FEED OBSERVATION BACK TO MODEL
-                    // We append the assistant's previous call and the user/system observation
+                    // Keep only the latest screenshot (strip older image_url parts if any)
+                    for m in &mut messages {
+                        if let Some(arr) = m.get_mut("content").and_then(|c| c.as_array_mut()) {
+                            arr.retain(|part| part.get("type").and_then(|t| t.as_str()) != Some("image_url"));
+                        }
+                    }
+
                     messages.push(json!({
                         "role": "assistant",
                         "content": format!("Thought: {}\nAction: {}\nAction Input: {}", thought, tool_name, tool_args)
@@ -770,14 +798,22 @@ impl AgentTurnLoop {
                         "content": format!("Observation: {}", model_observation)
                     }));
 
-                    // Sliding window context management: keep system prompt [0] + user goal [1] + summary marker + last 8 turns
-                    if messages.len() > 12 {
+                    // Compact context: system prompt [0] + user goal [1] + short task summary + last 6 messages
+                    if messages.len() > 9 {
                         let mut pruned = vec![messages[0].clone(), messages[1].clone()];
+                        let summary_steps: Vec<String> = execution
+                            .steps
+                            .iter()
+                            .rev()
+                            .take(4)
+                            .rev()
+                            .filter_map(|s| s.tool_name.as_ref().map(|t| format!("{t}:{:?}", s.status)))
+                            .collect();
                         pruned.push(json!({
                             "role": "system",
-                            "content": "[Context pruned: previous turns condensed to preserve context window]"
+                            "content": format!("[Task summary: {} recent steps: {}]", execution.steps.len(), summary_steps.join(", "))
                         }));
-                        let tail_start = messages.len().saturating_sub(8);
+                        let tail_start = messages.len().saturating_sub(6);
                         pruned.extend_from_slice(&messages[tail_start..]);
                         messages = pruned;
                     }
@@ -811,8 +847,8 @@ impl AgentTurnLoop {
         "You are Dex, a local-first Windows desktop AI assistant powered by Holo3.1-4B.\n\
          You solve the user's request via native function calling and verify every action.\n\n\
          RELIABILITY & BEHAVIOR RULES:\n\
-         1. RELIABILITY ORDER: Prefer direct commands/APIs (e.g. `launch_app`, `control_hardware_setting`, `read_file`, `execute_terminal`) first, then UI Automation (`find_ui_element`, `ui_automation_actuator`), then visual grounding (`vlm_visual_ground` + `computer`) only when semantic UIA is unavailable.\n\
-         2. VERIFY EVERY ACTION: After acting, inspect the observation or screen/window state to confirm the change actually happened. Stop after 3 failed attempts and report the exact failure.\n\
+         1. RELIABILITY ORDER: Prefer direct commands/APIs (`launch_app`, `control_hardware_setting`, `read_file`, `execute_terminal`) first, then UI Automation (`find_ui_element`, `ui_automation_actuator`, `dump_window_accessibility_tree`), then browser bridge (`browser_dom_inspect`, `browser_actuate`, `browser_tabs`), then screenshot and click (`vlm_visual_ground` + `computer`) only when semantic methods cannot.\n\
+         2. OBSERVE -> ACT -> VERIFY: After every action, verify the target state changed. Stop after 3 consecutive failures or a repeated identical state and explain why.\n\
          3. SCREEN COORDINATES: Visual coordinates are normalized in [0, 1000] relative to the screen.\n\
          4. CODING DELEGATION: Never write project code directly—delegate coding tasks to `coding_agent`.\n\
          5. CONVERSATIONAL QUERIES: If the user asks a general question or greeting that needs no desktop action, answer directly in plain text without calling tools."
@@ -947,6 +983,15 @@ pub fn select_scoped_tools(
 
     out.truncate(12);
     out
+}
+
+fn fnv1a_hash(s: &str) -> u64 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in s.as_bytes() {
+        h ^= *b as u64;
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
 }
 
 fn is_pure_conversational_prompt(g: &str) -> bool {

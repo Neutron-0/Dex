@@ -185,4 +185,30 @@ mod tests {
         assert!((nx - 500.0).abs() < 0.1);
         assert!((ny - 500.0).abs() < 0.1);
     }
+
+    #[test]
+    fn holo_mapping_at_100_125_and_150_scaling_and_negative_origins() {
+        for (scale, width, height) in [(1.0f32, 1920, 1080), (1.25f32, 2400, 1350), (1.5f32, 2880, 1620)] {
+            let mon = DisplayMonitorInfo {
+                id: format!("MON_{scale}"),
+                is_primary: true,
+                scale_factor: scale,
+                virtual_rect: (0, 0, width, height),
+            };
+            let (cx, cy) = DpiCoordinateNormalizer::holo_to_monitor_pixel(500.0, 500.0, &mon);
+            assert!((cx - width / 2).abs() <= 1, "scale {scale} x={cx}");
+            assert!((cy - height / 2).abs() <= 1, "scale {scale} y={cy}");
+        }
+
+        // Negative origin monitor above and left of primary
+        let neg_mon = DisplayMonitorInfo {
+            id: "NEG".to_string(),
+            is_primary: false,
+            scale_factor: 1.25,
+            virtual_rect: (-1920, -1080, 0, 0),
+        };
+        let (nx, ny) = DpiCoordinateNormalizer::holo_to_monitor_pixel(250.0, 750.0, &neg_mon);
+        assert!((nx - (-1440)).abs() <= 1);
+        assert!((ny - (-270)).abs() <= 1);
+    }
 }

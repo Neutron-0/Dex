@@ -226,9 +226,10 @@ impl Tool for ComputerTool {
                     "type": "string",
                     "description": "Optional frame ID the action was planned against"
                 },
-                "normalized": {
-                    "type": "boolean",
-                    "description": "If true, interpret [x, y] as Holo3.1-4B normalized [0, 1000] coordinates"
+                "coordinate_space": {
+                    "type": "string",
+                    "enum": ["normalized", "pixel"],
+                    "description": "Coordinate space for [x, y] (default: 'normalized' [0, 1000] for Holo3.1-4B; 'pixel' is internal)"
                 }
             }
         })
@@ -275,20 +276,8 @@ impl Tool for ComputerTool {
                 Some((x, y))
             });
 
-        let is_normalized = arguments
-            .get("normalized")
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false);
-        let coord = raw_coord.map(|(x, y)| {
-            if is_normalized {
-                let (vl, vt, vw, vh) = virtual_desktop_bounds();
-                crate::native::dpi::DpiCoordinateNormalizer::holo_to_virtual_desktop_pixel(
-                    x as f64, y as f64, vl, vt, vw, vh,
-                )
-            } else {
-                (x, y)
-            }
-        });
+        let bounds = virtual_desktop_bounds();
+        let coord = raw_coord.map(|(x, y)| resolve_coordinate(x, y, &arguments, bounds));
 
         match action {
             "screenshot" => {
@@ -432,10 +421,9 @@ impl Tool for ComputerTool {
                     .and_then(|v| v.as_array())
                     .and_then(|arr| {
                         if arr.len() >= 2 {
-                            Some((
-                                i32::try_from(arr[0].as_i64()?).ok()?,
-                                i32::try_from(arr[1].as_i64()?).ok()?,
-                            ))
+                            let sx = i32::try_from(arr[0].as_i64()?).ok()?;
+                            let sy = i32::try_from(arr[1].as_i64()?).ok()?;
+                            Some(resolve_coordinate(sx, sy, &arguments, bounds))
                         } else {
                             None
                         }
@@ -600,6 +588,36 @@ impl Tool for ComputerTool {
     }
 }
 
+/// Resolve `[x, y]` into virtual desktop physical pixels.
+/// Defaults to Holo3.1-4B's `[0, 1000]` normalized space so a missing flag
+/// never misplaces a click; raw pixel input requires explicit
+/// `"coordinate_space": "pixel"` or `"normalized": false`.
+pub fn resolve_coordinate(
+    raw_x: i32,
+    raw_y: i32,
+    args: &serde_json::Value,
+    bounds: (i32, i32, i32, i32),
+) -> (i32, i32) {
+    let explicit_pixel = args
+        .get("coordinate_space")
+        .and_then(|v| v.as_str())
+        .is_some_and(|s| s.eq_ignore_ascii_case("pixel"))
+        || args.get("normalized").and_then(|v| v.as_bool()) == Some(false);
+    if explicit_pixel {
+        (raw_x, raw_y)
+    } else {
+        let (vl, vt, vw, vh) = bounds;
+        crate::native::dpi::DpiCoordinateNormalizer::holo_to_virtual_desktop_pixel(
+            raw_x as f64,
+            raw_y as f64,
+            vl,
+            vt,
+            vw,
+            vh,
+        )
+    }
+}
+
 fn virtual_desktop_bounds() -> (i32, i32, i32, i32) {
     #[cfg(target_os = "windows")]
     unsafe {
@@ -630,5 +648,31 @@ mod tests {
 
         assert_eq!(ComputerTool::compute_image_hash(b1), ComputerTool::compute_image_hash(b2));
         assert_ne!(ComputerTool::compute_image_hash(b1), ComputerTool::compute_image_hash(b3));
+    }
+
+    #[test]
+    fn default_coordinate_space_is_holo_normalized_not_raw_pixels() {
+        let dual_bounds = (-1920, 0, 3840, 1080);
+        // Missing coordinate_space/normalized flag MUST normalize [0,1000]
+        let mapped = resolve_coordinate(500, 500, &serde_json::json!({}), dual_bounds);
+        assert!(mapped.0.abs() <= 1);
+        assert!((mapped.1 - 540).abs() <= 1);
+
+        // Explicit pixel mode is preserved for internal callers
+        let raw = resolve_coordinate(
+            500,
+            500,
+            &serde_json::json!({ "coordinate_space": "pixel" }),
+            dual_bounds,
+        );
+        assert_eq!(raw, (500, 500));
+
+        let raw_legacy = resolve_coordinate(
+            500,
+            500,
+            &serde_json::json!({ "normalized": false }),
+            dual_bounds,
+        );
+        assert_eq!(raw_legacy, (500, 500));
     }
 }
