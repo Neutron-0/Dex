@@ -2,6 +2,7 @@
 
 pub mod activity;
 pub mod agents;
+pub mod approval;
 pub mod attention;
 pub mod cancel;
 pub mod collaboration;
@@ -666,6 +667,27 @@ pub fn run() {
                 });
             }
 
+            // 7. Global kill switch hotkey (Ctrl+Shift+K) stops everything immediately
+            if let Ok(sc) = "Ctrl+Shift+K".parse::<Shortcut>() {
+                let kill_app = app.handle().clone();
+                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let h = kill_app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            crate::approval::record_action_log("KILL_SWITCH: Ctrl+Shift+K pressed");
+                            let tts_state = h.state::<commands::voice::NativeTtsHandle>().inner().clone();
+                            let rt_state = h.state::<ExecutionRuntime>().inner().clone();
+                            let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                            tts_state.0.stop().await;
+                            let _ = rt_state.cancel_all_active().await;
+                            let mut guard = voice_state.0.lock().await;
+                            guard.barge_in_stop();
+                            let _ = h.emit("assistant:state", "Idle");
+                        });
+                    }
+                });
+            }
+
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -705,6 +727,9 @@ pub fn run() {
             commands::execution::pause_execution,
             commands::execution::resume_execution,
             commands::execution::approve_step,
+            commands::execution::get_action_log,
+            commands::execution::get_pending_approvals,
+            commands::execution::kill_switch_stop,
             commands::execution::get_execution,
             commands::execution::get_execution_history,
             commands::execution::get_payload,

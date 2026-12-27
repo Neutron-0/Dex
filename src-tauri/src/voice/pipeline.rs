@@ -701,6 +701,34 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         // BRANCH A: VOICE ASSISTANT MODE (Deterministic Router OR Engine)
         // -------------------------------------------------------------
         if session_type == VoiceSessionType::Assistant {
+            // If a low-risk approval request is pending, try resolving it by voice first.
+            match crate::approval::ApprovalService::shared().resolve_voice_transcript(&transcript.text) {
+                Ok(Some(dec)) => {
+                    self.reset_state();
+                    let msg = if dec.approved {
+                        "Approved."
+                    } else {
+                        "Rejected."
+                    };
+                    let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
+                        session_id: session_id.clone(),
+                        action_text: "Voice approval".to_string(),
+                        result_summary: msg.to_string(),
+                        duration_ms: 0,
+                    });
+                    return Ok(Some(msg.to_string()));
+                }
+                Err(high_risk_err) => {
+                    self.reset_state();
+                    let _ = self.event_tx.send(VoiceEvent::Error {
+                        session_id: Some(session_id.clone()),
+                        error: high_risk_err.clone(),
+                    });
+                    return Ok(Some(high_risk_err));
+                }
+                Ok(None) => {}
+            }
+
             *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Routing;
             let route_start = Instant::now();
             let routing = VoiceRouter::route(&transcript.text);

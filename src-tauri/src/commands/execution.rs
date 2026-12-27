@@ -53,6 +53,11 @@ pub async fn approve_step(
     approved: bool,
     runtime: State<'_, ExecutionRuntime>,
 ) -> Result<(), String> {
+    let _ = crate::approval::ApprovalService::shared().resolve(
+        &step_id,
+        crate::approval::ApprovalChannel::OnScreen,
+        approved,
+    );
     runtime.approve_step(&execution_id, &step_id, approved).await
 }
 
@@ -87,4 +92,28 @@ pub async fn get_payload(
     } else {
         Ok(None)
     }
+}
+
+#[tauri::command]
+pub async fn get_action_log(limit: Option<usize>) -> Result<Vec<String>, String> {
+    Ok(crate::approval::read_action_log(limit.unwrap_or(100)))
+}
+
+#[tauri::command]
+pub async fn get_pending_approvals() -> Result<Vec<crate::approval::ApprovalRequest>, String> {
+    Ok(crate::approval::ApprovalService::shared().list_pending())
+}
+
+#[tauri::command]
+pub async fn kill_switch_stop(
+    runtime: State<'_, ExecutionRuntime>,
+    tts: State<'_, crate::commands::voice::NativeTtsHandle>,
+    voice: State<'_, crate::commands::voice::VoicePipelineHandle>,
+) -> Result<(), String> {
+    crate::approval::record_action_log("KILL_SWITCH: user triggered emergency stop");
+    tts.0.stop().await;
+    let _ = runtime.cancel_all_active().await;
+    let mut pipeline = voice.0.lock().await;
+    pipeline.barge_in_stop();
+    Ok(())
 }

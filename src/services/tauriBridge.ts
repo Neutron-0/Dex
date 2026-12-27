@@ -730,7 +730,12 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       return false as unknown as T;
 
     case 'barge_in_stop':
+    case 'kill_switch_stop':
       return undefined as unknown as T;
+
+    case 'get_action_log':
+    case 'get_pending_approvals':
+      return [] as unknown as T;
 
     case 'show_main_window':
     case 'hide_pet_window':

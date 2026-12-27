@@ -511,16 +511,30 @@ impl AgentTurnLoop {
                                     }
                                 }
                             }
+                            let risk = crate::approval::ApprovalService::classify_risk(&tool_name, &tool_args);
+                            let target = crate::approval::ApprovalService::describe_target(&tool_name, &tool_args);
+                            let mut approval_rx = crate::approval::ApprovalService::shared().register(
+                                crate::approval::ApprovalRequest {
+                                    request_id: step_id.clone(),
+                                    execution_id: self.execution_id.clone(),
+                                    step_id: step_id.clone(),
+                                    tool_name: tool_name.clone(),
+                                    target: target.clone(),
+                                    action_summary: format!("{} on {}", tool_name, target),
+                                    risk,
+                                },
+                            );
+
                             let _ = self.event_tx.send(ExecutionEvent::ApprovalRequested {
                                 execution_id: self.execution_id.clone(),
                                 step_id: step_id.clone(),
                                 tool_name: tool_name.clone(),
-                                description: format!("Agent requests permission to run '{}'", tool_name),
+                                description: format!("Agent requests permission to run '{}' on '{}' ({:?} risk)", tool_name, target, risk),
                                 args_json,
                                 timestamp_ms: now_ms,
                             });
 
-                            // Remote Telegram approval for Tier 3+ risky actions when configured.
+                            // Remote Telegram approval for risky actions when configured.
                             let current_settings = crate::state::settings::load_settings();
                             if crate::telegram::is_configured(&current_settings) {
                                 let tg_token = current_settings.telegram_bot_token.clone();
@@ -528,10 +542,9 @@ impl AgentTurnLoop {
                                 let tg_exec_id = self.execution_id.clone();
                                 let tg_step_id = step_id.clone();
                                 let tg_tool = tool_name.clone();
-                                let tg_intent = step.intent.clone();
-                                let tg_map = Arc::clone(active_map);
+                                let tg_intent = format!("{} -> {}", step.intent, target);
                                 tokio::spawn(async move {
-                                    let approved = crate::telegram::request_approval(
+                                    if let Ok(approved) = crate::telegram::request_approval(
                                         &tg_token,
                                         &tg_chat_id,
                                         &tg_exec_id,
@@ -541,18 +554,12 @@ impl AgentTurnLoop {
                                         60,
                                     )
                                     .await
-                                    .unwrap_or(false);
-                                    let mut active = tg_map.write().await;
-                                    if let Some(exec) = active.get_mut(&tg_exec_id) {
-                                        if let Some(s) = exec.steps.iter_mut().find(|s| s.id == tg_step_id) {
-                                            if s.status == StepStatus::WaitingApproval {
-                                                s.status = if approved {
-                                                    StepStatus::Pending
-                                                } else {
-                                                    StepStatus::Cancelled
-                                                };
-                                            }
-                                        }
+                                    {
+                                        let _ = crate::approval::ApprovalService::shared().resolve(
+                                            &tg_step_id,
+                                            crate::approval::ApprovalChannel::Telegram,
+                                            approved,
+                                        );
                                     }
                                 });
                             }
@@ -560,7 +567,18 @@ impl AgentTurnLoop {
                             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
                             loop {
                                 if tokio::time::Instant::now() >= deadline {
+                                    let _ = crate::approval::ApprovalService::shared().resolve(
+                                        &step_id,
+                                        crate::approval::ApprovalChannel::Timeout,
+                                        false,
+                                    );
                                     approval_denied = Some("Approval request timed out after 300s".to_string());
+                                    break;
+                                }
+                                if let Ok(dec) = approval_rx.try_recv() {
+                                    if !dec.approved {
+                                        approval_denied = Some(format!("Rejected via {:?}", dec.channel));
+                                    }
                                     break;
                                 }
                                 let decision_opt = {
@@ -639,6 +657,12 @@ impl AgentTurnLoop {
                         });
 
                         // Execute tool in registry (only if approved or no approval required)
+                        crate::approval::record_action_log(&format!(
+                            "TOOL_START: exec={} tool={} args={}",
+                            self.execution_id,
+                            tool_name,
+                            crate::utils::truncate_str(&tool_args.to_string(), 160)
+                        ));
                         let r = self.tools.execute_approved(&tool_name, tool_args.clone()).await;
                         let et = chrono::Utc::now().timestamp_millis() as u64;
                         (r, et)
