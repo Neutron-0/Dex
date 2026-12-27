@@ -131,18 +131,19 @@ async fn m1_stop_cancels_active_execution() {
 #[tokio::test]
 async fn m1_late_task_after_wait_emits_result_or_failure_event() {
     let runtime = Arc::new(ExecutionRuntime::new_offline_in_memory());
-    let asr = Arc::new(FixtureAsr::new("open notepad and write hello"));
+    let prompt = "check my system memory usage and cpu stats";
+    let asr = Arc::new(FixtureAsr::new(prompt));
     let (mut pipeline, mut voice_rx) = VoicePipeline::new(asr, -45.0, 600);
     pipeline.set_runtime(Arc::clone(&runtime));
-    // Shorten the 12 s wait so the real StopContext times out while the
-    // ExecutionRuntime task is still in flight, triggering the late watcher.
-    pipeline.set_assistant_wait_timeout(Duration::from_millis(5));
+    // Zero wait forces the post-12s late-watcher path deterministically while
+    // the spawned ExecutionRuntime task is still in flight.
+    pipeline.set_assistant_wait_timeout(Duration::ZERO);
 
     let mut ctx = pipeline.begin_assistant_context_for_test();
     let res = ctx
         .process_decoded_transcript(
             Transcript {
-                text: "open notepad and write hello".to_string(),
+                text: prompt.to_string(),
                 confidence: Some(0.95),
                 duration: Duration::from_secs(1),
                 language: Some("en".to_string()),
@@ -232,6 +233,7 @@ async fn m1_stop_and_pending_voice_approvals_audible_while_task_running() {
         action_summary: "execute_terminal on del x".to_string(),
         risk: ApprovalRisk::High,
     });
+    let _ = pipeline.process_wake_chunk(&chunk);
     let _ = pipeline.process_wake_chunk(&chunk);
     let mut saw_refusal = false;
     while let Ok(ev) = voice_rx.try_recv() {
