@@ -131,7 +131,7 @@ async fn m1_stop_cancels_active_execution() {
 #[tokio::test]
 async fn m1_late_task_after_wait_emits_result_or_failure_event() {
     let runtime = Arc::new(ExecutionRuntime::new_offline_in_memory());
-    let prompt = "check my system memory usage and cpu stats";
+    let prompt = "run a quick diagnostic of system memory usage";
     let asr = Arc::new(FixtureAsr::new(prompt));
     let (mut pipeline, mut voice_rx) = VoicePipeline::new(asr, -45.0, 600);
     pipeline.set_runtime(Arc::clone(&runtime));
