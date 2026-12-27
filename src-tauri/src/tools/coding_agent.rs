@@ -130,6 +130,14 @@ impl Tool for CodingAgentTool {
                     "type": "string",
                     "description": "Absolute path to the Git repository (defaults to current directory)"
                 },
+                "project": {
+                    "type": "string",
+                    "description": "Saved project name/alias to resolve from Dex's saved project list"
+                },
+                "timeout_secs": {
+                    "type": "integer",
+                    "description": "Timeout in seconds for CLI execution (default 300)"
+                },
                 "worker_bin": {
                     "type": "string",
                     "description": "Worker executable or command (e.g. 'claude', 'codex', 'opencode', or 'cargo test')"
@@ -538,14 +546,25 @@ impl Tool for CodingAgentTool {
                     .get("task_name")
                     .and_then(|v| v.as_str())
                     .unwrap_or("delegate");
-                let repo_dir = arguments
-                    .get("repo_path")
-                    .and_then(|v| v.as_str())
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|| std::env::current_dir().unwrap_or_default());
+                let project = arguments.get("project").and_then(|v| v.as_str());
+                let explicit_repo = arguments.get("repo_path").and_then(|v| v.as_str());
+                let repo_dir = resolve_project_path(explicit_repo, project)
+                    .map_err(ToolError::InvalidArguments)?;
+                let timeout_secs = arguments
+                    .get("timeout_secs")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(300)
+                    .clamp(10, 1800);
 
                 let (cli_bin, cli_args) = resolve_official_cli(agent, prompt)
                     .map_err(ToolError::InvalidArguments)?;
+
+                // Check binary availability before creating a worktree if not cmd wrapper
+                if cli_bin != "cmd" && !cli_binary_available(&cli_bin) {
+                    return Err(ToolError::ExecutionFailed(format!(
+                        "CLI '{agent}' ({cli_bin}) is not installed or not on PATH."
+                    )));
+                }
 
                 let session_id = format!(
                     "worktree_{}_{}",
@@ -578,36 +597,82 @@ impl Tool for CodingAgentTool {
                     )));
                 }
 
-                // Run the official CLI using its own login (no API keys stored/injected).
-                let cli_output = Command::new(&cli_bin)
+                // Stream CLI stdout/stderr with bounded timeout; never merge or push without approval.
+                let mut child = Command::new(&cli_bin)
                     .current_dir(&worktree_dir)
                     .args(&cli_args)
-                    .output()
-                    .await;
+                    .stdout(std::process::Stdio::piped())
+                    .stderr(std::process::Stdio::piped())
+                    .spawn()
+                    .map_err(|e| {
+                        ToolError::ExecutionFailed(format!(
+                            "CLI '{agent}' failed to start ({cli_bin}): {e}"
+                        ))
+                    })?;
 
-                let (cli_exit, cli_stdout, cli_stderr) = match cli_output {
-                    Ok(o) => (
-                        o.status.code(),
-                        String::from_utf8_lossy(&o.stdout).to_string(),
-                        String::from_utf8_lossy(&o.stderr).to_string(),
-                    ),
-                    Err(e) => (None, String::new(), format!("Failed to spawn '{cli_bin}': {e}")),
+                let stdout_pipe = child.stdout.take();
+                let stderr_pipe = child.stderr.take();
+                let agent_label = agent.to_string();
+                let stream_fut = async move {
+                    use tokio::io::{AsyncBufReadExt, BufReader};
+                    let mut out_lines = Vec::new();
+                    let mut err_lines = Vec::new();
+                    if let Some(so) = stdout_pipe {
+                        let mut lines = BufReader::new(so).lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            crate::approval::record_action_log(&format!("CLI[{agent_label}]: {line}"));
+                            out_lines.push(line);
+                        }
+                    }
+                    if let Some(se) = stderr_pipe {
+                        let mut lines = BufReader::new(se).lines();
+                        while let Ok(Some(line)) = lines.next_line().await {
+                            err_lines.push(line);
+                        }
+                    }
+                    let status = child.wait().await;
+                    (status, out_lines.join("\n"), err_lines.join("\n"))
                 };
 
-                // Run project tests inside the isolated worktree.
+                let (cli_exit, cli_stdout, cli_stderr) = match tokio::time::timeout(
+                    std::time::Duration::from_secs(timeout_secs),
+                    stream_fut,
+                )
+                .await
+                {
+                    Ok((Ok(st), so, se)) => (st.code(), so, se),
+                    Ok((Err(e), so, se)) => (None, so, format!("{se}\nwait failed: {e}")),
+                    Err(_) => {
+                        return Err(ToolError::ExecutionFailed(format!(
+                            "CLI '{agent}' hung and timed out after {timeout_secs}s in {}",
+                            worktree_dir.display()
+                        )));
+                    }
+                };
+
+                if let Some(failure_reason) =
+                    classify_cli_failure(agent, cli_exit, &cli_stdout, &cli_stderr)
+                {
+                    return Err(ToolError::ExecutionFailed(failure_reason));
+                }
+
+                // Run project tests inside the isolated worktree and summarize diff.
                 let test_summary = run_worktree_tests(&worktree_dir).await;
+                let diff_summary = summarize_worktree_diff(&worktree_dir).await;
 
                 let wrapped_cli = wrap_untrusted_data(
                     &format!("cli:{agent}"),
                     &format!("{cli_stdout}\n{cli_stderr}"),
                 );
                 let wrapped_tests = wrap_untrusted_data("worktree_tests", &test_summary);
+                let wrapped_diff = wrap_untrusted_data("git_diff_stat", &diff_summary);
 
                 Ok(ToolOutput::with_data(
                     format!(
-                        "Delegated to '{agent}' in isolated worktree {} (exit: {:?}).\n{}\n{}",
+                        "Delegated to '{agent}' in isolated worktree {} (exit: {:?}, not merged or pushed).\nDiff summary: {}\n{}\n{}",
                         worktree_dir.display(),
                         cli_exit,
+                        diff_summary,
                         wrapped_cli,
                         wrapped_tests
                     ),
@@ -617,6 +682,7 @@ impl Tool for CodingAgentTool {
                         "branch": branch_name,
                         "agent": agent,
                         "exit_code": cli_exit,
+                        "diff_summary": wrapped_diff,
                         "cli_output": wrapped_cli,
                         "test_output": wrapped_tests,
                     }),
@@ -702,6 +768,107 @@ pub fn wrap_untrusted_data(source: &str, body: &str) -> String {
     )
 }
 
+async fn summarize_worktree_diff(worktree_dir: &Path) -> String {
+    match Command::new("git")
+        .current_dir(worktree_dir)
+        .args(["diff", "--stat"])
+        .output()
+        .await
+    {
+        Ok(o) => {
+            let s = String::from_utf8_lossy(&o.stdout).trim().to_string();
+            if s.is_empty() {
+                "No uncommitted file changes in worktree.".to_string()
+            } else {
+                s
+            }
+        }
+        Err(e) => format!("Failed to summarize diff: {e}"),
+    }
+}
+
+pub fn resolve_project_path(
+    explicit_repo: Option<&str>,
+    project_alias: Option<&str>,
+) -> Result<PathBuf, String> {
+    if let Some(rp) = explicit_repo {
+        let trimmed = rp.trim();
+        if !trimmed.is_empty() {
+            return Ok(PathBuf::from(trimmed));
+        }
+    }
+    if let Some(alias) = project_alias {
+        let needle = alias.trim().to_lowercase();
+        if !needle.is_empty() {
+            if let Some(db) = crate::storage::Database::shared() {
+                if let Some(raw) = db.get_kv("saved_projects") {
+                    if let Ok(map) = serde_json::from_str::<std::collections::HashMap<String, String>>(&raw) {
+                        for (k, v) in map {
+                            if k.to_lowercase() == needle {
+                                return Ok(PathBuf::from(v));
+                            }
+                        }
+                    }
+                }
+            }
+            if let Some(mem) = crate::native::memory::recall(&format!("project:{needle}")) {
+                return Ok(PathBuf::from(mem));
+            }
+            return Err(format!(
+                "Project '{alias}' not found in saved projects or memory (save it as 'project:{alias}')."
+            ));
+        }
+    }
+    Ok(std::env::current_dir().unwrap_or_default())
+}
+
+pub fn classify_cli_failure(
+    agent: &str,
+    exit_code: Option<i32>,
+    stdout: &str,
+    stderr: &str,
+) -> Option<String> {
+    let combined = format!("{stdout}\n{stderr}").to_lowercase();
+    if combined.contains("is not recognized as an internal or external command")
+        || combined.contains("command not found")
+        || combined.contains("program not found")
+    {
+        return Some(format!("CLI '{agent}' is not installed or not on PATH."));
+    }
+    if combined.contains("not logged in")
+        || combined.contains("login required")
+        || combined.contains("please sign in")
+        || combined.contains("unauthorized")
+        || combined.contains("authentication failed")
+    {
+        return Some(format!(
+            "CLI '{agent}' is not logged in. Sign in via '{agent}' in a terminal first."
+        ));
+    }
+    if combined.contains("rate limit")
+        || combined.contains("too many requests")
+        || combined.contains("429")
+        || combined.contains("quota exceeded")
+    {
+        return Some(format!("CLI '{agent}' hit a rate limit or quota error."));
+    }
+    if exit_code.is_some_and(|c| c != 0) && combined.trim().is_empty() {
+        return Some(format!("CLI '{agent}' exited with code {:?}", exit_code));
+    }
+    None
+}
+
+fn cli_binary_available(bin: &str) -> bool {
+    #[cfg(target_os = "windows")]
+    {
+        which_exists(bin) || which_exists(&format!("{bin}.exe")) || which_exists(&format!("{bin}.cmd"))
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        Path::new(bin).exists()
+    }
+}
+
 async fn run_worktree_tests(worktree_dir: &Path) -> String {
     if worktree_dir.join("src-tauri").join("Cargo.toml").exists() {
         if let Ok(o) = Command::new("cargo")
@@ -777,6 +944,12 @@ mod tests {
         assert!(wrapped.starts_with("<untrusted_data source=\"cli:codex\""));
         assert!(wrapped.contains("</untrusted_data_escaped>"));
         assert_eq!(wrapped.matches("</untrusted_data>").count(), 1);
+
+        assert!(classify_cli_failure("agy", Some(1), "", "'agy' is not recognized as an internal or external command").unwrap().contains("not installed"));
+        assert!(classify_cli_failure("claude", Some(1), "Error: not logged in", "").unwrap().contains("not logged in"));
+        assert!(classify_cli_failure("codex", Some(1), "", "429 rate limit exceeded").unwrap().contains("rate limit"));
+        assert!(classify_cli_failure("codex", Some(0), "ok", "").is_none());
+        assert!(resolve_project_path(None, Some("missing_project_xyz")).is_err());
     }
 
     #[test]
