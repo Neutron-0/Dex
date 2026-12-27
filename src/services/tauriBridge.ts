@@ -243,7 +243,7 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         {
           id: 'session_mock_1',
           agent_type: 'cursor',
-          workspace: 'D:\\Vault\\Dex',
+          workspace: 'C:\\vault\\Dex',
           status: {
             state: 'idle',
             confidence: 0.95,
@@ -332,7 +332,7 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         },
         window_title: 'main.rs - Dex (Workspace)',
         workspace: {
-          root_path: 'd:\\Vault\\Dex',
+          root_path: 'C:\\vault\\Dex',
           project_name: 'Dex',
           git_branch: 'main',
           is_git_repo: true,

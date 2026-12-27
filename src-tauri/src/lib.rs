@@ -541,14 +541,14 @@ pub fn run() {
                 });
             }
 
-            // 5. Bind TTS to shared AEC & WakeWordEngine + auto-start/health-check llama-server
+            // 5. Bind TTS to shared WakeWordEngine + auto-start/health-check llama-server
             {
                 let tts_state = app.state::<commands::voice::NativeTtsHandle>().inner().clone();
                 let voice_for_bind = app.state::<commands::voice::VoicePipelineHandle>().inner().clone();
                 tauri::async_runtime::spawn(async move {
                     {
                         let p = voice_for_bind.0.lock().await;
-                        tts_state.0.bind_voice_loop(p.aec.clone(), p.wake_word.clone());
+                        tts_state.0.bind_wake_word(p.wake_word.clone());
                     }
 
                     // Auto-start local Holo3.1-4B llama-server on launch if configured
@@ -633,7 +633,10 @@ pub fn run() {
 
                         let detected = {
                             let mut guard = voice_state.0.lock().await;
-                            if guard.ensure_wake_listener_started().is_err() {
+                            if guard.get_state() == crate::voice::events::VoiceState::Listening {
+                                guard.stop_wake_listener();
+                                None
+                            } else if guard.ensure_wake_listener_started().is_err() {
                                 None
                             } else {
                                 guard.poll_wake_listener()

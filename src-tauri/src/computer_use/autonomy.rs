@@ -491,7 +491,7 @@ impl AutonomyPolicy {
         };
 
         // Component-wise containment: a raw string-prefix check would let
-        // workspace "D:\Vault\Dex" authorize sibling "D:\Vault\Dex-backup".
+        // workspace "C:\vault\Dex" authorize sibling "C:\vault\Dex-backup".
         let norm_target = Self::normalize_for_containment(&abs_target);
         self.authorized_workspaces.iter().any(|ws| {
             let norm_ws = Self::normalize_for_containment(std::path::Path::new(ws));

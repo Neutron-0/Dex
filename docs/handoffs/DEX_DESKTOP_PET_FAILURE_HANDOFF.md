@@ -1,7 +1,7 @@
 # Dex Desktop Pet Failure — Engineering Handoff to OpenCode
 
 **Date:** 2026-12-09  
-**Repository:** `d:\Vault\Dex`  
+**Repository:** `C:\vault\Dex`  
 **Branch:** `main` (synced with `origin/main`)  
 **Latest Verified Commit:** `a815857` (`a815857ea3f915050906398c81a65de7777b95fb`)  
 **Status:** **UNRESOLVED** — The desktop pet (`widget` window) is still reported by the user as not visibly appearing on their Windows desktop when launching `npm run dev:desktop`, even though backend startup logs report `visible=true` and `http://localhost:1420/` works in a browser.

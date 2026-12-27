@@ -1,10 +1,10 @@
 # OpenCode Startup Prompt — Dex Desktop Pet Failure Investigation & Fix
 
-Copy and paste everything below this line into a new OpenCode conversation in `d:\Vault\Dex`:
+Copy and paste everything below this line into a new OpenCode conversation in `C:\vault\Dex`:
 
 ---
 
-You are taking over debugging and fixing a persistent Windows desktop bug in **Dex** (`d:\Vault\Dex`), a Windows-native AI desktop assistant built with **Tauri 2 (`2.11.5`), Rust (`wry 0.55.1`, `tao 0.35.3`, `windows 0.58`), React 19, TypeScript, Vite 6, Tailwind CSS v4, and Zustand**.
+You are taking over debugging and fixing a persistent Windows desktop bug in **Dex** (`C:\vault\Dex`), a Windows-native AI desktop assistant built with **Tauri 2 (`2.11.5`), Rust (`wry 0.55.1`, `tao 0.35.3`, `windows 0.58`), React 19, TypeScript, Vite 6, Tailwind CSS v4, and Zustand**.
 
 ## Context & Required Reading
 

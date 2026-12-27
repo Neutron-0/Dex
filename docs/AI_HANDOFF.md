@@ -1,207 +1,85 @@
-# AI Handoff — Dex
+# AI Handoff — Dex (`C:\vault\Dex`)
 
-Single-entry briefing for the next AI/human session. Read this first, then
-`docs/STATUS.md` for the subsystem matrix and `docs/ENGINEERING_AUDIT.md`
-for the hardening-round history.
-
-Last verified state: **tip `aef4ffd`** on `origin/main`, working tree clean,
-CI run `49371798219` success. Tests: **316 Rust defined (176 lib unit + 140
-integration), 315 passed / 1 ignored** (ignored = live audio-device test);
-**22/22 frontend** units. Current IPC surface: **82 commands, 11 event
-streams**. App version **v0.3.0** (public repo `Neutron-0/Dex`).
+Single-entry briefing for the next AI session after moving the workspace from `D:\Vault\Dex` to **`C:\vault\Dex`**.  
+Read `docs/CONTEXT_SUMMARY.md` for the architecture overview and `docs/FEATURE_MATRIX.md` for the feature/truth audit.
 
 ---
 
-## 1. Hard rules (do not violate)
+## 1. First Things To Do In The New Session
 
-1. **Never launch the app** (`dex.exe`, test binaries that open a GUI, GUI
-   drivers) unless the user explicitly lifts this. All verification so far
-   is code-reading + tests + CI. This blocks updater E2E install/relaunch,
-   release-build GUI verification, and the 12 h soak — all still pending
-   user action, not code defects.
-2. **Always run `cargo clippy --all-targets -- -D warnings` before pushing**
-   (from `src-tauri/`). Clippy noise from PowerShell is normal; judge by
-   exit code (`CLIPPY=0`).
-3. **`cargo test --jobs 2`** on this box (pagefile pressure otherwise,
-   os error 1455). Full suite takes ~10–20 min; CI mirrors it (~15 min).
-4. Files are **CRLF**; Rust edition 2021 (no let-chains — nest `if let`).
-5. Commit in logical batches (Rust security/honesty, frontend, docs) with
-   detailed bodies; the pre-commit hook runs `scripts/check-secrets.ps1`.
-6. Keep docs truthful in the same commit as behavior changes — especially
-   test counts, tool ids, approval behavior, and the IPC catalog
-   (`docs/IPC.md` + README catalog are generated; see §6).
+The previous chat's command runner was locked to the deleted `d:\Vault\Dex` directory, so **no `git pull`, `git status`, or test command was executed after the move to `C:\vault\Dex`**.
 
-## 2. What Dex is
-
-Windows desktop computer-use assistant (Tauri 2 + React 19 + Rust):
-LLM-planned or ReAct-loop executions over a 49-tool registry, with
-autonomy tiers + human approval gates, voice dictation/assistant
-(Vosk/Whisper cloud/local, neural TTS), external-agent awareness
-(Cursor/Claude Code log tailing), a local HTTP bridge for scripts
-(loopback, scoped tokens), skills (presets + catalog + learned/self-
-engineered), and a floating Cyber Cat pet widget (3-window app:
-`main` dashboard, `widget` pet, `overlay` SOM badges).
-
-## 3. Architecture map (where things live)
-
-| Area | Path |
-|---|---|
-| App entry, window/tray/hotkey setup, handler registration | `src-tauri/src/lib.rs` (82-command `generate_handler!` ~line 492) |
-| Execution runtime ( lifecycle, approval parking, panic recovery) | `src-tauri/src/engine/runtime.rs`, `agent_loop.rs`, `executor.rs`, `planner.rs`, `state.rs`, `events.rs` |
-| Autonomy tiers + classification | `src-tauri/src/computer_use/autonomy.rs` |
-| Computer-use engine (observe→act→verify) | `src-tauri/src/computer_use/engine.rs`, `perception.rs` |
-| Tools (registry owns approval enforcement) | `src-tauri/src/tools/registry.rs`, one file per tool family |
-| Local bridge (HTTP framing/auth/capture) | `src-tauri/src/native/local_bridge.rs` |
-| Files + sensitive-path policy | `src-tauri/src/native/files.rs` (`path_is_blocked`, `read_verified`/`write_verified`) |
-| Win32 primitives (input, windows, launch) | `src-tauri/src/native/win32.rs` |
-| Screen capture / SOM / UIA / CDP | `src-tauri/src/native/screen_capture.rs`, `som.rs`, `uia.rs`, `cdp_client.rs` |
-| Privacy gate + egress + redaction | `src-tauri/src/privacy/{gate,egress,redaction,types}.rs` |
-| Settings (dual-store: SQLite authoritative + confy mirror) | `src-tauri/src/state/settings.rs`; DB in `src-tauri/src/storage/db.rs` |
-| Skills engine | `src-tauri/src/skills/mod.rs` (`SkillManager::shared()` — single instance) |
-| Voice pipeline/ASR/capture/TTS/router | `src-tauri/src/voice/**`, `src-tauri/src/engine/laya.rs` |
-| Agents awareness | `src-tauri/src/agents/{tailer,resolver,monitor,cursor,claude}.rs` |
-| Activity timeline/dedup/bus | `src-tauri/src/activity/**` |
-| Onboarding/preflight/context | `src-tauri/src/onboarding/**`, `src-tauri/src/context/**` |
-| Pet window native side | `src-tauri/src/native/pet_window.rs`, `app_windows.rs` |
-| Frontend stores | `src/stores/*.ts` (zustand; execution/chat/graph are the event projections) |
-| Frontend features | `src/features/**` (chat, graph, settings, skills, voice, widget, som, agents, context, models, memory, history, timeline, onboarding, proactive) |
-| Browser-preview mocks (must mirror Rust contracts) | `src/services/tauriBridge.ts` |
-| IPC typed wrappers | `src/services/tauri.ts` |
-
-## 4. Safety model invariants (the load-bearing decisions)
-
-- **Effect over alias**: the same physical action gets the same tier no
-  matter which tool/primitive name carries it (launch allowlist, Tier 3
-  for drag/select/copy/resize/delete-text via every door).
-- **Registry owns approval**: plain `execute` refuses Tier 3/tool-gated
-  calls; executor re-derives approval at dispatch and requires an
-  approval record. Tier 3 = always ask, Tier 4 = blocked (no sandbox).
-  Autonomy ceiling is configurable only up to Tier 2.
-- **Dry-run structurally cannot actuate** (separate simulation path, no
-  tool registry parameter).
-- **Foreground binding**: synthetic input goes to the foreground window;
-  the engine binds focus via explicit `focus_window`/`switch_window`
-  and refuses to type after drift. Dictation injection checks the
-  session-start HWND.
-- **Workspace containment**: process CWD is the authorized workspace.
-  Reads/list/search/git are Tier 0 only inside it, Tier 3 outside.
-  `path_is_blocked` (deny names incl. `.env`, `*.token`, browser stores,
-  ADS, trailing-dot aliases, canonical re-check) guards all file tools;
-  file I/O is handle-verified against the resolved path.
-- **Secrets**: egress boundary blocks secret-bearing payloads to
-  non-local destinations (`SecretRedactor` incl. delimiter-embedded
-  forms + `dex_` bridge tokens). Provider keys never cross a provider
-  switch; `gsk_` under grok/xai reroutes to Groq everywhere (chat path
-  included).
-- **Self-engineered skills never auto-run**: generation registers only;
-  execution is a separate approval-gated step whose dialog previews the
-  script (path + fingerprint + excerpt).
-- **Bridge**: loopback only, per-request token auth (goal/read/full
-  scopes), strict HTTP framing, deadline/bounded everything;
-  `/api/app` launches friendly aliases only.
-- **Cancellation**: cooperative token (`src-tauri/src/cancel.rs`,
-  task-local) checked between phases and inside long loops; voice cancel
-  also cancels a started execution. Panic isolation exists at runtime,
-  registry, and agent-loop layers — release uses `panic = "unwind"` so
-  supervision is real.
-- **Optimistic UI truthfulness**: stores roll back to the last
-  *confirmed* backend value; failed loads are never written back as
-  defaults; loads are sequence-guarded; history cannot hijack a live run.
-
-## 5. Verification (run all before pushing)
+Run these first in `C:\vault\Dex`:
 
 ```powershell
-cd src-tauri
-cargo clippy --all-targets -- -D warnings   # must exit 0
-cargo test --jobs 2                          # 316 defined, 315 passed, 1 ignored
-cd ..
-npx tsc --noEmit                             # 0
-npm test                                     # 22/22
-powershell -File scripts/check-secrets.ps1   # OK
-node <tmp>/check_ipc_docs.cjs                # 82/82 (script lives outside repo; recreate if missing — see docs/IPC.md structure)
-gh run list --limit 1                        # CI on tip must conclude success
+cd C:\vault\Dex
+git status -s
+git branch -vv
+git log --oneline -n 10
+git pull
 ```
 
-Counts in `README.md`, `docs/STATUS.md`, `docs/VERIFICATION.md`,
-`docs/FEATURE_AUDIT.md`, and `scripts/doc-builder.cjs` must move together
-when tests are added/removed.
+Confirm:
+1. Which branch is checked out (`jarvis/v1` vs `main`).
+2. Whether any uncommitted Milestone 5 changes exist in the working tree.
+3. That `git config user.name` / `user.email` show `Neutron` / `174259662+Neutron-0@users.noreply.github.com`.
 
-## 6. IPC catalog regeneration (when commands change)
+---
 
-A temp-dir generator (`gen_ipc_docs.cjs`, recreated per need — not in
-repo) rewrites the catalog section of `docs/IPC.md` and the README
-command catalog from `src-tauri/src/commands/**` signatures, and a
-checker verifies registered == documented == README-listed. The
-generator embeds the grouped command list and a total-count assertion;
-update both when commands are added/removed. Current surface: 82.
+## 2. Rules of Work (Do Not Violate)
 
-## 7. Known residuals / blockers (honest list)
+1. **Stay on `jarvis/v1`** — do **not** commit, merge, or push to `main` unless the user explicitly says so.
+2. **Author identity:** commits must use `Neutron <174259662+Neutron-0@users.noreply.github.com>` (the old `L0137` GitHub account was deleted).
+3. **Never weaken or delete** tests, approval gates, autonomy tiers, secret redaction, path guards, or SSRF guards.
+4. **Never claim hardware-dependent checks passed** without running them live: microphone/WASAPI, speaker/AEC, real-screen DPI clicking, and live Vulkan `Holo3.1-4B` GPU inference must be marked `UNVERIFIED` until manually tested.
+5. **One local model only:** `Holo3.1-4B` (`Q8_0` GGUF + `mmproj`) on local `llama-server` (`127.0.0.1`). No cloud LLM APIs or keys. Holo never writes project code (delegate to `agy`, `claude`, `codex` CLIs).
+6. **Rust builds/tests on Windows:** always run `cargo clippy --all-targets -- -D warnings` and `cargo test --jobs 2` sequentially (never run two `cargo` commands concurrently — they deadlock on package cache locks).
+7. **Pre-commit hook:** runs `scripts/check-secrets.ps1` (do not hardcode secret-like literals like `ghp_...` even in tests; construct synthetic dummies dynamically).
 
-Code-level, deliberately not yet solved:
+---
 
-- Tier 4 pattern matching cannot stop fully dynamic command construction
-  (variables assembled at runtime). Compensating control: the Tier 3
-  approval dialog shows the literal command text.
-- Model downloads: SHA-256 TOFU pinning (first download trusted via
-  HTTPS + size cap; catalog carries no hashes to pin against).
-- Voice wakeword/AEC modules are unwired dead code; whisper feature path
-  is cfg-gated and not compiled in default/CI builds.
-- Context `workspace` means Dex's launch workspace, not the foreground
-  app's project (documented in `context/collector.rs`).
+## 3. Last Known Verified State (Before Workspace Move)
 
-User-action blockers (unchanged for many rounds):
+### Commits on `jarvis/v1` (branched from `main` @ `7b9f034`)
+- `de74b37` — `docs(m0): add truth audit and feature matrix on jarvis/v1` (amended to `Neutron-0`)
+- `5567d82` — `feat(m1): wire continuous wake loop, Vosk grammar, Piper AEC, and llama-server auto-start` (`cargo clippy` clean; full Rust test suite green: 169 unit + integration suites)
+- `4502523` — `feat(m2): default Holo [0,1000] coordinates, add repeated-state stop and routines` (`cargo clippy` clean; 172 unit + integration suites green)
+- `14c6e53` — `feat(m3): add unified ApprovalService, voice/Telegram/screen routing, kill switch, and action log` (`cargo clippy` clean; 174 unit + integration suites green)
+- `48da834` — `feat(m4): stream CLI delegation with project aliases, timeout, diff summary, and failure classification` (`cargo clippy` clean; 174 unit + integration suites green)
 
-- Lift the no-launch ban → updater E2E install/relaunch, release-build
-  verification, 12 h soak re-run.
-- SignPath: GitHub OAuth approval, then `SIGNPATH_API_TOKEN` secret +
-  org/project/policy slugs; or Azure Artifact Signing subscription
-  (no `az` CLI on this box).
-- Clean-VM acceptance matrix (`docs/PRODUCTION.md` §2) needs elevation.
-- Encrypted backup `C:\Users\Lakshya\Dex-Release-Backup\encrypted\dex-keys-2026-12-11.tar.enc`
-  still needs an off-machine copy + password-manager storage.
-- Worktree `D:\DexUpdaterTest` (branch `updater-e2e-test`) still exists —
-  delete after updater E2E.
+### State of `main` / `origin/main`
+- At `7b9f034` (`Windows Verification CI` run `51985260036` succeeded in 13m42s).
+- Contains the Phases 0–5 Holo3.1-4B cleanup commits (`0d65d5d`..`7b9f034`), which still have the old `L0137` author. Do **not** force-push/rewrite `main` unless the user explicitly requests it.
 
-## 8. Environment pitfalls
+### Note on Milestone 5 & 6 Files Present in `C:\vault\Dex`
+- During the previous session, Milestone 5 code was written (persistent stdio `McpSessionManager` in `src-tauri/src/mcp/mod.rs`, secret-guarded memory in `src-tauri/src/commands/memory_ipc.rs`, saved/triggered routines in `src-tauri/src/scheduler/mod.rs` & `commands/scheduler.rs`, UI in `MemoryView.tsx` & `SchedulerView.tsx`).
+- Frontend checks (`tsc`, `vite build`, `npm test` — 21/21) passed at the end of Milestone 5, while the Rust `cargo clippy` + `cargo test --jobs 2` run was interrupted by a server restart before finishing.
+- `C:\vault\Dex\README.md` and `C:\vault\Dex\docs\FEATURE_MATRIX.md` now describe M5/M6 capabilities as implemented — verify `git status` and actual source files before relying on any doc claim.
 
-- **Shared `CARGO_TARGET_DIR` hazard**: `src-tauri\target\release\dex.exe`
-  may be the updater TEST binary (0.2.9, `com.dex.updater-test`) from the
-  `D:\DexUpdaterTest` worktree — never publish/copy it. The real binary
-  is repo-root `D:\Vault\Dex\dex.exe` (gitignored).
-- `cargo test` on this box needs `--jobs 2` (pagefile pressure, os 1455).
-- One integration test (`test_browser_dom_inspect_and_actuate_tools`)
-  launches a real browser via the CDP ensure path; under full-suite
-  parallelism it can flake on cold-start timing. Scroll now falls back
-  to the native bridge on CDP failure and the ensure budget is ~10 s.
-- The test-event HTTP helper (`utils::spawn_test_http_server`) forces
-  `Connection: close` to avoid pooled-socket reuse flakes.
-- Bash tool here is PowerShell: `$LASTEXITCODE` after pipelines reflects
-  the last native command; `Select-String` contexts are the reliable way
-  to surface cargo errors.
-- Frontend tests live in `scripts/frontend.test.mts` (22 units, node's
-  test runner via `npm test`); store-level tests exist for execution
-  load/clear, history utils, payload utils, autonomy ceiling options.
+---
 
-## 9. Recent rounds (what the last audits changed)
+## 4. Known Pending Items & Open Decisions
 
-1. Filesystem/bridge/frontend consistency: workspace-scoped enumeration,
-   sensitive-path unification + resolved-path I/O, bridge framing/auth/
-   deadlines, `dex_` redaction, attention wire shape, confirmed-value
-   rollbacks, approval execution ids.
-2. Autonomy parity: launch allowlist, primitive tier parity, verification
-   oracle closure, loopback-fetch tier, delimiter secret scan + `.env`
-   denylist, read redaction; frontend SomOverlay self-hide, loadExecution
-   hijack, graph/chat binding.
-3. Residual dispositions: two-phase self-engineer, Tier 4 normalization
-   broadening, model SHA-256 TOFU, dead IPC removal (95→82), handle-
-   verified file I/O, fabricated-telemetry removal.
-4. Deep dive: agents tailer/resolver/monitor truthfulness, onboarding
-   split-brain atomicity, context cache/consent, atomic timeline +
-   dedup cumulatives, pet drag join/final-save, `panic="unwind"`,
-   voice capture peek-drain/caps, cancel ownership + checkpoints,
-   foreground-bound injection, clipboard-format guard, formatter
-   preservation, ASR cancel propagation, TTS generation guard, planner
-   offline patterns, updater/graph/store frontend races.
+1. **Verify & commit any uncommitted Milestone 5 changes** in `C:\vault\Dex` after running:
+   - `powershell -ExecutionPolicy Bypass -File scripts/check-secrets.ps1`
+   - `npx tsc --noEmit; npm run build; npm test`
+   - `cd C:\vault\Dex\src-tauri; cargo clippy --all-targets -- -D warnings; cargo test --jobs 2`
+2. **Leftover cloud-provider references** flagged in `docs/FEATURE_MATRIX.md`:
+   - `src-tauri/src/onboarding/manager.rs:14-22` (`ALLOWED_PROVIDERS` still lists `groq`, `gemini`, `anthropic`, `openrouter`, `nvidia`, `xai`)
+   - `src/services/tauriBridge.ts:298, 579-580` (mock `groq` provider/URL)
+   - Stale comments in `src-tauri/src/native/web.rs:538` and `src-tauri/src/onboarding/diagnostics.rs:114`
+3. **Deleted `skills/` decision (awaiting user):** 112 directories were deleted in `1261326`. Proposal in `docs/FEATURE_MATRIX.md` §4 lists 6 Windows-compatible Node.js utilities (`file-organizer`, `json-formatter`, `csv-analyzer`, `network-checker`, `process-manager`, `secret-scanner`) to optionally restore; keep the rest deleted unless the user asks otherwise.
+4. **Already-pushed `L0137` commits on `main`:** user asked why commits showed the deleted account; global `.gitconfig` is now fixed for future commits, and `jarvis/v1` HEAD (`de74b37`) was amended. Confirm with the user whether `main` history should stay as-is.
+5. **External worktree:** `D:\DexUpdaterTest` (`updater-e2e-test`) referenced the old `D:` drive; check/prune with `git worktree list` if no longer needed.
+6. **Manual hardware acceptance tasks** (listed in `README.md`): live `"Hey Dex"` wake loop, Notepad save, browser-to-Notepad copy, Antigravity launch/delegation, risky file-delete approval rejection/timeout, `"stop"` / `Ctrl+Shift+K` halt, and hostile web page prompt-injection check.
 
-Each round ended: clippy 0, full tests green, secrets clean, commits
-pushed, CI (`Windows Verification CI`) success on the tip.
+---
+
+## 5. Environment & Pitfalls
+
+- **Path change:** Old commands/scripts may still reference `D:\Vault\Dex`; replace with `C:\vault\Dex` where encountered.
+- **PowerShell 5.1:** Do not use `&&` / `||`; chain with `;` and check `$LASTEXITCODE`.
+- **Rust edition 2021 / CRLF:** No `let`-chains; nest `if let`.
+- **Ignored live-audio test:** `test_continuous_listening_dictation_mode` in `voice_tests.rs` is `#[ignore]` because it requires a physical WASAPI input device.
+- **Local binaries observed previously:** `llama-server.exe` (WinGet package on `PATH`), `claude.ps1`, `codex.exe`, `antigravity.ps1` (note: `agy` may not be directly on `PATH` on Windows, so `coding_agent.rs` checks `agy` and falls back to `antigravity`).
+- **Vosk model:** `src-tauri\models\vosk-model-small-en-us-0.15`.

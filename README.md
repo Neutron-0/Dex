@@ -10,7 +10,7 @@ Dex is a private, local-first Windows desktop assistant built with **Rust**, **T
   - `[0, 1000]` normalized screen coordinates as the **default** coordinate space (`ComputerTool`), mapped across 100%/125%/150% DPI scaling and multi-monitor negative-origin bounds (`DpiCoordinateNormalizer`).
 - **Offline Voice Loop (`Vosk` + `Piper` / Windows SAPI)**:
   - Continuous idle microphone listener using restricted Vosk grammar (`["hey dex", "dex", "stop", "cancel", "[unk]"]`).
-  - Piper WAV PCM16 playback feeds `AcousticEchoCanceller::push_speaker_reference`; wake word is ignored during TTS playback except `"stop"` barge-in (which stops TTS and cancels active executions/tools).
+  - Playback-gated echo suppression: Piper/SAPI TTS playback sets `WakeWordEngine::set_playback_active(true)` so `"hey dex"` is ignored during speech (preventing self-triggering) while `"stop"` barge-in stays active; adaptive NLMS AEC was removed because out-of-process PowerShell/SAPI playback lacks a sample-accurate 16 kHz reference clock.
   - Assistant states (`Idle`, `Listening`, `Thinking`, `Acting`, `Awaiting approval`, `Speaking`) and a clickable `MUTED` badge in the floating pet widget and main header bar.
 - **Unified Approvals, Safety & Kill Switch**:
   - Single `ApprovalService` for **Voice**, **On-Screen**, and **Telegram** (locked to `telegram_chat_id`, first valid answer wins, one-time `request_id`, timeout fails closed).

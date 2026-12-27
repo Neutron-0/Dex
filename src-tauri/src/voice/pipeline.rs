@@ -50,8 +50,8 @@ pub struct VoicePipeline {
     vad_threshold_db: f32,
     hangover_ms: u32,
     last_injected_len: usize,
+    assistant_wait_timeout: std::time::Duration,
     pub wake_word: Arc<crate::voice::wakeword::WakeWordEngine>,
-    pub aec: Arc<crate::voice::aec::AcousticEchoCanceller>,
 }
 
 impl VoicePipeline {
@@ -87,11 +87,9 @@ impl VoicePipeline {
             vad_threshold_db,
             hangover_ms,
             last_injected_len: 0,
+            assistant_wait_timeout: std::time::Duration::from_secs(12),
             wake_word: Arc::new(crate::voice::wakeword::WakeWordEngine::new(
                 crate::voice::wakeword::WakeWordConfig::default(),
-            )),
-            aec: Arc::new(crate::voice::aec::AcousticEchoCanceller::new(
-                crate::voice::aec::AecConfig::default(),
             )),
         };
 
@@ -101,6 +99,10 @@ impl VoicePipeline {
     pub fn set_runtime(&mut self, runtime: Arc<ExecutionRuntime>) {
         self.tools = runtime.get_tool_registry();
         self.runtime = Some(runtime);
+    }
+
+    pub fn set_assistant_wait_timeout(&mut self, timeout: std::time::Duration) {
+        self.assistant_wait_timeout = timeout;
     }
 
     pub fn toggle_wake_word_mute(&self) -> bool {
@@ -116,8 +118,53 @@ impl VoicePipeline {
     }
 
     pub fn process_wake_chunk(&self, samples: &[f32]) -> crate::voice::wakeword::WakeWordResult {
-        let clean = self.aec.process_microphone_chunk(samples);
-        self.wake_word.process_audio_with_asr(&clean, self.asr.as_ref())
+        let has_pending_approval = !crate::approval::ApprovalService::shared()
+            .list_pending()
+            .is_empty();
+        self.process_wake_chunk_with_approvals(samples, has_pending_approval)
+    }
+
+    pub fn process_wake_chunk_with_approvals(
+        &self,
+        samples: &[f32],
+        has_pending_approval: bool,
+    ) -> crate::voice::wakeword::WakeWordResult {
+        let res = self.wake_word.process_audio_with_asr_and_approvals(
+            samples,
+            self.asr.as_ref(),
+            has_pending_approval,
+        );
+        if res.detected {
+            if let Some(ref kw) = res.keyword {
+                if let Some(transcript) = kw.strip_prefix("approval:") {
+                    match crate::approval::ApprovalService::shared()
+                        .resolve_voice_transcript(transcript)
+                    {
+                        Ok(Some(dec)) => {
+                            let msg = if dec.approved {
+                                "Approved."
+                            } else {
+                                "Rejected."
+                            };
+                            let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
+                                session_id: "voice-approval".to_string(),
+                                action_text: "Voice approval".to_string(),
+                                result_summary: msg.to_string(),
+                                duration_ms: 0,
+                            });
+                        }
+                        Err(high_risk_err) => {
+                            let _ = self.event_tx.send(VoiceEvent::Error {
+                                session_id: None,
+                                error: high_risk_err,
+                            });
+                        }
+                        Ok(None) => {}
+                    }
+                }
+            }
+        }
+        res
     }
 
     pub fn ensure_wake_listener_started(&mut self) -> Result<(), String> {
@@ -138,14 +185,17 @@ impl VoicePipeline {
         }
     }
 
-    /// Poll the low-CPU idle wake-word listener. Returns `Some("hey dex")` or `Some("stop")`.
+    /// Poll the low-CPU wake-word listener. Returns `Some("hey dex")` or `Some("stop")`.
+    /// Keeps `"stop"` and pending voice approvals audible even while a task is running
+    /// (`Transcribing`, `Routing`, or `Idle`), only pausing during `Listening` when
+    /// the main session recorder owns the microphone.
     pub fn poll_wake_listener(&mut self) -> Option<String> {
         if !self.wake_word.is_enabled() || self.wake_word.is_muted() {
             self.stop_wake_listener();
             return None;
         }
         let state = self.get_state();
-        if state != VoiceState::Idle && !self.wake_word.is_playback_active() {
+        if state == VoiceState::Listening {
             return None;
         }
         let rec = self.wake_recorder.as_mut()?;
@@ -160,10 +210,22 @@ impl VoicePipeline {
         let res = self.process_wake_chunk(&chunk);
         if res.detected {
             if let Some(kw) = res.keyword {
-                let _ = self.event_tx.send(VoiceEvent::WakeWordDetected {
-                    keyword: kw.clone(),
-                });
-                return Some(kw);
+                if kw == "stop" {
+                    let _ = self.event_tx.send(VoiceEvent::WakeWordDetected {
+                        keyword: kw.clone(),
+                    });
+                    return Some(kw);
+                }
+                if kw.starts_with("approval:") {
+                    // Already resolved & emitted in process_wake_chunk_with_approvals.
+                    return None;
+                }
+                if state == VoiceState::Idle {
+                    let _ = self.event_tx.send(VoiceEvent::WakeWordDetected {
+                        keyword: kw.clone(),
+                    });
+                    return Some(kw);
+                }
             }
         }
         None
@@ -282,7 +344,6 @@ impl VoicePipeline {
         {
             let chunk = recorder.drain_new();
             if !chunk.is_empty() {
-                let clean_chunk = self.aec.process_microphone_chunk(&chunk);
                 let (db, level) = recorder.get_live_level();
                 if let Some(ref session_id) = *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) {
                     let _ = self.event_tx.send(VoiceEvent::AudioLevel {
@@ -291,12 +352,45 @@ impl VoicePipeline {
                         level,
                     });
                 }
-                if detector.feed(&clean_chunk) {
+                if detector.feed(&chunk) {
                     return true;
                 }
             }
         }
         false
+    }
+
+    /// Build a StopContext for headless integration tests without opening a
+    /// physical WASAPI microphone, and transition state to Routing.
+    pub fn begin_assistant_context_for_test(&mut self) -> StopContext {
+        let session_id = uuid::Uuid::new_v4().to_string();
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Routing;
+        *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session_id.clone());
+        *self.current_mode.lock().unwrap_or_else(|e| e.into_inner()) = Some(DictationMode::Toggle);
+        *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = VoiceSessionType::Assistant;
+        self.cancel_requested.store(false, Ordering::SeqCst);
+
+        StopContext {
+            session_id,
+            session_type: VoiceSessionType::Assistant,
+            recorder: None,
+            asr: Arc::clone(&self.asr),
+            injector: self.injector.clone(),
+            profile: self.profile.clone(),
+            dictionary: self.dictionary.clone(),
+            runtime: self.runtime.clone(),
+            tools: Arc::clone(&self.tools),
+            event_tx: self.event_tx.clone(),
+            current_state: Arc::clone(&self.current_state),
+            current_session: Arc::clone(&self.current_session),
+            current_mode: Arc::clone(&self.current_mode),
+            current_type: Arc::clone(&self.current_type),
+            cancel_requested: Arc::clone(&self.cancel_requested),
+            inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
+            vad_threshold_db: self.vad_threshold_db,
+            last_injected_len: self.last_injected_len,
+            assistant_wait_timeout: self.assistant_wait_timeout,
+        }
     }
 
     /// Compatibility wrapper (integration tests drive deterministic actions
@@ -325,7 +419,7 @@ impl VoicePipeline {
             inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: self.last_injected_len,
-            aec: Arc::clone(&self.aec),
+            assistant_wait_timeout: self.assistant_wait_timeout,
         };
         let result = ctx.execute_deterministic_action(action).await;
         self.last_injected_len = ctx.last_injected_len;
@@ -380,7 +474,7 @@ impl VoicePipeline {
             inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: std::mem::take(&mut self.last_injected_len),
-            aec: Arc::clone(&self.aec),
+            assistant_wait_timeout: self.assistant_wait_timeout,
         }))
     }
 
@@ -515,7 +609,7 @@ pub struct StopContext {
     inject_bound_hwnd: Arc<std::sync::Mutex<Option<isize>>>,
     vad_threshold_db: f32,
     last_injected_len: usize,
-    aec: Arc<crate::voice::aec::AcousticEchoCanceller>,
+    assistant_wait_timeout: std::time::Duration,
 }
 
 impl StopContext {
@@ -600,10 +694,9 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         }
 
         // Barge-in / voice "stop" command stops TTS and cancels active execution.
-        // 1. Acoustic Echo Cancellation + VAD silence trimming
+        // 1. VAD silence trimming (echo suppression is handled via playback-gating)
         let vad_start = Instant::now();
-        let aec_samples = self.aec.process_microphone_chunk(&raw_samples);
-        let trimmed_audio = trim_silence(&aec_samples, self.vad_threshold_db);
+        let trimmed_audio = trim_silence(&raw_samples, self.vad_threshold_db);
         metrics.vad_ms = vad_start.elapsed().as_millis() as u64;
 
         if trimmed_audio.is_empty() {
@@ -686,6 +779,21 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
             self.handle_cancelled(&session_id, "User requested cancellation");
             return Ok(None);
         }
+
+        self.process_decoded_transcript(transcript, duration_sec, metrics)
+            .await
+    }
+
+    /// Process an already-decoded transcript through routing, execution,
+    /// late-completion watching, or dictation injection.
+    pub async fn process_decoded_transcript(
+        &mut self,
+        transcript: crate::voice::asr::Transcript,
+        duration_sec: f32,
+        mut metrics: VoiceLatencyMetrics,
+    ) -> Result<Option<String>, String> {
+        let session_id = self.session_id.clone();
+        let session_type = self.session_type;
 
         // Barge-in / voice "stop" command stops TTS and cancels active execution.
         if crate::voice::wakeword::WakeWordEngine::is_stop_command(&transcript.text) {
@@ -782,7 +890,7 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
                             let mut failure: Option<String> = None;
                             let wait_start = Instant::now();
 
-                            while wait_start.elapsed().as_secs() < 12 {
+                            while wait_start.elapsed() < self.assistant_wait_timeout {
                                 // Voice cancel must also stop the STARTED
                                 // execution, not just abandon the wait.
                                 if self.cancel_requested.load(Ordering::SeqCst) {
@@ -830,13 +938,26 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
 
                             // Timeout without a terminal event is NOT
                             // completion: the run is still going in the
-                            // background. Say so instead of fabricating a
-                            // "Completed task" result.
-                            let final_answer_str = completion.unwrap_or_else(|| {
-                                format!(
-                                    "Task '{prompt}' is still running in the background; follow its progress in Chat."
-                                )
-                            });
+                            // background. Keep watching for its eventual
+                            // completion/failure so the user hears the result,
+                            // and inform the user it's running in the background.
+                            let final_answer_str = match completion {
+                                Some(ans) => ans,
+                                None => {
+                                    spawn_late_execution_watcher(
+                                        Arc::clone(runtime),
+                                        rx,
+                                        exec_id.clone(),
+                                        session_id.clone(),
+                                        prompt.clone(),
+                                        route_start,
+                                        self.event_tx.clone(),
+                                    );
+                                    format!(
+                                        "Task '{prompt}' is still running in the background; follow its progress in Chat."
+                                    )
+                                }
+                            };
 
                             let duration_ms = route_start.elapsed().as_millis() as u64;
                             let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
@@ -915,10 +1036,20 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
 
                     if !answered {
                         if let Some(ref runtime) = self.runtime {
+                            let rx = runtime.subscribe();
                             let exec_id = match runtime.start_execution(prompt.clone()).await {
                                 Ok(id) => id,
                                 Err(e) => return Err(self.fail_session(&session_id, e)),
                             };
+                            spawn_late_execution_watcher(
+                                Arc::clone(runtime),
+                                rx,
+                                exec_id.clone(),
+                                session_id.clone(),
+                                prompt.clone(),
+                                route_start,
+                                self.event_tx.clone(),
+                            );
                             let duration_ms = route_start.elapsed().as_millis() as u64;
 
                             let _ = self.event_tx.send(VoiceEvent::AssistantActionCompleted {
@@ -1485,4 +1616,58 @@ pub async fn process(&mut self) -> Result<Option<String>, String> {
         self.send_keys_checked(&inputs, 6)
     }
 
+}
+
+/// Watch a voice-started execution that outlived the initial 12s wait so its
+/// eventual completion or failure is emitted as a VoiceEvent and spoken.
+fn spawn_late_execution_watcher(
+    runtime: Arc<ExecutionRuntime>,
+    mut rx: broadcast::Receiver<crate::engine::ExecutionEvent>,
+    exec_id: String,
+    session_id: String,
+    prompt: String,
+    route_start: Instant,
+    event_tx: broadcast::Sender<VoiceEvent>,
+) {
+    tokio::spawn(async move {
+        loop {
+            match rx.recv().await {
+                Ok(crate::engine::ExecutionEvent::ExecutionCompleted {
+                    execution_id,
+                    final_answer,
+                    ..
+                }) if execution_id == exec_id => {
+                    let _ = event_tx.send(VoiceEvent::AssistantActionCompleted {
+                        session_id,
+                        action_text: prompt,
+                        result_summary: final_answer,
+                        duration_ms: route_start.elapsed().as_millis() as u64,
+                    });
+                    break;
+                }
+                Ok(crate::engine::ExecutionEvent::ExecutionFailed {
+                    execution_id,
+                    error,
+                    ..
+                }) if execution_id == exec_id => {
+                    let _ = event_tx.send(VoiceEvent::Error {
+                        session_id: Some(session_id),
+                        error: format!("Command failed: {error}"),
+                    });
+                    break;
+                }
+                Ok(crate::engine::ExecutionEvent::ExecutionCancelled {
+                    execution_id,
+                    ..
+                }) if execution_id == exec_id => {
+                    break;
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {
+                    rx = runtime.subscribe();
+                }
+                Err(tokio::sync::broadcast::error::RecvError::Closed) => break,
+                _ => {}
+            }
+        }
+    });
 }

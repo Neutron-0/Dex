@@ -1,31 +1,91 @@
-//! Unit & Integration Tests for Acoustic Echo Cancellation (AEC) and Wake Word Engine
+//! Unit & Integration Tests for Wake Word Engine and Playback-Gated Echo Suppression
 
-use dex_lib::voice::aec::{AcousticEchoCanceller, AecConfig};
+use dex_lib::voice::asr::{AsrCapabilities, AsrEngine, AsrOptions, Transcript};
 use dex_lib::voice::wakeword::{WakeWordConfig, WakeWordEngine};
+use dex_lib::voice::NativeTtsEngine;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+struct GrammarFixtureAsr {
+    text: Mutex<String>,
+}
+
+impl GrammarFixtureAsr {
+    fn new(text: &str) -> Self {
+        Self {
+            text: Mutex::new(text.to_string()),
+        }
+    }
+
+    fn set_text(&self, text: &str) {
+        *self.text.lock().unwrap() = text.to_string();
+    }
+}
+
+impl AsrEngine for GrammarFixtureAsr {
+    fn name(&self) -> &'static str {
+        "fixture-vosk"
+    }
+
+    fn capabilities(&self) -> AsrCapabilities {
+        AsrCapabilities {
+            supports_streaming: true,
+            supports_vocabulary_bias: true,
+            supports_language_detection: false,
+            supports_gpu: false,
+            supports_cancellation: true,
+        }
+    }
+
+    fn transcribe(&self, _audio: &[f32], _options: &AsrOptions) -> Result<Transcript, String> {
+        Ok(Transcript {
+            text: self.text.lock().unwrap().clone(),
+            confidence: Some(0.95),
+            duration: Duration::from_millis(5),
+            language: Some("en".to_string()),
+        })
+    }
+
+    fn cancel(&self) {}
+    fn warmup(&self) -> Result<(), String> {
+        Ok(())
+    }
+}
 
 #[test]
-fn test_aec_subtraction_and_filter() {
-    let aec = AcousticEchoCanceller::new(AecConfig::default());
+fn test_playback_gating_fallback_suppresses_wake_and_allows_stop() {
+    let engine = Arc::new(WakeWordEngine::new(WakeWordConfig {
+        enabled: true,
+        sensitivity: 0.9,
+        min_energy_db: -50.0,
+        ..Default::default()
+    }));
+    let tts = NativeTtsEngine::new();
+    tts.bind_wake_word(Arc::clone(&engine));
 
-    // 1. Generate synthetic speaker playback audio (sine wave)
-    let speaker_samples: Vec<f32> = (0..512)
-        .map(|i| (i as f32 * 0.1).sin() * 0.5)
-        .collect();
+    let asr = GrammarFixtureAsr::new("hey dex");
+    let speech_burst: Vec<f32> = (0..4500).map(|i| (i as f32 * 0.25).sin() * 0.65).collect();
 
-    // 2. Feed speaker audio to reference ring buffer
-    aec.push_speaker_reference(&speaker_samples);
+    // 1. Playback active: "hey dex" must be suppressed (echo suppression fallback)
+    engine.set_playback_active(true);
+    let wake_during_tts = engine.process_audio_with_asr(&speech_burst, &asr);
+    assert!(
+        !wake_during_tts.detected,
+        "wake phrase must be suppressed while TTS playback is active"
+    );
 
-    // 3. Generate microphone audio containing speaker echo + low voice
-    let mic_samples: Vec<f32> = speaker_samples.iter().map(|&s| s * 0.8 + 0.05).collect();
+    // 2. Playback active: "stop" barge-in must still be accepted
+    asr.set_text("stop");
+    let stop_during_tts = engine.process_audio_with_asr(&speech_burst, &asr);
+    assert!(stop_during_tts.detected);
+    assert_eq!(stop_during_tts.keyword.as_deref(), Some("stop"));
 
-    // 4. Process through AEC
-    let clean = aec.process_microphone_chunk(&mic_samples);
-    assert_eq!(clean.len(), mic_samples.len());
-
-    // Clean audio should have lower energy than the echo-polluted mic signal
-    let mic_energy: f32 = mic_samples.iter().map(|s| s * s).sum();
-    let clean_energy: f32 = clean.iter().map(|s| s * s).sum();
-    assert!(clean_energy <= mic_energy, "AEC should suppress speaker echo energy");
+    // 3. Playback inactive: "hey dex" works again
+    engine.set_playback_active(false);
+    asr.set_text("hey dex");
+    let wake_idle = engine.process_audio_with_asr(&speech_burst, &asr);
+    assert!(wake_idle.detected);
+    assert_eq!(wake_idle.keyword.as_deref(), Some("hey dex"));
 }
 
 #[test]
