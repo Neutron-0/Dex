@@ -295,7 +295,7 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       return undefined as unknown as T;
 
     case 'get_onboarding_status':
-      return { is_completed: true, completed_at: new Date().toISOString(), current_step: 6, default_provider: 'groq' } as unknown as T;
+      return { is_completed: true, completed_at: new Date().toISOString(), current_step: 6, default_provider: 'llama-server' } as unknown as T;
 
     case 'get_environment_report':
       return {
@@ -576,8 +576,8 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'validate_provider': {
       const key = String(args.apiKey ?? '').trim();
-      const provider = String(args.provider ?? 'groq');
-      const baseUrl = String(args.baseUrl ?? 'https://api.groq.com/openai/v1');
+      const provider = String(args.provider ?? 'llama-server');
+      const baseUrl = String(args.baseUrl ?? 'http://127.0.0.1:8080/v1');
       if (provider !== 'ollama' && !key) {
         return {
           status: 'not_configured',

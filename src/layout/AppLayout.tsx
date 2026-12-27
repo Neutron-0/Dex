@@ -7,8 +7,8 @@ import { useExecutionStore } from '../stores/executionStore';
 import { useChatStore } from '../stores/chatStore';
 import { ApprovalModal } from '../features/chat/ApprovalModal';
 import { useOnboardingStore } from '../stores/onboardingStore';
-import { safeListen } from '../services/tauriBridge';
-import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles, Pause, Play, Square } from 'lucide-react';
+import { safeListen, safeInvoke } from '../services/tauriBridge';
+import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles, Pause, Play, Square, Mic, MicOff, History, OctagonAlert } from 'lucide-react';
 
 const ExecutionGraph = lazy(() => import('../features/graph/ExecutionGraph').then(m => ({ default: m.ExecutionGraph })));
 
@@ -34,6 +34,13 @@ export const AppLayout: React.FC = () => {
     typeof window !== 'undefined' ? resolveInitialTab(window.location.search) : 'chat'
   );
   const [splitView, setSplitView] = useState<boolean>(true);
+  const [wakeMuted, setWakeMuted] = useState(false);
+
+  useEffect(() => {
+    void safeInvoke<{ muted: boolean }>('get_wake_word_status')
+      .then((s) => setWakeMuted(Boolean(s?.muted)))
+      .catch(() => {});
+  }, []);
   // Per-field selectors: subscribing to the whole store rerendered the
   // entire layout (incl. the workspace) on every execution-store tick.
   const status = useExecutionStore((s) => s.status);
@@ -196,8 +203,50 @@ export const AppLayout: React.FC = () => {
             </div>
           )}
 
-          {/* View Toggles */}
+          {/* Home Controls: Approvals, History, Mute, Stop */}
           <div className="flex items-center gap-2">
+            {status === 'waiting_approval' && (
+              <button
+                onClick={() => setActiveTab('chat')}
+                className="px-2.5 py-1 rounded-lg bg-amber-600/20 border border-amber-500/40 text-amber-300 text-[11px] font-medium"
+              >
+                Approval Pending
+              </button>
+            )}
+            <button
+              onClick={() => setActiveTab('history')}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] text-gray-300 hover:text-white bg-[#161724] border border-[#23253a]"
+              title="Execution History"
+            >
+              <History className="w-3.5 h-3.5" />
+              <span>History</span>
+            </button>
+            <button
+              onClick={() => {
+                void safeInvoke<boolean>('toggle_wake_word_mute')
+                  .then((m) => setWakeMuted(Boolean(m)))
+                  .catch(() => {});
+              }}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] border transition-colors ${
+                wakeMuted
+                  ? 'bg-rose-600/20 border-rose-500/40 text-rose-300'
+                  : 'bg-[#161724] border-[#23253a] text-gray-300 hover:text-white'
+              }`}
+              title="Toggle wake-word mute (Ctrl+Shift+M)"
+            >
+              {wakeMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+              <span>{wakeMuted ? 'Muted' : 'Listening'}</span>
+            </button>
+            <button
+              onClick={() => {
+                void safeInvoke('kill_switch_stop').catch(() => {});
+              }}
+              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 text-rose-200 font-semibold"
+              title="Emergency Stop Everything (Ctrl+Shift+K)"
+            >
+              <OctagonAlert className="w-3.5 h-3.5" />
+              <span>Stop</span>
+            </button>
             {(activeTab === 'chat' || activeTab === 'graph') && (
               <button
                 onClick={() => setSplitView(!splitView)}

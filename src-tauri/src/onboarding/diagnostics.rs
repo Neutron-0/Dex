@@ -249,6 +249,88 @@ impl EnvironmentInspector {
             },
         });
 
+        let settings = crate::state::settings::load_settings();
+        let llama_bin = crate::llama_server::LlamaServerManager::resolve_binary_path(&settings.llama_binary_path);
+        let llama_bin_ok = llama_bin.exists() || llama_bin.to_string_lossy() == "llama-server";
+        checks.push(PreflightCheck {
+            id: "llama_server".to_string(),
+            label: "llama-server binary".to_string(),
+            status: if llama_bin_ok { PreflightStatus::Ok } else { PreflightStatus::Fail },
+            detail: llama_bin.to_string_lossy().to_string(),
+            advice: if llama_bin_ok {
+                None
+            } else {
+                Some("Install llama.cpp (winget install ggml.llamacpp) or set the binary path in Settings.".to_string())
+            },
+        });
+
+        let model_ok = !settings.llama_model_path.trim().is_empty()
+            && std::path::Path::new(settings.llama_model_path.trim()).exists();
+        checks.push(PreflightCheck {
+            id: "holo_model".to_string(),
+            label: "Holo3.1-4B Q8_0 GGUF".to_string(),
+            status: if model_ok { PreflightStatus::Ok } else { PreflightStatus::Warn },
+            detail: if model_ok { settings.llama_model_path.clone() } else { "Not configured or missing".to_string() },
+            advice: if model_ok {
+                None
+            } else {
+                Some("Download Holo3.1-4B-Q8_0.gguf and set its path in Settings -> Local Holo3.1-4B.".to_string())
+            },
+        });
+
+        let mmproj_ok = !settings.llama_mmproj_path.trim().is_empty()
+            && std::path::Path::new(settings.llama_mmproj_path.trim()).exists();
+        checks.push(PreflightCheck {
+            id: "holo_mmproj".to_string(),
+            label: "Holo3.1-4B mmproj vision file".to_string(),
+            status: if mmproj_ok { PreflightStatus::Ok } else { PreflightStatus::Warn },
+            detail: if mmproj_ok { settings.llama_mmproj_path.clone() } else { "Not configured or missing".to_string() },
+            advice: if mmproj_ok {
+                None
+            } else {
+                Some("Set the mmproj GGUF path in Settings -> Local Holo3.1-4B for screen vision.".to_string())
+            },
+        });
+
+        let tts = crate::voice::tts::tts_status();
+        checks.push(PreflightCheck {
+            id: "speaker_tts".to_string(),
+            label: "Speaker / Offline TTS".to_string(),
+            status: if tts.piper_available || tts.sapi_available { PreflightStatus::Ok } else { PreflightStatus::Warn },
+            detail: if tts.piper_available {
+                format!("Piper ({} voices) + Windows SAPI", tts.piper_voices.len())
+            } else {
+                "Windows SAPI available (Piper optional)".to_string()
+            },
+            advice: if tts.piper_available {
+                None
+            } else {
+                Some("Run scripts/setup-piper.ps1 for neural offline Piper voices.".to_string())
+            },
+        });
+
+        let screen_ok = cfg!(target_os = "windows");
+        checks.push(PreflightCheck {
+            id: "screen_capture".to_string(),
+            label: "Screen capture".to_string(),
+            status: if screen_ok { PreflightStatus::Ok } else { PreflightStatus::Warn },
+            detail: if screen_ok { "Windows Desktop GDI/DXGI available".to_string() } else { "Non-Windows".to_string() },
+            advice: None,
+        });
+
+        let tg_ok = crate::telegram::is_configured(&settings);
+        checks.push(PreflightCheck {
+            id: "telegram".to_string(),
+            label: "Telegram phone approvals".to_string(),
+            status: if tg_ok { PreflightStatus::Ok } else { PreflightStatus::Warn },
+            detail: if tg_ok { format!("Locked to chat_id {}", settings.telegram_chat_id) } else { "Not configured (optional)".to_string() },
+            advice: if tg_ok {
+                None
+            } else {
+                Some("Add Telegram bot token and numeric chat ID in Settings for remote Tier-3 approvals.".to_string())
+            },
+        });
+
         // Microphone: voice features degrade gracefully, so this is a warning.
         let mic = cpal::default_host()
             .default_input_device()

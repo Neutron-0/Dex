@@ -10,17 +10,8 @@ use std::sync::RwLock;
 /// and later used as the active provider, so an unknown id is rejected
 /// instead of being persisted and later resolved to a foreign endpoint.
 const KNOWN_PROVIDERS: &[&str] = &[
-    "grok",
-    "xai",
-    "groq",
-    "gemini",
-    "deepseek",
-    "openai",
-    "anthropic",
-    "ollama",
-    "openrouter",
-    "nvidia",
-    "custom",
+    "llama-server",
+    "local",
     "local-vosk",
     "local-react",
     "local-offline",
@@ -201,12 +192,12 @@ mod tests {
 
     #[test]
     fn onboarding_provider_id_is_validated() {
-        assert_eq!(validate_provider_id("Groq").unwrap(), "groq");
-        assert_eq!(validate_provider_id(" ollama ").unwrap(), "ollama");
+        assert_eq!(validate_provider_id("llama-server").unwrap(), "llama-server");
+        assert_eq!(validate_provider_id(" local ").unwrap(), "local");
         assert!(validate_provider_id("").is_err());
         assert!(validate_provider_id("   ").is_err());
-        // An unknown id must never be persisted: it would later be
-        // resolved to a foreign provider endpoint.
+        // Cloud or unknown ids must never be persisted.
+        assert!(validate_provider_id("groq").is_err());
         assert!(validate_provider_id("evil-provider").is_err());
         assert!(validate_provider_id("gsk_secret").is_err());
         assert!(validate_provider_id(&"a".repeat(65)).is_err());

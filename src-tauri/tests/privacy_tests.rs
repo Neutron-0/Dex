@@ -153,10 +153,10 @@ fn test_onboarding_manager_lifecycle() {
     let initial = manager.get_status();
     assert!(!initial.is_completed);
 
-    manager.complete_onboarding("ollama".to_string()).unwrap();
+    manager.complete_onboarding("llama-server".to_string()).unwrap();
     let completed = manager.get_status();
     assert!(completed.is_completed);
-    assert_eq!(completed.default_provider, "ollama");
+    assert_eq!(completed.default_provider, "llama-server");
 
     manager.reset_onboarding().unwrap();
     let reset = manager.get_status();
