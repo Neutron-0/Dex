@@ -235,6 +235,120 @@ impl Tool for SchedulerTool {
     }
 }
 
+const ROUTINES_KV_KEY: &str = "saved_routines";
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct RoutineDefinition {
+    pub id: String,
+    pub name: String,
+    /// "manual" | "phrase" | "startup"
+    pub trigger_type: String,
+    pub trigger_value: String,
+    pub goal: String,
+    pub run_count: u64,
+    pub created_at_ms: u64,
+}
+
+pub fn list_routines_in(db: &Database) -> Vec<RoutineDefinition> {
+    match db.get_kv(ROUTINES_KV_KEY) {
+        Some(raw) => serde_json::from_str::<Vec<RoutineDefinition>>(&raw).unwrap_or_default(),
+        None => Vec::new(),
+    }
+}
+
+pub fn list_routines() -> Vec<RoutineDefinition> {
+    let Some(db) = Database::shared() else {
+        return Vec::new();
+    };
+    list_routines_in(&db)
+}
+
+pub fn save_routine_in(
+    db: &Database,
+    id: Option<&str>,
+    name: &str,
+    trigger_type: &str,
+    trigger_value: &str,
+    goal: &str,
+) -> Result<RoutineDefinition, String> {
+    let name = name.trim();
+    let goal = goal.trim();
+    if name.is_empty() || goal.is_empty() {
+        return Err("Routine name and goal cannot be empty".to_string());
+    }
+    let tt = match trigger_type.trim().to_lowercase().as_str() {
+        "phrase" | "startup" => trigger_type.trim().to_lowercase(),
+        _ => "manual".to_string(),
+    };
+    let mut list = list_routines_in(db);
+    if let Some(existing_id) = id.filter(|s| !s.trim().is_empty()) {
+        if let Some(r) = list.iter_mut().find(|r| r.id == existing_id) {
+            r.name = name.to_string();
+            r.trigger_type = tt;
+            r.trigger_value = trigger_value.trim().to_string();
+            r.goal = goal.to_string();
+            let updated = r.clone();
+            let raw = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+            db.set_kv(ROUTINES_KV_KEY, &raw)?;
+            return Ok(updated);
+        }
+    }
+    let routine = RoutineDefinition {
+        id: uuid::Uuid::new_v4().to_string(),
+        name: name.to_string(),
+        trigger_type: tt,
+        trigger_value: trigger_value.trim().to_string(),
+        goal: goal.to_string(),
+        run_count: 0,
+        created_at_ms: now_ms(),
+    };
+    list.push(routine.clone());
+    let raw = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+    db.set_kv(ROUTINES_KV_KEY, &raw)?;
+    Ok(routine)
+}
+
+pub fn save_routine(
+    id: Option<&str>,
+    name: &str,
+    trigger_type: &str,
+    trigger_value: &str,
+    goal: &str,
+) -> Result<RoutineDefinition, String> {
+    let db = Database::shared().ok_or_else(|| "Database unavailable".to_string())?;
+    save_routine_in(&db, id, name, trigger_type, trigger_value, goal)
+}
+
+pub fn delete_routine_in(db: &Database, id: &str) -> Result<bool, String> {
+    let mut list = list_routines_in(db);
+    let before = list.len();
+    list.retain(|r| r.id != id);
+    if list.len() == before {
+        return Ok(false);
+    }
+    let raw = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+    db.set_kv(ROUTINES_KV_KEY, &raw)?;
+    Ok(true)
+}
+
+pub fn delete_routine(id: &str) -> Result<bool, String> {
+    let db = Database::shared().ok_or_else(|| "Database unavailable".to_string())?;
+    delete_routine_in(&db, id)
+}
+
+pub fn mark_routine_run(id: &str) -> Result<RoutineDefinition, String> {
+    let db = Database::shared().ok_or_else(|| "Database unavailable".to_string())?;
+    let mut list = list_routines_in(&db);
+    let Some(r) = list.iter_mut().find(|r| r.id == id) else {
+        return Err(format!("Routine '{id}' not found"));
+    };
+    r.run_count = r.run_count.saturating_add(1);
+    let out = r.clone();
+    let raw = serde_json::to_string(&list).map_err(|e| e.to_string())?;
+    db.set_kv(ROUTINES_KV_KEY, &raw)?;
+    Ok(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -258,6 +372,15 @@ mod tests {
 
         assert!(delete_task_in(&db, &created.id).unwrap());
         assert!(list_tasks_in(&db).is_empty());
+
+        // Routine persistence (teach-a-routine + edit + delete)
+        let r = save_routine_in(&db, None, "Morning Prep", "phrase", "good morning dex", "Open Notepad and show system stats").unwrap();
+        assert_eq!(list_routines_in(&db).len(), 1);
+        let edited = save_routine_in(&db, Some(&r.id), "Morning Prep v2", "startup", "", "Open Notepad").unwrap();
+        assert_eq!(edited.name, "Morning Prep v2");
+        assert_eq!(edited.trigger_type, "startup");
+        assert!(delete_routine_in(&db, &r.id).unwrap());
+        assert!(list_routines_in(&db).is_empty());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

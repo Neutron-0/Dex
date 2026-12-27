@@ -744,6 +744,10 @@ pub fn run() {
             commands::scheduler::create_scheduled_task,
             commands::scheduler::delete_scheduled_task,
             commands::scheduler::toggle_scheduled_task,
+            commands::scheduler::list_routines,
+            commands::scheduler::save_routine,
+            commands::scheduler::delete_routine,
+            commands::scheduler::run_routine,
             commands::settings::get_app_settings,
             commands::settings::save_app_settings,
             commands::settings::test_llm_connection,
@@ -816,6 +820,7 @@ pub fn run() {
         .run(|app_handle, event| {
             if let tauri::RunEvent::Exit = event {
                 crate::llama_server::LlamaServerManager::shared().stop();
+                crate::mcp::McpSessionManager::shared().close_all();
                 // Timeline writes are debounced; flush the pending entries so
                 // the last minutes of activity survive the shutdown.
                 let timeline = app_handle.state::<Arc<TimelineStore>>();

@@ -29,6 +29,14 @@ pub async fn get_memories() -> Result<Vec<MemoryEntry>, String> {
 
 #[tauri::command]
 pub async fn remember_memory(key: String, value: String) -> Result<(), String> {
+    let lower_key = key.to_lowercase();
+    if ["api_key", "apikey", "password", "secret", "token", "private_key"]
+        .iter()
+        .any(|k| lower_key.contains(k))
+        || crate::privacy::SecretRedactor::redact(&value) != value
+    {
+        return Err("Refusing to store secret or credential material in long-term memory.".to_string());
+    }
     crate::native::memory::remember(&key, &value).map(|_| ())
 }
 

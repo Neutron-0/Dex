@@ -684,7 +684,27 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       throw new Error('Browser preview: llama-server can only be started in the desktop app.');
 
     case 'list_scheduled_tasks':
+    case 'list_routines':
       return [] as unknown as T;
+
+    case 'save_routine': {
+      const a = (args ?? {}) as Record<string, unknown>;
+      return {
+        id: String(a.id ?? 'routine_preview_1'),
+        name: String(a.name ?? 'Routine'),
+        trigger_type: String(a.triggerType ?? 'manual'),
+        trigger_value: String(a.triggerValue ?? ''),
+        goal: String(a.goal ?? ''),
+        run_count: 0,
+        created_at_ms: Date.now(),
+      } as unknown as T;
+    }
+
+    case 'delete_routine':
+      return true as unknown as T;
+
+    case 'run_routine':
+      return 'exec_browser_routine_1' as unknown as T;
 
     case 'create_scheduled_task': {
       const a = (args ?? {}) as Record<string, unknown>;

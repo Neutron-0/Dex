@@ -161,7 +161,18 @@ export const MemoryView: React.FC = () => {
               </span>
               <p className="text-xs text-gray-300 mt-0.5">{item.value}</p>
             </div>
-            <button
+            <div className="flex items-center gap-1.5">
+              <button
+                onClick={() => {
+                  setNewKey(item.key);
+                  setNewValue(item.value);
+                }}
+                className="px-2 py-1 rounded-lg bg-[#1c1d2e] hover:bg-violet-600/20 text-[11px] text-gray-300 hover:text-violet-200 transition-colors"
+                title="Edit memory"
+              >
+                Edit
+              </button>
+              <button
               onClick={async () => {
                 // Delete by key, not filtered-list index (the old index-based
                 // removal deleted the wrong memory while a search filter
@@ -184,6 +195,7 @@ export const MemoryView: React.FC = () => {
             >
               <Trash2 className="w-4 h-4" />
             </button>
+            </div>
           </div>
         ))}
       </div>
