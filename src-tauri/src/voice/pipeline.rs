@@ -666,9 +666,8 @@ impl StopContext {
         });
         self.reset_state();
     }
-pub async fn process(&mut self) -> Result<Option<String>, String> {
+    pub async fn process(&mut self) -> Result<Option<String>, String> {
         let session_id = self.session_id.clone();
-        let session_type = self.session_type;
 
         let mut metrics = VoiceLatencyMetrics::default();
         let finalization_start = Instant::now();
