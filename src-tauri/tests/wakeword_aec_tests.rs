@@ -75,15 +75,29 @@ fn test_playback_gating_fallback_suppresses_wake_and_allows_stop() {
     );
 
     // 2. Playback active: "stop" barge-in must still be accepted
+    let engine_stop = Arc::new(WakeWordEngine::new(WakeWordConfig {
+        enabled: true,
+        sensitivity: 0.9,
+        min_energy_db: -50.0,
+        ..Default::default()
+    }));
+    tts.bind_wake_word(Arc::clone(&engine_stop));
+    engine_stop.set_playback_active(true);
     asr.set_text("stop");
-    let stop_during_tts = engine.process_audio_with_asr(&speech_burst, &asr);
+    let stop_during_tts = engine_stop.process_audio_with_asr(&speech_burst, &asr);
     assert!(stop_during_tts.detected);
     assert_eq!(stop_during_tts.keyword.as_deref(), Some("stop"));
 
     // 3. Playback inactive: "hey dex" works again
-    engine.set_playback_active(false);
+    let engine_idle = Arc::new(WakeWordEngine::new(WakeWordConfig {
+        enabled: true,
+        sensitivity: 0.9,
+        min_energy_db: -50.0,
+        ..Default::default()
+    }));
+    engine_idle.set_playback_active(false);
     asr.set_text("hey dex");
-    let wake_idle = engine.process_audio_with_asr(&speech_burst, &asr);
+    let wake_idle = engine_idle.process_audio_with_asr(&speech_burst, &asr);
     assert!(wake_idle.detected);
     assert_eq!(wake_idle.keyword.as_deref(), Some("hey dex"));
 }
