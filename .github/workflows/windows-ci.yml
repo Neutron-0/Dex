@@ -41,6 +41,9 @@ jobs:
           $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\','/'
           $combined = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
           Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$combined"
+          $vkLib = "$env:VULKAN_SDK\Lib"
+          $combinedLib = if ($env:LIB) { "$vkLib;$env:LIB" } else { $vkLib }
+          Add-Content $env:GITHUB_ENV "LIB=$combinedLib"
 
       - name: Install frontend dependencies
         run: npm ci
