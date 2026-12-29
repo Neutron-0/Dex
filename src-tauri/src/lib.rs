@@ -440,24 +440,146 @@ pub fn run() {
                 crate::native::app_windows::show_main_window(app.handle());
             }
 
-            // 2. Register Global Hotkeys (F8: Dictation, F9: Assistant, Ctrl+Shift+D: Dashboard Toggle)
+            // 2. Register Global Hotkeys (Hold/Toggle Dictation, Paste Last, Command Mode, Escape Cancel, Assistant, Dashboard)
             let app_handle_f8 = app.handle().clone();
             let app_handle_f9 = app.handle().clone();
             let app_handle_dashboard = app.handle().clone();
+            let startup_settings = crate::state::settings::load_settings();
 
             let mut f8_ok = false;
-            for key in &["F8", "Alt+V"] {
+            let mut dictation_keys: Vec<String> = Vec::new();
+            if !startup_settings.voice_hotkey.trim().is_empty() {
+                dictation_keys.push(startup_settings.voice_hotkey.clone());
+            }
+            for fallback in ["F8", "Alt+V"] {
+                if !dictation_keys.iter().any(|k| k.eq_ignore_ascii_case(fallback)) {
+                    dictation_keys.push(fallback.to_string());
+                }
+            }
+            for key in &dictation_keys {
                 if let Ok(sc) = key.parse::<Shortcut>() {
                     let handle = app_handle_f8.clone();
                     match app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
-                        if event.state == ShortcutState::Pressed {
-                            let _ = handle.emit("hotkey:trigger", "dictation");
+                        let s = crate::state::settings::load_settings();
+                        let is_hold = !s.dictation_trigger_mode.eq_ignore_ascii_case("toggle");
+                        let h = handle.clone();
+                        match event.state {
+                            ShortcutState::Pressed => {
+                                let _ = h.emit("hotkey:trigger", "dictation");
+                                if is_hold {
+                                    tauri::async_runtime::spawn(async move {
+                                        let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                                        let mut pipeline = voice_state.0.lock().await;
+                                        let _ = pipeline.start_session(
+                                            crate::voice::events::DictationMode::PushToTalk,
+                                            crate::voice::events::VoiceSessionType::Dictation,
+                                        );
+                                    });
+                                }
+                            }
+                            ShortcutState::Released => {
+                                if is_hold {
+                                    tauri::async_runtime::spawn(async move {
+                                        let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                                        let ctx_opt = {
+                                            let mut pipeline = voice_state.0.lock().await;
+                                            pipeline.begin_stop().ok().flatten()
+                                        };
+                                        if let Some(mut ctx) = ctx_opt {
+                                            let _ = ctx.process().await;
+                                            let mut pipeline = voice_state.0.lock().await;
+                                            pipeline.finish_stop(ctx);
+                                        }
+                                    });
+                                }
+                            }
                         }
                     }) {
                         Ok(()) => f8_ok = true,
                         Err(e) => log::warn!(target: "hotkeys", "failed to register dictation hotkey {key}: {e}"),
                     }
                 }
+            }
+
+            // Paste last dictation shortcut (default Ctrl+Alt+V)
+            let paste_last_key = if startup_settings.paste_last_hotkey.trim().is_empty() {
+                "Ctrl+Alt+V".to_string()
+            } else {
+                startup_settings.paste_last_hotkey.clone()
+            };
+            if let Ok(sc) = paste_last_key.parse::<Shortcut>() {
+                let handle = app.handle().clone();
+                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let h = handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                            let pipeline = voice_state.0.lock().await;
+                            let _ = pipeline.paste_last_dictation();
+                        });
+                    }
+                });
+            }
+
+            // Command mode shortcut (default Ctrl+Alt+C): hold -> select & speak -> replace
+            let cmd_key = if startup_settings.command_mode_hotkey.trim().is_empty() {
+                "Ctrl+Alt+C".to_string()
+            } else {
+                startup_settings.command_mode_hotkey.clone()
+            };
+            if let Ok(sc) = cmd_key.parse::<Shortcut>() {
+                let handle = app.handle().clone();
+                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                    let h = handle.clone();
+                    match event.state {
+                        ShortcutState::Pressed => {
+                            tauri::async_runtime::spawn(async move {
+                                let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                                let mut pipeline = voice_state.0.lock().await;
+                                let _ = pipeline.start_session(
+                                    crate::voice::events::DictationMode::PushToTalk,
+                                    crate::voice::events::VoiceSessionType::Command,
+                                );
+                            });
+                        }
+                        ShortcutState::Released => {
+                            tauri::async_runtime::spawn(async move {
+                                let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                                let ctx_opt = {
+                                    let mut pipeline = voice_state.0.lock().await;
+                                    pipeline.begin_stop().ok().flatten()
+                                };
+                                if let Some(mut ctx) = ctx_opt {
+                                    let _ = ctx.process().await;
+                                    let mut pipeline = voice_state.0.lock().await;
+                                    pipeline.finish_stop(ctx);
+                                }
+                            });
+                        }
+                    }
+                });
+            }
+
+            // Escape cancels an active dictation/listening session
+            if let Ok(sc) = "Escape".parse::<Shortcut>() {
+                let handle = app.handle().clone();
+                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                    if event.state == ShortcutState::Pressed {
+                        let h = handle.clone();
+                        let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                        if let Ok(st) = voice_state.2.lock() {
+                            if *st != crate::voice::events::VoiceState::Listening {
+                                return;
+                            }
+                        }
+                        voice_state.1.store(true, std::sync::atomic::Ordering::SeqCst);
+                        tauri::async_runtime::spawn(async move {
+                            if let Ok(mut pipeline) = voice_state.0.try_lock() {
+                                pipeline.cancel_session();
+                            }
+                        });
+                    }
+                });
             }
 
             let mut f9_ok = false;
@@ -628,6 +750,11 @@ pub fn run() {
                         if !settings.wake_word_enabled || settings.wake_word_muted {
                             let mut guard = voice_state.0.lock().await;
                             guard.stop_wake_listener();
+                            guard.parakeet.set_idle_unload_secs(
+                                (settings.parakeet_idle_unload_secs > 0)
+                                    .then_some(settings.parakeet_idle_unload_secs),
+                            );
+                            guard.parakeet.maybe_unload_if_idle();
                             continue;
                         }
 
@@ -783,6 +910,18 @@ pub fn run() {
             commands::voice::get_wake_word_status,
             commands::voice::toggle_wake_word_mute,
             commands::voice::barge_in_stop,
+            commands::voice::get_parakeet_status,
+            commands::voice::download_parakeet_model,
+            commands::voice::unload_parakeet_model,
+            commands::voice::get_cleanup_model_status,
+            commands::voice::download_cleanup_model,
+            commands::voice::paste_last_dictation,
+            commands::voice::search_dictation_history,
+            commands::voice::clear_dictation_history,
+            commands::voice::set_dictation_history_retention,
+            commands::voice::list_dictation_snippets,
+            commands::voice::add_dictation_snippet,
+            commands::voice::remove_dictation_snippet,
             commands::activity::get_timeline_snapshot,
             commands::activity::clear_timeline,
             commands::attention::get_attention_diagnostics,

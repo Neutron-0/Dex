@@ -27,6 +27,12 @@ jobs:
           toolchain: "1.97.1"
           components: clippy
 
+      - name: Install the Vulkan SDK
+        uses: humbletim/install-vulkan-sdk@v1.2
+        with:
+          version: 1.4.309.0
+          cache: true
+
       - name: Install frontend dependencies
         run: npm ci
 

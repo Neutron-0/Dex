@@ -5,10 +5,12 @@
 
 pub mod asr;
 pub mod capture;
+pub mod cleanup;
 pub mod commands;
 pub mod dictionary;
 pub mod events;
 pub mod formatter;
+pub mod history;
 pub mod injector;
 pub mod metrics;
 pub mod pipeline;

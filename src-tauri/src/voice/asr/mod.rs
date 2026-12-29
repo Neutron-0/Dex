@@ -53,6 +53,8 @@ pub trait AsrEngine: Send + Sync {
 }
 
 pub mod vosk;
+pub mod parakeet;
 pub mod benchmark;
 
 pub use vosk::VoskEngine;
+pub use parakeet::{ParakeetEngine, ParakeetModelId, ParakeetModelStatus};

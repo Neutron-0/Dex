@@ -17,6 +17,7 @@ pub enum VoiceSessionType {
     #[default]
     Dictation,
     Assistant,
+    Command,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

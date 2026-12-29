@@ -15,6 +15,9 @@ pub struct PersonalDictionaryData {
     pub custom_terms: Vec<String>,
     /// Word replacement mappings (e.g. "vs code" -> "VS Code", "react native" -> "React Native")
     pub replacements: HashMap<String, String>,
+    /// Spoken cue -> saved text snippets (e.g. "my email" -> "user@example.com")
+    #[serde(default)]
+    pub snippets: HashMap<String, String>,
 }
 
 #[derive(Clone)]
@@ -77,6 +80,19 @@ fn load_data(path: &PathBuf) -> PersonalDictionaryData {
     PersonalDictionaryData {
         custom_terms: terms,
         replacements,
+        snippets: raw
+            .snippets
+            .into_iter()
+            .filter_map(|(k, v)| {
+                let cue = k.trim().to_lowercase();
+                if cue.is_empty() || v.is_empty() {
+                    None
+                } else {
+                    Some((cue.chars().take(128).collect(), v.chars().take(2048).collect()))
+                }
+            })
+            .take(MAX_ENTRIES)
+            .collect(),
     }
 }
 
@@ -170,6 +186,34 @@ impl PersonalDictionary {
         self.data.lock().map(|g| g.replacements.clone()).unwrap_or_default()
     }
 
+    pub fn add_snippet(&self, cue: &str, expansion: &str) -> Result<(), String> {
+        let cue_key = cue.trim().to_lowercase();
+        if cue_key.is_empty() {
+            return Err("Snippet cue must not be empty".to_string());
+        }
+        if cue_key.chars().count() > 128 || expansion.chars().count() > 2048 {
+            return Err("Snippet too long (cue <= 128 chars, expansion <= 2048 chars)".to_string());
+        }
+        let mut guard = self.data.lock().map_err(|e| e.to_string())?;
+        const MAX_SNIPPETS: usize = 500;
+        if !guard.snippets.contains_key(&cue_key) && guard.snippets.len() >= MAX_SNIPPETS {
+            return Err(format!("Snippet table is full (max {MAX_SNIPPETS} entries)"));
+        }
+        guard.snippets.insert(cue_key, expansion.to_string());
+        self.save_locked(&guard)
+    }
+
+    pub fn remove_snippet(&self, cue: &str) -> Result<(), String> {
+        let cue_key = cue.trim().to_lowercase();
+        let mut guard = self.data.lock().map_err(|e| e.to_string())?;
+        guard.snippets.remove(&cue_key);
+        self.save_locked(&guard)
+    }
+
+    pub fn list_snippets(&self) -> HashMap<String, String> {
+        self.data.lock().map(|g| g.snippets.clone()).unwrap_or_default()
+    }
+
     /// Reset to an empty dictionary and persist the empty state (used by
     /// the user-data wipe so the live pipeline cannot resurrect terms).
     pub fn clear(&self) -> Result<(), String> {
@@ -217,6 +261,21 @@ impl PersonalDictionary {
                 continue;
             }
             result = replace_phrase_case_insensitive(&result, term, term);
+        }
+
+        // 3. Expand spoken snippets (longest cue first, deterministic).
+        let mut snippets: Vec<(&String, &String)> = guard.snippets.iter().collect();
+        snippets.sort_by(|a, b| {
+            b.0.chars()
+                .count()
+                .cmp(&a.0.chars().count())
+                .then_with(|| a.0.cmp(b.0))
+        });
+        for (cue, expansion) in snippets {
+            if cue.is_empty() {
+                continue;
+            }
+            result = replace_phrase_case_insensitive(&result, cue, expansion);
         }
 
         result

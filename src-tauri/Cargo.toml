@@ -52,7 +52,7 @@ windows = { version = "0.58", features = [
     "Win32_Security_Cryptography",
 ] }
 sysinfo = "0.30"
-arboard = "3"
+arboard = { version = "3", features = ["image-data"] }
 enigo = "0.6.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif"] }
 base64 = "0.22"
@@ -66,6 +66,16 @@ zip = "2"
 sha2 = "0.11"
 tauri-plugin-global-shortcut = "2"
 confy = "0.6"
+tract-onnx = { version = "=0.23.11", default-features = false }
+tract-linalg = { version = "=0.23.11", features = ["multithread-mm"] }
+
+[target.'cfg(all(target_os = "windows", target_arch = "x86_64"))'.dependencies]
+transcribe-cpp = { version = "=0.6.0", features = ["vulkan"] }
+
+[patch.crates-io]
+transcribe-cpp = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e5570b1e4584eacfb075d245366dc22a940e0f6e" }
+transcribe-cpp-sys = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e5570b1e4584eacfb075d245366dc22a940e0f6e" }
+transcribe-cpp-types = { git = "https://github.com/anomalyco/transcribe.cpp", rev = "e5570b1e4584eacfb075d245366dc22a940e0f6e" }
 
 [profile.dev]
 incremental = true

@@ -6,13 +6,14 @@
 
 use crate::engine::ExecutionRuntime;
 use crate::tools::{create_default_tool_registry, ToolRegistry};
-use crate::voice::asr::{AsrEngine, AsrOptions};
-use crate::voice::capture::AudioCaptureHandle;
-use crate::voice::commands::{CommandParser, SpokenCommand};
+use crate::voice::asr::{AsrEngine, AsrOptions, ParakeetEngine};
+use crate::voice::capture::{AudioCaptureHandle, PreRollBuffer};
+use crate::voice::cleanup::{polish_with_holo, AppWritingStyle, CleanupModelRunner};
 use crate::voice::dictionary::PersonalDictionary;
 use crate::voice::events::{DictationMode, VoiceEvent, VoiceSessionType, VoiceState};
 use crate::voice::formatter::DictationFormatter;
-use crate::voice::injector::{InjectionMode, TextInjector};
+use crate::voice::history::{now_ms, DictationHistory, DictationHistoryEntry};
+use crate::voice::injector::{is_focused_password_field, InjectionMode, TextInjector};
 use crate::voice::metrics::VoiceLatencyMetrics;
 use crate::voice::profile::LanguageProfile;
 use crate::voice::router::{DeterministicAction, RoutingDecision, VoiceRouter};
@@ -22,15 +23,16 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 use tokio::sync::broadcast;
-use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_A, VK_BACK,
-    VK_CONTROL, VK_DELETE, VK_Z,
-};
 
 pub struct VoicePipeline {
     recorder: Option<AudioCaptureHandle>,
     wake_recorder: Option<AudioCaptureHandle>,
     asr: Arc<dyn AsrEngine>,
+    pub parakeet: Arc<ParakeetEngine>,
+    pub cleanup: CleanupModelRunner,
+    pub history: DictationHistory,
+    pre_roll: PreRollBuffer,
+    pending_pre_roll: Vec<f32>,
     injector: TextInjector,
     pub dictionary: PersonalDictionary,
     pub profile: LanguageProfile,
@@ -47,6 +49,8 @@ pub struct VoicePipeline {
     /// refused if focus moved to another window during ASR (alt-tab would
     /// otherwise paste the text into the wrong application).
     inject_bound_hwnd: Arc<std::sync::Mutex<Option<isize>>>,
+    inject_bound_app: Arc<std::sync::Mutex<Option<String>>>,
+    command_selection: Arc<std::sync::Mutex<Option<String>>>,
     vad_threshold_db: f32,
     hangover_ms: u32,
     last_injected_len: usize,
@@ -71,6 +75,11 @@ impl VoicePipeline {
             recorder,
             wake_recorder: None,
             asr,
+            parakeet: Arc::new(ParakeetEngine::default()),
+            cleanup: CleanupModelRunner::new(),
+            history: DictationHistory::new(),
+            pre_roll: PreRollBuffer::default(),
+            pending_pre_roll: Vec::new(),
             injector: TextInjector::new(InjectionMode::Paste),
             dictionary: PersonalDictionary::new(),
             profile: LanguageProfile::default(),
@@ -84,6 +93,8 @@ impl VoicePipeline {
             silence_detector: None,
             cancel_requested: Arc::new(AtomicBool::new(false)),
             inject_bound_hwnd: Arc::new(std::sync::Mutex::new(None)),
+            inject_bound_app: Arc::new(std::sync::Mutex::new(None)),
+            command_selection: Arc::new(std::sync::Mutex::new(None)),
             vad_threshold_db,
             hangover_ms,
             last_injected_len: 0,
@@ -207,6 +218,7 @@ impl VoicePipeline {
         if chunk.is_empty() {
             return None;
         }
+        self.pre_roll.push(&chunk);
         let res = self.process_wake_chunk(&chunk);
         if res.detected {
             if let Some(kw) = res.keyword {
@@ -293,8 +305,28 @@ impl VoicePipeline {
         recorder.start()?;
 
         // Bind injection to the window focused at session start.
+        let fg = crate::native::win32::foreground_window();
         *self.inject_bound_hwnd.lock().unwrap_or_else(|e| e.into_inner()) =
-            crate::native::win32::foreground_window().map(|b| b.hwnd);
+            fg.as_ref().map(|b| b.hwnd);
+        *self.inject_bound_app.lock().unwrap_or_else(|e| e.into_inner()) =
+            fg.as_ref().map(|b| b.process_name.clone());
+
+        self.pending_pre_roll = if matches!(
+            session_type,
+            VoiceSessionType::Dictation | VoiceSessionType::Command
+        ) {
+            self.pre_roll.take_all()
+        } else {
+            self.pre_roll.clear();
+            Vec::new()
+        };
+
+        if session_type == VoiceSessionType::Command {
+            let selected = self.injector.capture_selected_text().unwrap_or_default();
+            *self.command_selection.lock().unwrap_or_else(|e| e.into_inner()) = Some(selected);
+        } else {
+            *self.command_selection.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
 
         *state_guard = VoiceState::Listening;
         *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session_id.clone());
@@ -360,21 +392,55 @@ impl VoicePipeline {
         false
     }
 
+    /// Paste the latest dictation entry from local history into the active window.
+    pub fn paste_last_dictation(&self) -> Result<String, String> {
+        let entry = self
+            .history
+            .latest()
+            .ok_or_else(|| "No previous dictation in history".to_string())?;
+        if is_focused_password_field() {
+            return Err("Refusing to paste into a password field".to_string());
+        }
+        let fg = crate::native::win32::foreground_window();
+        let terminal_shift = AppWritingStyle::is_terminal(fg.as_ref().map(|b| b.process_name.as_str()));
+        self.injector
+            .inject_with_options(&entry.final_text, terminal_shift)?;
+        Ok(entry.final_text)
+    }
+
     /// Build a StopContext for headless integration tests without opening a
     /// physical WASAPI microphone, and transition state to Routing.
     pub fn begin_assistant_context_for_test(&mut self) -> StopContext {
+        self.begin_context_for_test(VoiceSessionType::Assistant, VoiceState::Routing)
+    }
+
+    /// Build a Dictation or Command StopContext for headless integration tests.
+    pub fn begin_dictation_context_for_test(&mut self, bound_hwnd: Option<isize>) -> StopContext {
+        *self.inject_bound_hwnd.lock().unwrap_or_else(|e| e.into_inner()) = bound_hwnd;
+        self.begin_context_for_test(VoiceSessionType::Dictation, VoiceState::Transcribing)
+    }
+
+    fn begin_context_for_test(
+        &mut self,
+        session_type: VoiceSessionType,
+        state: VoiceState,
+    ) -> StopContext {
         let session_id = uuid::Uuid::new_v4().to_string();
-        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = VoiceState::Routing;
+        *self.current_state.lock().unwrap_or_else(|e| e.into_inner()) = state;
         *self.current_session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session_id.clone());
         *self.current_mode.lock().unwrap_or_else(|e| e.into_inner()) = Some(DictationMode::Toggle);
-        *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = VoiceSessionType::Assistant;
+        *self.current_type.lock().unwrap_or_else(|e| e.into_inner()) = session_type;
         self.cancel_requested.store(false, Ordering::SeqCst);
 
         StopContext {
             session_id,
-            session_type: VoiceSessionType::Assistant,
+            session_type,
             recorder: None,
+            pending_pre_roll: std::mem::take(&mut self.pending_pre_roll),
             asr: Arc::clone(&self.asr),
+            parakeet: Arc::clone(&self.parakeet),
+            cleanup: self.cleanup.clone(),
+            history: self.history.clone(),
             injector: self.injector.clone(),
             profile: self.profile.clone(),
             dictionary: self.dictionary.clone(),
@@ -387,6 +453,8 @@ impl VoicePipeline {
             current_type: Arc::clone(&self.current_type),
             cancel_requested: Arc::clone(&self.cancel_requested),
             inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
+            inject_bound_app: Arc::clone(&self.inject_bound_app),
+            command_selection: Arc::clone(&self.command_selection),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: self.last_injected_len,
             assistant_wait_timeout: self.assistant_wait_timeout,
@@ -404,7 +472,11 @@ impl VoicePipeline {
             session_id: String::new(),
             session_type: VoiceSessionType::Dictation,
             recorder: None,
+            pending_pre_roll: Vec::new(),
             asr: Arc::clone(&self.asr),
+            parakeet: Arc::clone(&self.parakeet),
+            cleanup: self.cleanup.clone(),
+            history: self.history.clone(),
             injector: self.injector.clone(),
             profile: self.profile.clone(),
             dictionary: self.dictionary.clone(),
@@ -417,6 +489,8 @@ impl VoicePipeline {
             current_type: Arc::clone(&self.current_type),
             cancel_requested: Arc::clone(&self.cancel_requested),
             inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
+            inject_bound_app: Arc::clone(&self.inject_bound_app),
+            command_selection: Arc::clone(&self.command_selection),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: self.last_injected_len,
             assistant_wait_timeout: self.assistant_wait_timeout,
@@ -459,7 +533,11 @@ impl VoicePipeline {
             session_id,
             session_type,
             recorder,
+            pending_pre_roll: std::mem::take(&mut self.pending_pre_roll),
             asr: Arc::clone(&self.asr),
+            parakeet: Arc::clone(&self.parakeet),
+            cleanup: self.cleanup.clone(),
+            history: self.history.clone(),
             injector: self.injector.clone(),
             profile: self.profile.clone(),
             dictionary: self.dictionary.clone(),
@@ -472,6 +550,8 @@ impl VoicePipeline {
             current_type: Arc::clone(&self.current_type),
             cancel_requested: Arc::clone(&self.cancel_requested),
             inject_bound_hwnd: Arc::clone(&self.inject_bound_hwnd),
+            inject_bound_app: Arc::clone(&self.inject_bound_app),
+            command_selection: Arc::clone(&self.command_selection),
             vad_threshold_db: self.vad_threshold_db,
             last_injected_len: std::mem::take(&mut self.last_injected_len),
             assistant_wait_timeout: self.assistant_wait_timeout,
@@ -594,7 +674,11 @@ pub struct StopContext {
     session_id: String,
     session_type: VoiceSessionType,
     recorder: Option<AudioCaptureHandle>,
+    pending_pre_roll: Vec<f32>,
     asr: Arc<dyn AsrEngine>,
+    parakeet: Arc<ParakeetEngine>,
+    cleanup: CleanupModelRunner,
+    history: DictationHistory,
     injector: TextInjector,
     profile: LanguageProfile,
     dictionary: PersonalDictionary,
@@ -607,6 +691,8 @@ pub struct StopContext {
     current_type: Arc<std::sync::Mutex<VoiceSessionType>>,
     cancel_requested: Arc<AtomicBool>,
     inject_bound_hwnd: Arc<std::sync::Mutex<Option<isize>>>,
+    inject_bound_app: Arc<std::sync::Mutex<Option<String>>>,
+    command_selection: Arc<std::sync::Mutex<Option<String>>>,
     vad_threshold_db: f32,
     last_injected_len: usize,
     assistant_wait_timeout: std::time::Duration,
@@ -672,7 +758,8 @@ impl StopContext {
         let mut metrics = VoiceLatencyMetrics::default();
         let finalization_start = Instant::now();
 
-        let raw_samples = match self.recorder.take() {
+        let mut raw_samples = std::mem::take(&mut self.pending_pre_roll);
+        let captured = match self.recorder.take() {
             Some(rec) => match rec.stop() {
                 Ok(samples) => samples,
                 Err(e) => return Err(self.fail_session(&session_id, e)),
@@ -684,6 +771,7 @@ impl StopContext {
                 ))
             }
         };
+        raw_samples.extend_from_slice(&captured);
 
         metrics.capture_finalization_ms = finalization_start.elapsed().as_millis() as u64;
 
@@ -709,9 +797,17 @@ impl StopContext {
 
         let duration_sec = trimmed_audio.len() as f32 / 16000.0;
 
-        // 2. ASR Decode
+        // 2. ASR Decode (Parakeet via transcribe.cpp when installed, else fallback AsrEngine)
         let asr_start = Instant::now();
-        let asr_engine = Arc::clone(&self.asr);
+        let use_parakeet = self.parakeet.is_installed();
+        if use_parakeet {
+            self.parakeet.set_vocabulary(self.dictionary.list_terms());
+        }
+        let asr_engine: Arc<dyn AsrEngine> = if use_parakeet {
+            Arc::clone(&self.parakeet) as Arc<dyn AsrEngine>
+        } else {
+            Arc::clone(&self.asr)
+        };
         let audio_vec = trimmed_audio.to_vec();
         let cancel_flag = Arc::clone(&self.cancel_requested);
 
@@ -794,14 +890,90 @@ impl StopContext {
         let session_id = self.session_id.clone();
         let session_type = self.session_type;
 
-        // Barge-in / voice "stop" command stops TTS and cancels active execution.
-        if crate::voice::wakeword::WakeWordEngine::is_stop_command(&transcript.text) {
+        // Barge-in / voice "stop" command stops TTS and cancels active execution
+        // ONLY in Assistant/Command sessions; dictated text is never executed as a command.
+        if session_type != VoiceSessionType::Dictation
+            && crate::voice::wakeword::WakeWordEngine::is_stop_command(&transcript.text)
+        {
             crate::voice::tts::stop_speaking();
             if let Some(ref rt) = self.runtime {
                 let _ = rt.cancel_all_active().await;
             }
             self.handle_cancelled(&session_id, "Voice stop command");
             return Ok(None);
+        }
+
+        // -------------------------------------------------------------
+        // BRANCH C: COMMAND MODE (Select text -> speak instruction -> replace)
+        // -------------------------------------------------------------
+        if session_type == VoiceSessionType::Command {
+            let selected = self
+                .command_selection
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .take()
+                .unwrap_or_default();
+            if selected.trim().is_empty() {
+                return Err(self.fail_session(
+                    &session_id,
+                    "No text was selected for Command Mode".to_string(),
+                ));
+            }
+            if self.foreground_changed() {
+                return Err(self.fail_session(
+                    &session_id,
+                    "Focus changed during Command Mode; refusing to replace in the wrong window"
+                        .to_string(),
+                ));
+            }
+            if is_focused_password_field() {
+                return Err(self.fail_session(
+                    &session_id,
+                    "Refusing Command Mode paste into a password field".to_string(),
+                ));
+            }
+            let llm = crate::engine::llm::LlmClient::from_settings();
+            if !llm.is_configured() {
+                return Err(self.fail_session(
+                    &session_id,
+                    "Local Holo model server is not configured for Command Mode".to_string(),
+                ));
+            }
+            let instruction = transcript.text.trim();
+            let prompt = format!(
+                "Apply the user's editing instruction to <selected_text>. \
+                 Output ONLY the replacement text with no quotes, markdown fences, or preamble.\n\
+                 Instruction: {instruction}\n\n\
+                 <selected_text>\n{selected}\n</selected_text>"
+            );
+            let rewritten = llm
+                .answer_conversational_query(&prompt, "")
+                .await
+                .map_err(|e| self.fail_session(&session_id, format!("Command Mode failed: {e}")))?;
+            let replacement = rewritten.trim().to_string();
+            if replacement.is_empty() {
+                return Err(self.fail_session(
+                    &session_id,
+                    "Command Mode produced empty output".to_string(),
+                ));
+            }
+            let app_process = self
+                .inject_bound_app
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .clone();
+            let terminal_shift = AppWritingStyle::is_terminal(app_process.as_deref());
+            self.injector
+                .inject_with_options(&replacement, terminal_shift)
+                .map_err(|e| self.fail_session(&session_id, format!("Command Mode paste failed: {e}")))?;
+            let _ = self.event_tx.send(VoiceEvent::DictationInserted {
+                session_id: session_id.clone(),
+                inserted_text: replacement.clone(),
+                method: "command_replace".to_string(),
+                metrics,
+            });
+            self.reset_state();
+            return Ok(Some(replacement));
         }
 
         // -------------------------------------------------------------
@@ -1075,80 +1247,61 @@ impl StopContext {
         // -------------------------------------------------------------
         // BRANCH B: UNIVERSAL DICTATION MODE
         // -------------------------------------------------------------
-
-        // Foreground + cancellation gates before ANY edit/injection: the
-        // user may have alt-tabbed during ASR, and backspaces/pastes must
-        // never land in the wrong window.
+        // Dictated text is never executed as a command; spoken commands like
+        // "scratch that" are only checked if not disabled. Here we preserve
+        // cancellation and focus/password gates, then run 3-layer cleanup.
         if self.cancel_requested.load(Ordering::SeqCst) {
             self.handle_cancelled(&session_id, "User requested cancellation");
             return Ok(None);
         }
 
-        if self.foreground_changed() {
-            return Err(self.fail_session(
-                &session_id,
-                "Focus changed during dictation; refusing to edit the wrong window".to_string(),
-            ));
+        let release_started = Instant::now();
+        let raw_text = transcript.text.trim().to_string();
+        if raw_text.is_empty() {
+            self.reset_state();
+            let _ = self.event_tx.send(VoiceEvent::Cancelled {
+                session_id: session_id.clone(),
+                reason: "No speech content".to_string(),
+            });
+            return Ok(None);
         }
 
-        // 3. Command Parsing (scratch that, undo, clear)
-        let parse_result = CommandParser::parse(&transcript.text);
+        let app_process = self
+            .inject_bound_app
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        let style = AppWritingStyle::from_process(app_process.as_deref());
 
-        match parse_result.command {
-            SpokenCommand::ScratchThat => {
-                if let Err(e) = self.perform_scratch_that() {
-                    return Err(self.fail_session(&session_id, e));
-                }
-                let _ = self.event_tx.send(VoiceEvent::DictationInserted {
-                    session_id: session_id.clone(),
-                    inserted_text: "[Scratched]".to_string(),
-                    method: "backspace_action".to_string(),
-                    metrics,
-                });
-                self.reset_state();
-                return Ok(Some("[Scratched]".to_string()));
-            }
-            SpokenCommand::DiscardUtterance => {
-                // Trailing "..., scratch that": discard THIS utterance
-                // only — no backspaces into the previous dictation.
-                let _ = self.event_tx.send(VoiceEvent::DictationInserted {
-                    session_id: session_id.clone(),
-                    inserted_text: "[Discarded]".to_string(),
-                    method: "discard_action".to_string(),
-                    metrics,
-                });
-                self.reset_state();
-                return Ok(Some("[Discarded]".to_string()));
-            }
-            SpokenCommand::Undo => {
-                if let Err(e) = self.perform_undo() {
-                    return Err(self.fail_session(&session_id, e));
-                }
-                self.reset_state();
-                return Ok(Some("[Undo]".to_string()));
-            }
-            SpokenCommand::ClearAll => {
-                if let Err(e) = self.perform_clear_all() {
-                    return Err(self.fail_session(&session_id, e));
-                }
-                self.reset_state();
-                return Ok(Some("[ClearAll]".to_string()));
-            }
-            SpokenCommand::None => {}
-        }
-
-        // 4. Natural Speech Cleanup & Smart Formatting
+        // Layer 1: Deterministic pass (fillers, spoken punctuation, dictionary, replacements, snippets)
         let format_start = Instant::now();
-        let formatted_text = DictationFormatter::format(
-            &parse_result.remaining_text,
+        let layer1_text = DictationFormatter::format_with_context(
+            &raw_text,
             &self.profile,
             Some(&self.dictionary),
+            app_process.as_deref(),
+            None,
         );
+        // Layer 2: Local cleanup model (or deterministic style fallback)
+        let layer2_text = self.cleanup.clean_layer2(&layer1_text, style);
+
+        // Layer 3: Optional Holo "Polish" (off by default, hard deadline)
+        let settings = crate::state::settings::load_settings();
+        let (final_text, polish_used) = if settings.dictation_polish_enabled {
+            let vocab = self.dictionary.list_terms();
+            polish_with_holo(
+                &layer2_text,
+                &vocab,
+                style,
+                settings.dictation_polish_timeout_ms,
+            )
+            .await
+        } else {
+            (layer2_text.clone(), false)
+        };
         metrics.formatting_ms = format_start.elapsed().as_millis() as u64;
 
-        // Empty after formatting (e.g. filler-only utterance): there is
-        // nothing to insert — do not emit an inserted-success for "".
-        if formatted_text.trim().is_empty() {
+        if final_text.trim().is_empty() {
             self.reset_state();
             let _ = self.event_tx.send(VoiceEvent::Cancelled {
                 session_id: session_id.clone(),
@@ -1162,32 +1315,111 @@ impl StopContext {
             return Ok(None);
         }
 
+        let engine_name = if self.parakeet.is_installed() {
+            "parakeet".to_string()
+        } else {
+            self.asr.name().to_string()
+        };
+        let backend_name = if self.parakeet.is_installed() {
+            self.parakeet.status().active_backend
+        } else {
+            "cpu".to_string()
+        };
+
         let _ = self.event_tx.send(VoiceEvent::TranscriptionReady {
             session_id: session_id.clone(),
-            transcript: formatted_text.clone(),
-            engine: self.asr.name().to_string(),
+            transcript: final_text.clone(),
+            engine: engine_name.clone(),
             duration_sec,
         });
 
-        // 5. Text Injection into active window
+        // Focus & password field gates: never paste into wrong window or password field;
+        // always retain in local history so nothing is lost.
+        let skip_reason = if self.foreground_changed() {
+            Some("Focus changed during dictation; saved to history instead of pasting".to_string())
+        } else if is_focused_password_field() {
+            Some("Focused control is a password field; saved to history instead of pasting".to_string())
+        } else {
+            None
+        };
+
+        if let Some(reason) = skip_reason {
+            let release_to_paste_ms = release_started.elapsed().as_millis() as u64;
+            let _ = self.history.record(DictationHistoryEntry {
+                id: session_id.clone(),
+                timestamp_ms: now_ms(),
+                raw_text,
+                layer1_text,
+                layer2_text,
+                final_text,
+                app_process,
+                model: engine_name,
+                backend: backend_name,
+                release_to_paste_ms,
+                polish_used,
+                pasted: false,
+                skip_reason: Some(reason.clone()),
+            });
+            return Err(self.fail_session(&session_id, reason));
+        }
+
+        // 5. Text Injection into active window (Ctrl+Shift+V for terminals, never auto-Enter)
         let inject_start = Instant::now();
-        if let Err(e) = self.injector.inject(&formatted_text) {
+        let terminal_shift = AppWritingStyle::is_terminal(app_process.as_deref());
+        if let Err(e) = self.injector.inject_with_options(&final_text, terminal_shift) {
+            let release_to_paste_ms = release_started.elapsed().as_millis() as u64;
+            let _ = self.history.record(DictationHistoryEntry {
+                id: session_id.clone(),
+                timestamp_ms: now_ms(),
+                raw_text,
+                layer1_text,
+                layer2_text,
+                final_text,
+                app_process,
+                model: engine_name,
+                backend: backend_name,
+                release_to_paste_ms,
+                polish_used,
+                pasted: false,
+                skip_reason: Some(e.clone()),
+            });
             return Err(self.fail_session(&session_id, format!("Text injection failed: {e}")));
         }
         metrics.injection_ms = inject_start.elapsed().as_millis() as u64;
+        let release_to_paste_ms = release_started.elapsed().as_millis() as u64;
 
-        self.last_injected_len = formatted_text.chars().count();
+        let _ = self.history.record(DictationHistoryEntry {
+            id: session_id.clone(),
+            timestamp_ms: now_ms(),
+            raw_text,
+            layer1_text,
+            layer2_text,
+            final_text: final_text.clone(),
+            app_process,
+            model: engine_name,
+            backend: backend_name,
+            release_to_paste_ms,
+            polish_used,
+            pasted: true,
+            skip_reason: None,
+        });
+
+        self.last_injected_len = final_text.chars().count();
         metrics.compute_total();
 
         let _ = self.event_tx.send(VoiceEvent::DictationInserted {
             session_id: session_id.clone(),
-            inserted_text: formatted_text.clone(),
-            method: "paste_with_restore".to_string(),
+            inserted_text: final_text.clone(),
+            method: if terminal_shift {
+                "paste_terminal_shift".to_string()
+            } else {
+                "paste_with_restore".to_string()
+            },
             metrics,
         });
 
         self.reset_state();
-        Ok(Some(formatted_text))
+        Ok(Some(final_text))
     }
 
     pub async fn execute_deterministic_action(
@@ -1504,117 +1736,6 @@ impl StopContext {
             }
         }
     }
-
-    fn perform_scratch_that(&mut self) -> Result<(), String> {
-        // Backspace exactly what the previous dictation injected. With
-        // nothing injected there is nothing to scratch — never guess a
-        // backspace into whatever the user is editing.
-        if self.last_injected_len == 0 {
-            return Err("Nothing to scratch: no dictation has been inserted yet".to_string());
-        }
-        const MAX_SCRATCH: usize = 2000;
-        if self.last_injected_len > MAX_SCRATCH {
-            return Err(format!(
-                "Last dictation is {} chars, too long to scratch reliably (max {MAX_SCRATCH})",
-                self.last_injected_len
-            ));
-        }
-        let count = self.last_injected_len;
-
-        unsafe {
-            for _ in 0..count {
-                let mut input = INPUT {
-                    r#type: INPUT_KEYBOARD,
-                    Anonymous: INPUT_0 {
-                        ki: KEYBDINPUT {
-                            wVk: VK_BACK,
-                            wScan: 0,
-                            dwFlags: windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0),
-                            time: 0,
-                            dwExtraInfo: 0,
-                        },
-                    },
-                };
-                let pressed = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
-                input.Anonymous.ki.dwFlags = KEYEVENTF_KEYUP;
-                let released = SendInput(&[input], std::mem::size_of::<INPUT>() as i32);
-                if pressed != 1 || released != 1 {
-                    return Err(format!(
-                        "SendInput backspace partially inserted (down={pressed}, up={released})"
-                    ));
-                }
-            }
-        }
-        self.last_injected_len = 0;
-        Ok(())
-    }
-
-    fn send_keys_checked(&self, inputs: &[INPUT], expected: u32) -> Result<(), String> {
-        unsafe {
-            let sent = SendInput(inputs, std::mem::size_of::<INPUT>() as i32);
-            if sent < expected {
-                // Best-effort keyups so modifiers cannot stick.
-                for input in inputs.iter().rev() {
-                    if input.Anonymous.ki.dwFlags.0 & KEYEVENTF_KEYUP.0 == 0 {
-                        let mut up = *input;
-                        up.Anonymous.ki.dwFlags = KEYEVENTF_KEYUP;
-                        let _ = SendInput(&[up], std::mem::size_of::<INPUT>() as i32);
-                    }
-                }
-                return Err(format!(
-                    "SendInput inserted {sent}/{expected} events (input blocked?)"
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    fn key_input(
-        vk: windows::Win32::UI::Input::KeyboardAndMouse::VIRTUAL_KEY,
-        up: bool,
-    ) -> INPUT {
-        INPUT {
-            r#type: INPUT_KEYBOARD,
-            Anonymous: INPUT_0 {
-                ki: KEYBDINPUT {
-                    wVk: vk,
-                    wScan: 0,
-                    dwFlags: if up {
-                        KEYEVENTF_KEYUP
-                    } else {
-                        windows::Win32::UI::Input::KeyboardAndMouse::KEYBD_EVENT_FLAGS(0)
-                    },
-                    time: 0,
-                    dwExtraInfo: 0,
-                },
-            },
-        }
-    }
-
-    fn perform_undo(&self) -> Result<(), String> {
-        let inputs = [
-            Self::key_input(VK_CONTROL, false),
-            Self::key_input(VK_Z, false),
-            Self::key_input(VK_Z, true),
-            Self::key_input(VK_CONTROL, true),
-        ];
-        self.send_keys_checked(&inputs, 4)
-    }
-
-    /// "Clear all" means clear the field (Ctrl+A, Delete) — the old body
-    /// was a single Ctrl+Z undo mislabeled as clearing.
-    fn perform_clear_all(&self) -> Result<(), String> {
-        let inputs = [
-            Self::key_input(VK_CONTROL, false),
-            Self::key_input(VK_A, false),
-            Self::key_input(VK_A, true),
-            Self::key_input(VK_CONTROL, true),
-            Self::key_input(VK_DELETE, false),
-            Self::key_input(VK_DELETE, true),
-        ];
-        self.send_keys_checked(&inputs, 6)
-    }
-
 }
 
 /// Watch a voice-started execution that outlived the initial 12s wait so its

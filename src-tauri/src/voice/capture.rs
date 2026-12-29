@@ -74,6 +74,46 @@ impl StreamResampler {
     }
 }
 
+/// Rolling pre-roll buffer (300 ms at 16 kHz = 4,800 samples) so the first
+/// word of a dictation is never clipped while the capture stream starts.
+#[derive(Debug, Clone)]
+pub struct PreRollBuffer {
+    max_samples: usize,
+    samples: std::collections::VecDeque<f32>,
+}
+
+impl Default for PreRollBuffer {
+    fn default() -> Self {
+        Self::new(SAMPLE_RATE as usize * 300 / 1000)
+    }
+}
+
+impl PreRollBuffer {
+    pub fn new(max_samples: usize) -> Self {
+        Self {
+            max_samples,
+            samples: std::collections::VecDeque::with_capacity(max_samples),
+        }
+    }
+
+    pub fn push(&mut self, chunk: &[f32]) {
+        for &s in chunk {
+            if self.samples.len() >= self.max_samples {
+                self.samples.pop_front();
+            }
+            self.samples.push_back(s);
+        }
+    }
+
+    pub fn take_all(&mut self) -> Vec<f32> {
+        self.samples.drain(..).collect()
+    }
+
+    pub fn clear(&mut self) {
+        self.samples.clear();
+    }
+}
+
 /// Hard recording cap: 10 minutes at 16 kHz f32 (~38 MB). Beyond this the
 /// buffer stops growing and `capped` latches so the pipeline finalizes
 /// the session with the audio captured so far instead of growing forever
