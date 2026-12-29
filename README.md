@@ -48,6 +48,15 @@ npm run dev:desktop
 npm run tauri build
 ```
 
+## Documentation
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — System topology and subsystems
+- [docs/SECURITY.md](docs/SECURITY.md) — `SecretRedactor`, local bridge auth, and workspace containment
+- [docs/PRIVACY.md](docs/PRIVACY.md) — `PrivacyGate` permission matrix
+- [docs/HEX_PARITY.md](docs/HEX_PARITY.md) — Hex Windows parity matrix (M0–M5)
+- [docs/STATUS.md](docs/STATUS.md) — Current capabilities and verification status
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — Open-source and model licences
+
 ## Manual Hardware Verification Checklist (Requires Mic, Display & RX 6800 GPU)
 
 Headless automated tests do **not** exercise live WASAPI microphones, physical Vulkan GPU inference (`Holo3.1-4B-Q8_0.gguf`), or interactive DWM desktop rendering. Run each check by hand in `npm run dev:desktop`:

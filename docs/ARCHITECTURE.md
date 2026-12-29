@@ -23,13 +23,12 @@ graph TD
 
     subgraph Subsystems ["Rust Backend Subsystems (src-tauri/src/)"]
         subgraph SubsystemVoice ["Voice & Audio Pipeline"]
-            AudioAEC["AEC & Barge-In Audio Processor (16kHz)"]
-            WakeWord["Porcupine / Sherpa Wake-Word Detector"]
-            ASR["Offline ASR (Vosk / Whisper)"]
+            PlaybackGate["Playback-Gated Echo Suppression"]
+            WakeWord["Vosk Grammar Wake-Word & Stop Detector"]
+            ASR["Local ASR (Parakeet via transcribe.cpp + Vosk)"]
             VoiceRouter["Fast Regex Router (<0.05ms)"]
-            SmartDictation["Smart Dictation Formatter"]
-            VoiceTextEdit["Voice Text Editor (Select / Replace / Indent)"]
-            TextInjector["Text Injector (Clipboard Paste)"]
+            SmartDictation["3-Layer Dictation Cleanup (Deterministic + ONNX + Optional Holo)"]
+            TextInjector["Generation-Safe Text Injector (Focus/Password/Clipboard Guard)"]
         end
 
         subgraph SubsystemPerception ["Perception & Actuation Subsystem"]
@@ -45,7 +44,7 @@ graph TD
             ExecRuntime["ExecutionRuntime (Master Coordinator)"]
             Planner["ReAct Multi-Step Planner & Replanner"]
             Executor["Step Dispatcher & Approval Gate"]
-            LlmClient["LlmClient (OpenAI / Ollama / Claude / Groq)"]
+            LlmClient["LlmClient (Local 127.0.0.1 Holo3.1-4B)"]
             ToolRegistry["ToolRegistry (36 Native Tools)"]
         end
 

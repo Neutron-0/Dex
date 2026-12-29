@@ -1,68 +1,27 @@
 # DEX — System Capabilities & Verification Status
 
-> New session? Start with [AI_HANDOFF.md](AI_HANDOFF.md) (rules, architecture, verification, residuals), then this matrix.
+> See [README.md](../README.md) for setup and commands, [HEX_PARITY.md](HEX_PARITY.md) for the Hex integration roadmap (M0–M5), [ARCHITECTURE.md](ARCHITECTURE.md) for system topology, [SECURITY.md](SECURITY.md) for security boundaries, and [PRIVACY.md](PRIVACY.md) for privacy policy enforcement.
 
-> **Release Version**: `v0.3.0 Hands-Free Zero-Touch Computing Release`  
-> **Rust Unit & Integration Tests**: 315 Passed, 0 Failed, 1 Ignored (316 defined across 25 Test Suites: lib unit tests + 24 integration files)  
-> **Frontend TypeScript**: Clean Build (0 Errors, Vite Production Bundle)  
-> **Security Audit**: 0 Secrets Leaked (`check-secrets.ps1` Passed)  
+**Branch Policy:** Work proceeds one milestone at a time on short-lived branches merged via PR after `Windows Verification CI` passes.
 
 ---
 
-## 1. Subsystem Readiness Matrix
+## 1. Current Operational Capabilities
 
-```mermaid
-flowchart TD
-    subgraph CoreEngine ["14 Core Subsystems - 100% Operational Status"]
-        S1["Subsystem 1: Authoritative Execution Engine (94.2% Success)"]
-        S2["Subsystem 2: Voice & Smart Dictation (16kHz Zero Feedback)"]
-        S3["Subsystem 3: Always-On Wake Word & Conversational AEC Engine"]
-        S4["Subsystem 4: Windows UI Automation & Native Accessibility Tree"]
-        S5["Subsystem 5: Set-of-Mark (SOM) Visual Grid & DPI Normalizer"]
-        S6["Subsystem 6: Dual-Path VLM Perception & Visual Grounding"]
-        S7["Subsystem 7: Chrome Native Messaging DOM Inspector & Actuator"]
-        S8["Subsystem 8: ConPTY Interactive Terminal Shell Multiplexer"]
-        S9["Subsystem 9: Activity & Attention Timeline (DND Filtered)"]
-        S10["Subsystem 10: External Agent Monitoring (Cursor & Claude)"]
-        S11["Subsystem 11: Privacy & Security Hardening (Zero Leaks)"]
-        S12["Subsystem 12: Context & Personalization (TTL Cached)"]
-        S13["Subsystem 13: Local Model Discovery & Warmup Manager"]
-        S14["Subsystem 14: Durable SQLite Persistence (WAL Mode)"]
-    end
-
-    S1 --- S2 --- S3 --- S4 --- S5 --- S6 --- S7
-    S8 --- S9 --- S10 --- S11 --- S12 --- S13 --- S14
-```
+- **Local Holo3.1-4B Engine (`127.0.0.1`):** Managed `llama-server` (Vulkan) with OpenAI `tools` + XML fallback, schema validation, `[0, 1000]` DPI-aware computer use, unified `ApprovalService` (Voice low-risk / On-Screen / Telegram), emergency kill switch (`Ctrl+Shift+K`), and secret-redacted `actions.log`.
+- **CLI Coding Delegation & Persistent MCP:** Delegates coding to `agy` / `claude` / `codex` in isolated `git worktree`s; persistent stdio `McpSessionManager` with 15s timeout and Tier-3 approvals.
+- **Voice & Wispr-Flow-Style Dictation:**
+  - Vosk grammar wake loop (`"Hey Dex"` / `"stop"` / live voice approvals) with playback-gated echo suppression and late-completion speech output.
+  - Local `ParakeetEngine` (`transcribe.cpp`, Vulkan + CPU fallback), 300 ms pre-roll buffer, hold/toggle modes, `Escape` cancel, focus & password-field guards, sequence-safe non-text clipboard restore, 3-layer cleanup (deterministic + `CleanupTaggerV3.1` + optional Holo Polish), Command Mode, snippets, and 7-day searchable dictation history.
+  - **M1 UI Gap:** Model download/settings/history screens are tracked in [HEX_PARITY.md](HEX_PARITY.md) under M1.
 
 ---
 
-## 2. Test Suite Summary Table
+## 2. Automated Verification Status
 
-| Test Suite File | Tests | Status | Coverage Focus |
-|---|---|---|---|
-| `src-tauri/src/**` (lib unit tests) | 176 | ✅ Pass | Autonomy policy, workspace containment, SSRF guard, bridge token scopes, bridge HTTP framing/auth/deadlines, bounded directory listing & file search, sensitive-path policy, secret redaction (incl. Dex bridge tokens), payload bounds, plan gate, voice router, language profile persistence, personalization sanitization, provider credential isolation, bounded zip extraction, skill script safety, skill manifest atomicity, learned-skill purge, dictionary bounds, CDP failure handling, registry approval floor, custom-provider endpoint isolation, attention wire format, ConPTY caps. |
-| `tests/activity_tests.rs` | 5 | ✅ Pass | Milestone normalization, rapid event deduplication, DND override. |
-| `tests/agent_tests.rs` | 7 | ✅ Pass | Cursor / Claude Code log tailers, confidence scoring, engine isolation. |
-| `tests/browser_bridge_tests.rs` | 4 | ✅ Pass | Chrome Native Messaging manifest, DOM tree inspection, tab lifecycle. |
-| `tests/computer_use_e2e_tests.rs` | 12 | ✅ Pass | Closed-loop CUA scenarios, autonomy tiers, focus binding, cancellation, dry-run simulation. |
-| `tests/conpty_terminal_tests.rs` | 2 | ✅ Pass | Zero-dependency ANSI code stripper, persistent interactive shell session. |
-| `tests/context_tests.rs` | 8 | ✅ Pass | Win32 foreground context, Git branch grounding, TTL cache eviction. |
-| `tests/developer_tools_tests.rs` | 6 | ✅ Pass | Code editing, apply patch, terminal execution, git status. |
-| `tests/e2e_integration_tests.rs` | 4 | ✅ Pass | End-to-end voice-to-activity, privacy lockdown, model warmup. |
-| `tests/engine_tests.rs` | 3 | ✅ Pass | ReAct execution runtime, plan generation, step dispatch, approval-gated dispatch refusal. |
-| `tests/laya_tests.rs` | 5 | ✅ Pass | Laya decision engine intent/confidence routing. |
-| `tests/model_tests.rs` | 5 | ✅ Pass | Local model discovery, warmup validation, streaming download. |
-| `tests/pet_window_tests.rs` | 2 | ✅ Pass | Pet topology clamp/reclamp after display changes. |
-| `tests/privacy_tests.rs` | 12 | ✅ Pass | PrivacyGate capability check, secret redaction engine, egress lockdown. |
-| `tests/proactive_tests.rs` | 5 | ✅ Pass | 60s cooldown suppression, pet mood state machine, suggestion feed. |
-| `tests/security_and_regression_tests.rs` | 9 | ✅ Pass | SSRF egress guards, token formats, regression locks. |
-| `tests/skills_tests.rs` | 5 | ✅ Pass | Preset init, phrase matching, custom learning, dual-model switching, Whisper enforcement. |
-| `tests/smart_dictation_tests.rs` | 11 | ✅ Pass | Filler removal, developer casing, spoken punctuation, inline backtrack. |
-| `tests/storage_tests.rs` | 3 | ✅ Pass | SQLite KV store, ACID execution history, semantic memory persistence. |
-| `tests/uia_som_tests.rs` | 2 | ✅ Pass | Multi-monitor DPI coordinate normalization, SOM badge generation. |
-| `tests/uia_som_tools_tests.rs` | 4 | ✅ Pass | UIA tools inspection, SOM tool execution, voice text editor, window snapping. |
-| `tests/vlm_perception_tests.rs` | 2 | ✅ Pass | Dual-path VLM perception, visual grounding, describe screen tools. |
-| `tests/voice_assistant_tests.rs` | 14 | ✅ Pass | Deterministic router benchmark (<0.05ms), SOM numbers, window snapping, hardware controls. |
-| `tests/voice_tests.rs` | 8 | ✅ Pass (1 ignored) | WASAPI resampler, VAD levels, mock ASR benchmark, voice events. The live-device benchmark is `#[ignore]`d because it crashes headless CI runners. |
-| `tests/wakeword_aec_tests.rs` | 2 | ✅ Pass | Acoustic echo cancellation filter, wake word engine detection. |
-| **Total** | **316** | **✅ 315 Passed / 1 Ignored** | **Repository-wide green baseline (25 test suites, 0 failures)** |
+Run locally with MSVC + Vulkan SDK (`npm run verify` / `Windows Verification CI`):
+- **Frontend:** `scripts/check-secrets.ps1`, `npx tsc --noEmit`, `npm run build`, and `npm test` (21/21 passing).
+- **Rust:** `cargo clippy --all-targets -- -D warnings` and `cargo test --jobs 2`:
+  - `src/lib.rs` unit tests: 176 passed.
+  - Integration suites: `activity_tests`, `agent_tests`, `approval_safety_m3_tests`, `browser_bridge_tests`, `computer_use_e2e_tests`, `conpty_terminal_tests`, `context_tests`, `developer_tools_tests`, `dictation_flow_tests` (7 passed), `e2e_integration_tests`, `engine_tests`, `model_tests`, `pet_window_tests`, `privacy_tests`, `proactive_tests`, `security_and_regression_tests`, `smart_dictation_tests` (11 passed), `storage_tests` (3 passed), `uia_som_tests`, `uia_som_tools_tests`, `vlm_perception_tests`, `voice_assistant_tests` (14 passed), `voice_loop_m1_tests` (5 passed), `voice_tests` (7 passed, 1 `#[ignore]` live WASAPI mic test), `wakeword_aec_tests` (2 passed).
+- **Hardware-Dependent (`UNVERIFIED` without physical mic/display/live GPU):** Live WASAPI microphone capture, live Parakeet Vulkan/CPU latency on RX 6800, live `SendInput` across desktop apps, and live `Holo3.1-4B` GPU inference.
