@@ -61,6 +61,10 @@ impl WakeWordEngine {
         }
     }
 
+    /// Set TTS playback active state (playback-gating fallback for echo suppression).
+    /// While active, wake-phrase triggers ("Hey Dex") and voice approvals are
+    /// suppressed to prevent acoustic self-triggering, while "stop" barge-in
+    /// remains active.
     pub fn set_playback_active(&self, playing: bool) {
         self.playback_active.store(playing, Ordering::SeqCst);
     }
@@ -145,11 +149,21 @@ impl WakeWordEngine {
     }
 
     /// Offline Vosk-backed wake-word detection: uses acoustic energy pre-screening
-    /// to avoid running Vosk on silence, then verifies `"Hey Dex"` via `asr`.
+    /// to avoid running Vosk on silence, then verifies `"Hey Dex"`, `"stop"`,
+    /// or (when `has_pending_approval` is true) voice approval words via `asr`.
     pub fn process_audio_with_asr(
         &self,
         chunk: &[f32],
         asr: &dyn crate::voice::asr::AsrEngine,
+    ) -> WakeWordResult {
+        self.process_audio_with_asr_and_approvals(chunk, asr, false)
+    }
+
+    pub fn process_audio_with_asr_and_approvals(
+        &self,
+        chunk: &[f32],
+        asr: &dyn crate::voice::asr::AsrEngine,
+        has_pending_approval: bool,
     ) -> WakeWordResult {
         let start_time = Instant::now();
         if !self.is_enabled() || self.is_muted() || chunk.is_empty() {
@@ -193,7 +207,34 @@ impl WakeWordEngine {
         }
 
         const WAKE_GRAMMAR: &[&str] = &["hey dex", "dex", "stop", "cancel", "[unk]"];
-        if let Ok(transcript) = asr.transcribe_grammar(&window, WAKE_GRAMMAR) {
+        const APPROVAL_WAKE_GRAMMAR: &[&str] = &[
+            "hey dex",
+            "dex",
+            "stop",
+            "cancel",
+            "yes",
+            "yeah",
+            "yep",
+            "approve",
+            "approved",
+            "confirm",
+            "go ahead",
+            "do it",
+            "proceed",
+            "ok",
+            "okay",
+            "no",
+            "deny",
+            "reject",
+            "abort",
+            "[unk]",
+        ];
+        let grammar = if has_pending_approval {
+            APPROVAL_WAKE_GRAMMAR
+        } else {
+            WAKE_GRAMMAR
+        };
+        if let Ok(transcript) = asr.transcribe_grammar(&window, grammar) {
             let playing = self.is_playback_active();
             if Self::is_stop_command(&transcript.text) {
                 if let Ok(mut buf) = self.audio_history.lock() {
@@ -206,7 +247,24 @@ impl WakeWordEngine {
                     latency_ms: start_time.elapsed().as_millis() as u32,
                 };
             }
-            // During TTS playback, ignore wake words (AEC residual protection); only "stop" is accepted.
+            // When an approval is pending and TTS is not actively playing,
+            // allow spoken yes/approve/no/reject directly without requiring "Hey Dex" first.
+            if !playing
+                && has_pending_approval
+                && Self::parse_voice_approval(&transcript.text).is_some()
+            {
+                if let Ok(mut buf) = self.audio_history.lock() {
+                    buf.clear();
+                }
+                return WakeWordResult {
+                    detected: true,
+                    keyword: Some(format!("approval:{}", transcript.text.trim())),
+                    confidence: 0.95,
+                    latency_ms: start_time.elapsed().as_millis() as u32,
+                };
+            }
+            // Playback-gating fallback: during TTS playback, ignore wake words
+            // to prevent acoustic self-triggering; only "stop" is accepted.
             if !playing && Self::matches_wake_phrase(&transcript.text) {
                 if let Ok(mut buf) = self.audio_history.lock() {
                     buf.clear();

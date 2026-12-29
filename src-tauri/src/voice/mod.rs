@@ -1,15 +1,16 @@
 //! Voice Subsystem & Smart Dictation
 //!
 //! Provides system-wide speech-to-text dictation, smart formatting, personal dictionary,
-//! acoustic echo cancellation, always-on wake word detection, and conversational voice routing.
+//! playback-gated echo suppression, always-on wake word detection, and conversational voice routing.
 
-pub mod aec;
 pub mod asr;
 pub mod capture;
+pub mod cleanup;
 pub mod commands;
 pub mod dictionary;
 pub mod events;
 pub mod formatter;
+pub mod history;
 pub mod injector;
 pub mod metrics;
 pub mod pipeline;
@@ -19,7 +20,6 @@ pub mod tts;
 pub mod vad;
 pub mod wakeword;
 
-pub use aec::{AcousticEchoCanceller, AecConfig};
 pub use asr::{AsrCapabilities, AsrEngine, AsrOptions, Transcript};
 pub use commands::{CommandParseResult, CommandParser, SpokenCommand};
 pub use dictionary::PersonalDictionary;

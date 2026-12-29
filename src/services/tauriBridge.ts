@@ -243,7 +243,7 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         {
           id: 'session_mock_1',
           agent_type: 'cursor',
-          workspace: 'D:\\Vault\\Dex',
+          workspace: 'C:\\vault\\Dex',
           status: {
             state: 'idle',
             confidence: 0.95,
@@ -332,7 +332,7 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
         },
         window_title: 'main.rs - Dex (Workspace)',
         workspace: {
-          root_path: 'd:\\Vault\\Dex',
+          root_path: 'C:\\vault\\Dex',
           project_name: 'Dex',
           git_branch: 'main',
           is_git_repo: true,
@@ -751,7 +751,50 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
 
     case 'barge_in_stop':
     case 'kill_switch_stop':
+    case 'unload_parakeet_model':
+    case 'clear_dictation_history':
+    case 'add_dictation_snippet':
+    case 'remove_dictation_snippet':
       return undefined as unknown as T;
+
+    case 'get_parakeet_status':
+      return {
+        id: 'parakeet_unified_en',
+        display_name: 'Parakeet Unified English (0.6B Q8_0)',
+        installed: false,
+        path: '',
+        bytes: 731357568,
+        size_mb: 697,
+        sha256: '4b50b6dd862bf6e346929aaf4f5eaacec003bfa3f56462d6c874b41ef2f38795',
+        license: 'CC-BY-4.0',
+        download_url: '',
+        loaded: false,
+        active_backend: 'unloaded',
+      } as unknown as T;
+
+    case 'get_cleanup_model_status':
+      return {
+        installed: false,
+        path: '',
+        bytes: 26975342,
+        size_mb: 25,
+        sha256: 'e8e468e3e36b45a0c62f6aab136a49ecb0de451e43690f02bffe5303140c42ce',
+        license: 'Apache-2.0',
+        download_url: '',
+        loaded: false,
+      } as unknown as T;
+
+    case 'search_dictation_history':
+      return [] as unknown as T;
+
+    case 'set_dictation_history_retention':
+      return 'week' as unknown as T;
+
+    case 'list_dictation_snippets':
+      return {} as unknown as T;
+
+    case 'paste_last_dictation':
+      return '' as unknown as T;
 
     case 'get_action_log':
     case 'get_pending_approvals':

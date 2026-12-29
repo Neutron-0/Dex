@@ -541,12 +541,11 @@ mod tests {
         let cfg = McpServerConfig {
             name: "hung_test".into(),
             #[cfg(target_os = "windows")]
-            command: "powershell".into(),
+            command: "cmd".into(),
             #[cfg(target_os = "windows")]
             args: vec![
-                "-NoProfile".into(),
-                "-Command".into(),
-                "[Console]::Error.WriteLine('mcp stderr marker'); Start-Sleep -Seconds 5".into(),
+                "/C".into(),
+                "echo mcp stderr marker 1>&2 & ping -n 6 127.0.0.1 >nul".into(),
             ],
             #[cfg(not(target_os = "windows"))]
             command: "sh".into(),

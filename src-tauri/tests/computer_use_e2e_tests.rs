@@ -262,7 +262,7 @@ async fn scenario_5_voice_interruption_and_continuity() {
 
 #[tokio::test]
 async fn test_autonomy_tiers_and_perception_latency_benchmark() {
-    let policy = AutonomyPolicy::with_workspaces(vec!["d:\\Vault\\Dex".to_string()]);
+    let policy = AutonomyPolicy::with_workspaces(vec!["C:\\vault\\Dex".to_string()]);
 
     // Tier 4 destructive command must be blocked
     let (tier4, dec4) = policy.evaluate_tool(

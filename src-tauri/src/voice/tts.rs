@@ -45,7 +45,8 @@ pub struct NativeTtsEngine {
     /// Serializes concurrent speak() calls (second caller queues instead
     /// of clobbering the first playback's PID/state).
     speak_lock: Arc<tokio::sync::Mutex<()>>,
-    aec: std::sync::Mutex<Option<Arc<crate::voice::aec::AcousticEchoCanceller>>>,
+    /// Shared WakeWordEngine so TTS playback gates wake triggers (fallback
+    /// for echo suppression while keeping "stop" barge-in active).
     wake_word: std::sync::Mutex<Option<Arc<crate::voice::wakeword::WakeWordEngine>>>,
 }
 
@@ -161,21 +162,16 @@ impl NativeTtsEngine {
             current_pid: Arc::new(AtomicU32::new(0)),
             generation: Arc::new(AtomicU64::new(0)),
             speak_lock: Arc::new(tokio::sync::Mutex::new(())),
-            aec: std::sync::Mutex::new(None),
             wake_word: std::sync::Mutex::new(None),
         }
     }
 
-    /// Bind shared AEC and WakeWordEngine so TTS playback feeds speaker
-    /// reference audio to AEC and guards wake-word against self-triggering.
-    pub fn bind_voice_loop(
+    /// Bind shared WakeWordEngine so TTS playback gates wake-word
+    /// self-triggering while keeping "stop" barge-in active.
+    pub fn bind_wake_word(
         &self,
-        aec: Arc<crate::voice::aec::AcousticEchoCanceller>,
         wake_word: Arc<crate::voice::wakeword::WakeWordEngine>,
     ) {
-        if let Ok(mut g) = self.aec.lock() {
-            *g = Some(aec);
-        }
         if let Ok(mut g) = self.wake_word.lock() {
             *g = Some(wake_word);
         }
@@ -377,17 +373,6 @@ impl NativeTtsEngine {
             return Ok(());
         }
 
-        // Feed synthesized Piper PCM16 audio into AcousticEchoCanceller speaker reference.
-        let aec_opt = self.aec.lock().ok().and_then(|g| g.clone());
-        if let Some(aec) = aec_opt {
-            if let Ok(wav_bytes) = tokio::fs::read(&wav_path).await {
-                let pcm = extract_wav_pcm16_f32(&wav_bytes);
-                if !pcm.is_empty() {
-                    aec.push_speaker_reference(&pcm);
-                }
-            }
-        }
-
         // Play the WAV through Windows Media Foundation via PowerShell; the
         // child PID is tracked so stop() can barge-in immediately.
         let wav_b64_path = wav_path.display().to_string();
@@ -502,6 +487,7 @@ impl NativeTtsEngine {
 
         let is_speaking_flag = self.is_speaking.clone();
         let current_pid_slot = self.current_pid.clone();
+        let wake_word_ref = self.wake_word.lock().ok().and_then(|g| g.clone());
 
         tokio::spawn(async move {
             let _ = child.wait().await;
@@ -514,39 +500,14 @@ impl NativeTtsEngine {
             };
             if still_mine {
                 is_speaking_flag.store(false, Ordering::SeqCst);
+                if let Some(ww) = wake_word_ref {
+                    ww.set_playback_active(false);
+                }
             }
         });
 
         Ok(())
     }
-}
-
-/// Extract mono f32 samples from a standard 16-bit PCM WAV buffer for AEC reference.
-pub fn extract_wav_pcm16_f32(wav: &[u8]) -> Vec<f32> {
-    if wav.len() <= 44 || &wav[0..4] != b"RIFF" {
-        return Vec::new();
-    }
-    // Locate the "data" subchunk instead of assuming a fixed 44-byte header.
-    let mut pos = 12usize;
-    while pos + 8 <= wav.len() {
-        let chunk_id = &wav[pos..pos + 4];
-        let chunk_size = u32::from_le_bytes([
-            wav[pos + 4],
-            wav[pos + 5],
-            wav[pos + 6],
-            wav[pos + 7],
-        ]) as usize;
-        pos += 8;
-        if chunk_id == b"data" {
-            let end = (pos + chunk_size).min(wav.len());
-            return wav[pos..end]
-                .chunks_exact(2)
-                .map(|c| i16::from_le_bytes([c[0], c[1]]) as f32 / 32768.0)
-                .collect();
-        }
-        pos = pos.saturating_add(chunk_size + (chunk_size % 2));
-    }
-    Vec::new()
 }
 
 #[cfg(test)]

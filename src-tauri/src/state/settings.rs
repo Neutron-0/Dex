@@ -75,6 +75,30 @@ pub struct AppSettings {
     /// Configured local stdio MCP servers.
     #[serde(default)]
     pub mcp_servers: Vec<McpServerConfig>,
+    /// Dictation trigger mode: "hold" (hold-to-talk) or "toggle" (tap-to-toggle).
+    #[serde(default = "default_dictation_trigger_mode")]
+    pub dictation_trigger_mode: String,
+    /// Global shortcut for "Paste last dictation".
+    #[serde(default = "default_paste_last_hotkey")]
+    pub paste_last_hotkey: String,
+    /// Global shortcut for Command Mode (select text -> speak instruction -> replace).
+    #[serde(default = "default_command_mode_hotkey")]
+    pub command_mode_hotkey: String,
+    /// Selected Parakeet model ("parakeet_unified_en" | "parakeet_v3").
+    #[serde(default = "default_parakeet_model")]
+    pub parakeet_model: String,
+    /// Idle unload timeout in seconds for warm Parakeet model (0 = keep warm).
+    #[serde(default)]
+    pub parakeet_idle_unload_secs: u64,
+    /// Optional Layer 3 Holo "Polish" rewrite (off by default until measured).
+    #[serde(default)]
+    pub dictation_polish_enabled: bool,
+    /// Hard deadline in milliseconds for Layer 3 Polish.
+    #[serde(default = "default_polish_timeout_ms")]
+    pub dictation_polish_timeout_ms: u64,
+    /// Dictation history retention ("off" | "day" | "week" | "month" | "forever").
+    #[serde(default = "default_history_retention")]
+    pub dictation_history_retention: String,
 }
 
 fn default_llama_binary_path() -> String {
@@ -125,6 +149,30 @@ fn default_max_autonomous_tier() -> String {
     "tier2".to_string()
 }
 
+fn default_dictation_trigger_mode() -> String {
+    "hold".to_string()
+}
+
+fn default_paste_last_hotkey() -> String {
+    "Ctrl+Alt+V".to_string()
+}
+
+fn default_command_mode_hotkey() -> String {
+    "Ctrl+Alt+C".to_string()
+}
+
+fn default_parakeet_model() -> String {
+    "parakeet_unified_en".to_string()
+}
+
+fn default_polish_timeout_ms() -> u64 {
+    2500
+}
+
+fn default_history_retention() -> String {
+    "week".to_string()
+}
+
 impl Default for AppSettings {
     fn default() -> Self {
         Self {
@@ -150,6 +198,14 @@ impl Default for AppSettings {
             has_telegram_token: false,
             telegram_chat_id: String::new(),
             mcp_servers: Vec::new(),
+            dictation_trigger_mode: default_dictation_trigger_mode(),
+            paste_last_hotkey: default_paste_last_hotkey(),
+            command_mode_hotkey: default_command_mode_hotkey(),
+            parakeet_model: default_parakeet_model(),
+            parakeet_idle_unload_secs: 0,
+            dictation_polish_enabled: false,
+            dictation_polish_timeout_ms: default_polish_timeout_ms(),
+            dictation_history_retention: default_history_retention(),
         }
     }
 }

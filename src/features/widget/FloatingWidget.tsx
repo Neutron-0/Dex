@@ -104,6 +104,7 @@ export const FloatingWidget: React.FC = () => {
     if (voiceError) {
       setBubbleText(voiceError);
       setShowBubble(true);
+      speakOnce(voiceError);
     } else if (assistantFeedback) {
       setBubbleText(assistantFeedback);
       setShowBubble(true);

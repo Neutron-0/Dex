@@ -69,8 +69,8 @@ fn test_semantic_memory_persistence() {
 
     assert_eq!(db.get_memory("user_name"), None);
 
-    db.set_memory("user_name", "Lakshya").expect("Set memory failed");
-    assert_eq!(db.get_memory("user_name"), Some("Lakshya".to_string()));
+    db.set_memory("user_name", "Test User").expect("Set memory failed");
+    assert_eq!(db.get_memory("user_name"), Some("Test User".to_string()));
 
     db.set_memory("project", "Dex").expect("Set memory failed");
     let mems = db.list_memories();

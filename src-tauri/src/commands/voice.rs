@@ -251,3 +251,136 @@ pub async fn barge_in_stop(
     pipeline.barge_in_stop();
     Ok(())
 }
+
+#[tauri::command]
+pub async fn get_parakeet_status(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<crate::voice::asr::ParakeetModelStatus, String> {
+    let pipeline = voice.0.lock().await;
+    Ok(pipeline.parakeet.status())
+}
+
+#[tauri::command]
+pub async fn download_parakeet_model(
+    model_id: Option<String>,
+    confirmed: bool,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<crate::voice::asr::ParakeetModelStatus, String> {
+    let id = model_id
+        .as_deref()
+        .map(crate::voice::asr::ParakeetModelId::from_str_lenient)
+        .unwrap_or(crate::voice::asr::ParakeetModelId::ParakeetUnifiedEn);
+    if !confirmed {
+        let spec = id.spec();
+        return Err(format!(
+            "Download requires confirmation ({}, {} MB, license {})",
+            spec.display_name,
+            spec.bytes / (1024 * 1024),
+            spec.license
+        ));
+    }
+    crate::voice::asr::parakeet::download_parakeet_model(id).await?;
+    let pipeline = voice.0.lock().await;
+    pipeline.parakeet.set_model(id);
+    Ok(pipeline.parakeet.status())
+}
+
+#[tauri::command]
+pub async fn unload_parakeet_model(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<(), String> {
+    let pipeline = voice.0.lock().await;
+    pipeline.parakeet.unload();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn get_cleanup_model_status(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<crate::voice::cleanup::CleanupModelStatus, String> {
+    let pipeline = voice.0.lock().await;
+    Ok(pipeline.cleanup.status())
+}
+
+#[tauri::command]
+pub async fn download_cleanup_model(
+    confirmed: bool,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<crate::voice::cleanup::CleanupModelStatus, String> {
+    if !confirmed {
+        return Err(format!(
+            "Download requires confirmation ({} MB, license {})",
+            crate::voice::cleanup::CLEANUP_V3_BYTES / (1024 * 1024),
+            crate::voice::cleanup::CLEANUP_V3_LICENSE
+        ));
+    }
+    crate::voice::cleanup::download_cleanup_model().await?;
+    let pipeline = voice.0.lock().await;
+    Ok(pipeline.cleanup.status())
+}
+
+#[tauri::command]
+pub async fn paste_last_dictation(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<String, String> {
+    let pipeline = voice.0.lock().await;
+    pipeline.paste_last_dictation()
+}
+
+#[tauri::command]
+pub async fn search_dictation_history(
+    query: Option<String>,
+    limit: Option<usize>,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<Vec<crate::voice::history::DictationHistoryEntry>, String> {
+    let pipeline = voice.0.lock().await;
+    Ok(pipeline
+        .history
+        .search(query.as_deref().unwrap_or(""), limit.unwrap_or(100)))
+}
+
+#[tauri::command]
+pub async fn clear_dictation_history(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<(), String> {
+    let pipeline = voice.0.lock().await;
+    pipeline.history.clear()
+}
+
+#[tauri::command]
+pub async fn set_dictation_history_retention(
+    retention: String,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<crate::voice::history::HistoryRetention, String> {
+    let ret = crate::voice::history::HistoryRetention::from_str_lenient(&retention);
+    let pipeline = voice.0.lock().await;
+    pipeline.history.set_retention(ret)?;
+    Ok(ret)
+}
+
+#[tauri::command]
+pub async fn list_dictation_snippets(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let pipeline = voice.0.lock().await;
+    Ok(pipeline.dictionary.list_snippets())
+}
+
+#[tauri::command]
+pub async fn add_dictation_snippet(
+    cue: String,
+    expansion: String,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<(), String> {
+    let pipeline = voice.0.lock().await;
+    pipeline.dictionary.add_snippet(&cue, &expansion)
+}
+
+#[tauri::command]
+pub async fn remove_dictation_snippet(
+    cue: String,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<(), String> {
+    let pipeline = voice.0.lock().await;
+    pipeline.dictionary.remove_snippet(&cue)
+}

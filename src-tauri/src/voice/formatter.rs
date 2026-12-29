@@ -70,6 +70,20 @@ impl DictationFormatter {
         active_app_process: Option<&str>,
         personalization: Option<&PersonalizationManager>,
     ) -> String {
+        let style = crate::voice::cleanup::AppWritingStyle::from_process(active_app_process);
+        if style == crate::voice::cleanup::AppWritingStyle::Literal
+            && personalization.is_none()
+            && profile.dev_case_mode == DevCaseMode::Normal
+        {
+            // Editors and terminals: preserve literal text + dictionary/snippets only,
+            // never rewrite casing/punctuation or press Enter.
+            let mut literal = raw_text.trim().to_string();
+            if let Some(dict) = dictionary {
+                literal = dict.apply_to_text(&literal);
+            }
+            return literal;
+        }
+
         let mut resolved_profile = profile.clone();
         if resolved_profile.dev_case_mode == DevCaseMode::Auto {
             if let (Some(app), Some(pm)) = (active_app_process, personalization) {
