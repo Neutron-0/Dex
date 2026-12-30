@@ -34,11 +34,11 @@ export const ActivityTimeline: React.FC = () => {
           description="Recent assistant events, voice actions, and completed task runs."
           action={
             <div className="flex items-center gap-2">
-              <div className="inline-flex rounded-[var(--radius-md)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-0.5">
+              <div className="inline-flex h-8 items-center rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-0.5">
                 <button
                   type="button"
                   onClick={() => setViewMode('feed')}
-                  className={`px-3 py-1 rounded-[var(--radius-sm)] text-xs font-medium cursor-pointer transition-colors ${
+                  className={`h-full px-3 rounded-[4px] text-xs font-medium cursor-pointer transition-colors ${
                     viewMode === 'feed'
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -49,7 +49,7 @@ export const ActivityTimeline: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setViewMode('runs')}
-                  className={`px-3 py-1 rounded-[var(--radius-sm)] text-xs font-medium cursor-pointer transition-colors ${
+                  className={`h-full px-3 rounded-[4px] text-xs font-medium cursor-pointer transition-colors ${
                     viewMode === 'runs'
                       ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -63,6 +63,7 @@ export const ActivityTimeline: React.FC = () => {
                   <Button
                     size="sm"
                     variant="secondary"
+                    className="h-8"
                     leftIcon={<RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />}
                     onClick={() => void fetchSnapshot()}
                   >
@@ -71,7 +72,8 @@ export const ActivityTimeline: React.FC = () => {
                   {activities.length > 0 && (
                     <Button
                       size="sm"
-                      variant="ghost"
+                      variant="danger"
+                      className="h-8"
                       leftIcon={<Trash2 className="w-3.5 h-3.5" />}
                       onClick={() => void clearTimeline()}
                     >

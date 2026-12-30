@@ -21,6 +21,7 @@ import {
   Sparkles,
   Sun,
   Volume2,
+  X,
   Zap,
 } from 'lucide-react';
 import { Dialog, Kbd } from './ui';
@@ -272,11 +273,19 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     setSelectedIndex(0);
   }, [query]);
 
+  useEffect(() => {
+    if (!open) return;
+    const activeEl = document.getElementById(`cmd-option-${selectedIndex}`);
+    activeEl?.scrollIntoView({ block: 'nearest' });
+  }, [open, selectedIndex]);
+
   const runItem = (item: CommandItem | undefined) => {
     if (!item) return;
     onClose();
     item.onSelect();
   };
+
+  const activeOptionId = filtered.length > 0 ? `cmd-option-${selectedIndex}` : undefined;
 
   return (
     <Dialog
@@ -294,6 +303,11 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         <input
           ref={inputRef}
           type="text"
+          role="combobox"
+          aria-expanded={open}
+          aria-controls="command-palette-listbox"
+          aria-activedescendant={activeOptionId}
+          aria-autocomplete="list"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           onKeyDown={(e) => {
@@ -305,6 +319,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
               setSelectedIndex((i) =>
                 filtered.length ? (i - 1 + filtered.length) % filtered.length : 0
               );
+            } else if (e.key === 'Home') {
+              e.preventDefault();
+              setSelectedIndex(0);
+            } else if (e.key === 'End') {
+              e.preventDefault();
+              setSelectedIndex(Math.max(0, filtered.length - 1));
             } else if (e.key === 'Enter') {
               if (e.nativeEvent.isComposing || e.keyCode === 229) return;
               e.preventDefault();
@@ -315,10 +335,27 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           aria-label="Search commands"
           className="flex-1 bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus-visible:shadow-none"
         />
-        <Kbd>Esc</Kbd>
+        {query && (
+          <button
+            type="button"
+            onClick={() => {
+              setQuery('');
+              inputRef.current?.focus();
+            }}
+            aria-label="Clear search"
+            className="p-1 rounded hover:bg-[var(--bg-hover)] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
-      <div className="max-h-[360px] overflow-y-auto p-2 space-y-0.5" role="listbox">
+      <div
+        id="command-palette-listbox"
+        className="max-h-[360px] overflow-y-auto p-2 space-y-0.5"
+        role="listbox"
+        aria-label="Commands"
+      >
         {filtered.length === 0 ? (
           <div className="py-10 text-center text-xs text-[var(--text-muted)]">
             No matching conversations, settings, or actions.
@@ -327,9 +364,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           filtered.map((item, idx) => {
             const active = idx === selectedIndex;
             return (
-              <button
+              <div
                 key={item.id}
-                type="button"
+                id={`cmd-option-${idx}`}
                 role="option"
                 aria-selected={active}
                 onMouseEnter={() => setSelectedIndex(idx)}
@@ -355,10 +392,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
                   {item.group}
                 </span>
                 {item.shortcut && <Kbd>{item.shortcut}</Kbd>}
-              </button>
+              </div>
             );
           })
         )}
+      </div>
+
+      <div className="px-4 py-2 border-t border-[var(--border-subtle)] bg-[var(--bg-sidebar)] flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+        <div className="flex items-center gap-3">
+          <span><Kbd>↑↓</Kbd> Navigate</span>
+          <span><Kbd>↵</Kbd> Open</span>
+        </div>
+        <span><Kbd>Esc</Kbd> Close</span>
       </div>
     </Dialog>
   );

@@ -3,7 +3,7 @@
 // and distinct Voice Assistant (F9) vs Smart Dictation (F8) triggers.
 
 import React, { useEffect, useRef } from 'react';
-import { ArrowUp, Bot, Eye, Mic, MicOff } from 'lucide-react';
+import { ArrowUp, AudioLines, Eye, Mic, MicOff } from 'lucide-react';
 
 interface MessageComposerProps {
   value: string;
@@ -98,7 +98,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
                 : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
             }`}
           >
-            <Bot className="w-3.5 h-3.5" />
+            <AudioLines className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">
               {isAssistantListening ? 'Listening…' : 'Voice'}
             </span>

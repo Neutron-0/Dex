@@ -173,7 +173,7 @@ export const SchedulerView: React.FC = () => {
           action={
             <div className="flex items-center gap-2">
               <Button
-                variant="secondary"
+                variant="primary"
                 size="sm"
                 leftIcon={<Plus className="w-3.5 h-3.5" />}
                 onClick={() => setShowNewRoutine((v) => !v)}
@@ -181,7 +181,7 @@ export const SchedulerView: React.FC = () => {
                 New Routine
               </Button>
               <Button
-                variant="primary"
+                variant="secondary"
                 size="sm"
                 leftIcon={<Plus className="w-3.5 h-3.5" />}
                 onClick={() => setShowNewSchedule((v) => !v)}
@@ -300,6 +300,20 @@ export const SchedulerView: React.FC = () => {
               icon={<Sparkles className="w-5 h-5" />}
               title="No routines yet"
               description="Save multi-step tasks as routines you can run with one click or a voice phrase."
+              action={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setRName('Morning Check-in');
+                    setRTriggerType('manual');
+                    setRGoal('Check system health and list open windows');
+                    setShowNewRoutine(true);
+                  }}
+                >
+                  Use "Morning Check-in" template
+                </Button>
+              }
             />
           ) : (
             <div className="space-y-2">
@@ -360,6 +374,20 @@ export const SchedulerView: React.FC = () => {
               icon={<CalendarClock className="w-5 h-5" />}
               title="No scheduled tasks"
               description="Schedule recurring check-ins or background tasks to run automatically."
+              action={
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    setName('Hourly System Check');
+                    setIntervalMins(60);
+                    setGoal('Check CPU, memory, and disk space');
+                    setShowNewSchedule(true);
+                  }}
+                >
+                  Use "Hourly System Check" template
+                </Button>
+              }
             />
           ) : (
             <div className="space-y-2">

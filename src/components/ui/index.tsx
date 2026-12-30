@@ -57,7 +57,7 @@ export const Button = React.forwardRef<HTMLButtonElement, ButtonProps>(
       ref={ref}
       type={type}
       disabled={disabled || loading}
-      className={`inline-flex items-center justify-center font-medium transition-colors duration-[var(--duration-fast)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed select-none whitespace-nowrap ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
+      className={`inline-flex items-center justify-center font-medium transition-colors duration-[var(--duration-fast)] cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed select-none whitespace-nowrap ${VARIANT_CLASSES[variant]} ${SIZE_CLASSES[size]} ${className}`}
       {...rest}
     >
       {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" /> : leftIcon}
@@ -86,7 +86,7 @@ export const IconButton = React.forwardRef<HTMLButtonElement, IconButtonProps>(
     <button
       ref={ref}
       type={type}
-      className={`inline-flex items-center justify-center transition-colors duration-[var(--duration-fast)] cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 ${
+      className={`inline-flex items-center justify-center transition-colors duration-[var(--duration-fast)] cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed shrink-0 ${
         active
           ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'
           : VARIANT_CLASSES[variant]
@@ -284,20 +284,27 @@ export const Dialog: React.FC<DialogProps> = ({
   className = 'w-full max-w-md',
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     const el = dialogRef.current;
     if (!el) return;
     if (open) {
+      previousFocusRef.current =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null;
       if (!el.open && typeof el.showModal === 'function') {
         el.showModal();
       }
-    } else if (el.open && typeof el.close === 'function') {
-      el.close();
+    } else {
+      if (el.open && typeof el.close === 'function') {
+        el.close();
+      }
+      if (previousFocusRef.current && previousFocusRef.current.isConnected) {
+        previousFocusRef.current.focus();
+      }
+      previousFocusRef.current = null;
     }
   }, [open]);
-
-  if (!open) return null;
 
   return (
     <dialog
@@ -308,7 +315,7 @@ export const Dialog: React.FC<DialogProps> = ({
         onClose();
       }}
       onClick={(e) => {
-        if (!lightDismiss) return;
+        if (!lightDismiss || !open) return;
         const r = e.currentTarget.getBoundingClientRect();
         const outside =
           e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom;
@@ -316,11 +323,13 @@ export const Dialog: React.FC<DialogProps> = ({
       }}
       className="m-auto"
     >
-      <div
-        className={`bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[var(--radius-xl)] shadow-[var(--shadow-lg)] p-6 text-[var(--text-primary)] ${className}`}
-      >
-        {children}
-      </div>
+      {open ? (
+        <div
+          className={`bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[var(--radius-xl)] shadow-[var(--shadow-lg)] p-6 text-[var(--text-primary)] ${className}`}
+        >
+          {children}
+        </div>
+      ) : null}
     </dialog>
   );
 };

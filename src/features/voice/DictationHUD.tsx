@@ -41,7 +41,7 @@ export const DictationHUD: React.FC = () => {
 
   useEffect(() => {
     if (state !== 'cancelled' && state !== 'error') return;
-    const t = window.setTimeout(() => reset(), 4000);
+    const t = window.setTimeout(() => reset(), state === 'cancelled' ? 1600 : 4000);
     return () => window.clearTimeout(t);
   }, [state, reset]);
 
@@ -80,7 +80,7 @@ export const DictationHUD: React.FC = () => {
     <div
       role="status"
       aria-live="polite"
-      className="fixed bottom-6 left-1/2 -translate-x-1/2 z-50 pointer-events-none"
+      className="fixed bottom-4 right-5 z-40 pointer-events-none"
     >
       <div
         className={`pointer-events-auto flex items-center gap-3.5 px-4 py-2.5 rounded-[var(--radius-xl)] bg-[var(--bg-surface)] border shadow-[var(--shadow-lg)] text-[var(--text-primary)] min-w-[300px] max-w-[520px] ${

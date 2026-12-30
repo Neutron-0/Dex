@@ -181,7 +181,18 @@ export const useThemeStore = create<ThemeStoreState>((set, get) => ({
         set({ resolvedTheme: next });
       }
     };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key !== STORAGE_KEY) return;
+      const next = loadPreferences();
+      const resolvedTheme = computeResolvedTheme(next.themeMode);
+      applyThemeToDocument(resolvedTheme, next.accent, next.density, next.reducedMotion);
+      set({ ...next, resolvedTheme });
+    };
     mq.addEventListener('change', onChange);
-    return () => mq.removeEventListener('change', onChange);
+    window.addEventListener('storage', onStorage);
+    return () => {
+      mq.removeEventListener('change', onChange);
+      window.removeEventListener('storage', onStorage);
+    };
   },
 }));

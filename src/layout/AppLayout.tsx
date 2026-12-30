@@ -119,7 +119,20 @@ export const AppLayout: React.FC = () => {
   });
 
   const initThemeListener = useThemeStore((s) => s.initThemeListener);
+  const setSidebarCollapsed = useThemeStore((s) => s.setSidebarCollapsed);
   useEffect(() => initThemeListener(), [initThemeListener]);
+
+  // Auto-collapse sidebar on narrow desktop windows (<1024px) to preserve workspace room
+  useEffect(() => {
+    const handleResize = () => {
+      if (window.innerWidth < 1024) {
+        setSidebarCollapsed(true);
+      }
+    };
+    handleResize();
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, [setSidebarCollapsed]);
 
   useEffect(() => {
     void safeInvoke<{ enabled?: boolean; muted?: boolean }>('get_wake_word_status')
@@ -290,9 +303,9 @@ export const AppLayout: React.FC = () => {
               </div>
             )}
 
-            {!isExecuting && currentGoal && status === 'completed' && activeTab !== 'assistant' && (
-              <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-[var(--success)] whitespace-nowrap shrink-0">
-                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Task completed
+            {!isExecuting && currentGoal && status === 'failed' && activeTab === 'assistant' && (
+              <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-[var(--error)] whitespace-nowrap shrink-0">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0" /> Last task failed
               </span>
             )}
           </div>
@@ -338,18 +351,18 @@ export const AppLayout: React.FC = () => {
                   .then((m) => setWakeStatus((prev) => ({ ...prev, muted: Boolean(m) })))
                   .catch(() => {});
               }}
-              title={`${wakeLabel} (Ctrl+Shift+M)`}
+              title={`${wakeLabel} — click to ${wakeStatus.muted ? 'unmute' : 'mute'} (Ctrl+Shift+M)`}
               aria-label={wakeLabel}
               className={`flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-md)] text-xs border transition-colors cursor-pointer ${
                 wakeStatus.muted || !wakeStatus.enabled
                   ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
-                  : 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
+                  : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
               }`}
             >
               {wakeStatus.muted || !wakeStatus.enabled ? (
                 <MicOff className="w-3.5 h-3.5" />
               ) : (
-                <Mic className="w-3.5 h-3.5" />
+                <Mic className="w-3.5 h-3.5 text-[var(--success)]" />
               )}
               <span className="hidden md:inline">{wakeLabel}</span>
             </button>
@@ -372,22 +385,20 @@ export const AppLayout: React.FC = () => {
               </button>
             )}
 
-            <button
-              type="button"
-              onClick={() => {
-                void safeInvoke('kill_switch_stop').catch(() => {});
-              }}
-              title="Emergency Stop Everything (Ctrl+Shift+K)"
-              aria-label="Emergency Stop"
-              className={`flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-md)] text-xs font-medium border transition-colors cursor-pointer ${
-                isExecuting
-                  ? 'bg-[var(--error)] text-white border-transparent shadow-sm'
-                  : 'bg-[var(--bg-elevated)] hover:bg-[var(--error-soft)] text-[var(--text-secondary)] hover:text-[var(--error)] border-[var(--border-subtle)]'
-              }`}
-            >
-              <OctagonAlert className="w-3.5 h-3.5" />
-              <span className="hidden md:inline">Stop</span>
-            </button>
+            {isExecuting && (
+              <button
+                type="button"
+                onClick={() => {
+                  void safeInvoke('kill_switch_stop').catch(() => {});
+                }}
+                title="Emergency Stop Everything (Ctrl+Shift+K)"
+                aria-label="Emergency Stop"
+                className="flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-md)] text-xs font-medium bg-[var(--error)] text-white shadow-sm cursor-pointer transition-colors"
+              >
+                <OctagonAlert className="w-3.5 h-3.5" />
+                <span>Stop</span>
+              </button>
+            )}
           </div>
         </header>
 

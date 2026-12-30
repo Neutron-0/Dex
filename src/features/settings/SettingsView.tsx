@@ -65,8 +65,6 @@ const CATEGORIES: CategoryDef[] = [
   { id: 'appearance', label: 'Appearance', keywords: 'dark light system theme accent density motion sidebar', icon: <Palette className="w-4 h-4" /> },
   { id: 'assistant', label: 'Assistant', keywords: 'model llama persona autonomy approval', icon: <Bot className="w-4 h-4" /> },
   { id: 'voice', label: 'Voice & Dictation', keywords: 'mic voice tts piper windows dictation hotkey wake word dictionary', icon: <Mic className="w-4 h-4" /> },
-  { id: 'automations', label: 'Automations', keywords: 'routines schedule triggers', icon: <CalendarClock className="w-4 h-4" /> },
-  { id: 'memory', label: 'Memory', keywords: 'semantic facts clear privacy', icon: <Database className="w-4 h-4" /> },
   { id: 'privacy', label: 'Privacy & Permissions', keywords: 'microphone screen network export delete', icon: <Shield className="w-4 h-4" /> },
   { id: 'companion', label: 'Companion', keywords: 'cyber cat widget animation', icon: <Cat className="w-4 h-4" /> },
   { id: 'advanced', label: 'Advanced', keywords: 'health diagnostics bridge telegram mcp', icon: <Wrench className="w-4 h-4" /> },
@@ -271,7 +269,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                   description="Startup behavior, language preferences, and first-run setup."
                 />
 
-                <div inert={!loaded} className="space-y-4">
+                <div inert={!loaded} className={`space-y-4 ${!loaded ? 'opacity-60' : ''}`}>
                   <Switch
                     label="Launch Dex when Windows starts"
                     description="Start Dex quietly in the background when you sign in to Windows."
@@ -284,6 +282,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                     value={settings.voice_language}
                     onChange={(e) => setSettings((s) => ({ ...s, voice_language: e.target.value }))}
                     hint="Used by local offline speech recognition."
+                    className="max-w-xs"
                   >
                     <option value="en-us">English (United States)</option>
                     <option value="en-gb">English (United Kingdom)</option>
@@ -389,6 +388,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                     label="Interface density"
                     value={density}
                     onChange={(e) => setDensity(e.target.value as UiDensity)}
+                    className="max-w-xs"
                   >
                     <option value="comfortable">Comfortable</option>
                     <option value="compact">Compact</option>
@@ -417,7 +417,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                   title="Assistant"
                   description="Local AI model runtime, assistant personality, and safety permissions."
                 />
-                <div inert={!loaded} className="space-y-6">
+                <div inert={!loaded} className={`space-y-6 ${!loaded ? 'opacity-60' : ''}`}>
                   <LlamaServerSettingsSection settings={settings} setSettings={setSettings} />
 
                   <Textarea
@@ -443,7 +443,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                   description="Configure speech recognition, neural voices, wake-word mute, hotkeys, and dictionary."
                 />
 
-                <div inert={!loaded} className="space-y-4">
+                <div inert={!loaded} className={`space-y-4 ${!loaded ? 'opacity-60' : ''}`}>
                   <Switch
                     label="Enable wake word"
                     description="Allow hands-free activation when unmuted."

@@ -198,12 +198,11 @@ export const ChatView: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full bg-[var(--bg-app)] text-[var(--text-primary)]">
-      <ProactiveSuggestionsFeed />
-
       {isHome ? (
         /* Assistant Home Screen */
-        <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center px-6 py-10">
-          <div className="w-full max-w-2xl space-y-8">
+        <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center px-6 py-8">
+          <div className="w-full max-w-2xl space-y-6">
+            <ProactiveSuggestionsFeed />
             <div className="flex flex-col items-center text-center space-y-3">
               <div className="w-16 h-16 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shadow-[var(--shadow-sm)] overflow-hidden">
                 <span className="scale-150 flex items-center justify-center">

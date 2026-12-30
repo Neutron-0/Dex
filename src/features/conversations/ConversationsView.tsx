@@ -34,6 +34,14 @@ interface ConversationsViewProps {
   onOpenConversation: () => void;
 }
 
+function stripMarkdown(text: string): string {
+  return text
+    .replace(/[*_`#>~]/g, '')
+    .replace(/^\s*[-+]\s+/gm, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function formatRelativeTime(ms: number): string {
   const diff = Date.now() - ms;
   const mins = Math.floor(diff / 60000);
@@ -158,7 +166,7 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({ onOpenConv
               </div>
               {conv.preview && (
                 <p className="text-xs text-[var(--text-muted)] truncate mt-0.5">
-                  {conv.preview}
+                  {stripMarkdown(conv.preview)}
                 </p>
               )}
               <div className="text-[11px] text-[var(--text-muted)] mt-1 flex items-center gap-2">
@@ -221,19 +229,6 @@ export const ConversationsView: React.FC<ConversationsViewProps> = ({ onOpenConv
         <SectionHeading
           title="Conversations"
           description="Resume, search, pin, or organize your conversations with Dex."
-          action={
-            <Button
-              variant="primary"
-              size="sm"
-              leftIcon={<Plus className="w-3.5 h-3.5" />}
-              onClick={() => {
-                startNewChat();
-                onOpenConversation();
-              }}
-            >
-              New Chat
-            </Button>
-          }
         />
 
         {(error || actionError) && (

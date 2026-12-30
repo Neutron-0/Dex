@@ -16,6 +16,7 @@ import { ttsService } from '../../services/ttsService';
 import { dismissPetBootSurface } from '../widget/petBootSurface';
 import { resolveCyberCatState, type CyberCatState } from './cyberCatState';
 import { cyberCatAsset, preloadCyberCatAssets, CYBERCAT_MINI_PEEK } from './cyberCatAssets';
+import { useThemeStore } from '../../stores/themeStore';
 
 interface PetCanvasProps {
   size?: number;
@@ -213,17 +214,41 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
             ? 'translateY(8%)'
             : undefined;
 
-  const handleImgLoad = () => {
-    // First real Cyber Cat frame is on screen: the boot stand-in can go.
+  const storeReducedMotion = useThemeStore((s) => s.reducedMotion);
+  const osReducedMotion =
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reducedMotion = storeReducedMotion || osReducedMotion;
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  const drawStaticFrame = (img: HTMLImageElement | null) => {
+    if (!img || !img.complete || !canvasRef.current) return;
+    const ctx = canvasRef.current.getContext('2d');
+    if (ctx) {
+      ctx.clearRect(0, 0, size, size);
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(img, 0, 0, size, size);
+    }
+  };
+
+  useEffect(() => {
+    if (reducedMotion) {
+      drawStaticFrame(imgRef.current);
+    }
+  }, [reducedMotion, src, size]);
+
+  const handleImgLoad = (e: React.SyntheticEvent<HTMLImageElement>) => {
     if (!bootDismissedRef.current) {
       bootDismissedRef.current = true;
       dismissPetBootSurface();
     }
+    if (reducedMotion) {
+      drawStaticFrame(e.currentTarget);
+    }
   };
 
-  // If the first GIF fails to load (404/corrupt asset), onLoad never
-  // fires and the boot stand-in would double-render forever. Dismiss on
-  // error too — a broken frame beats a permanent ghost pet.
   const handleImgError = () => {
     if (!bootDismissedRef.current) {
       bootDismissedRef.current = true;
@@ -234,10 +259,11 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
   return (
     <div
       onClick={interactive ? interact : undefined}
-      className={`relative inline-flex items-center justify-center cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95 select-none ${className}`}
+      className={`relative inline-flex items-center justify-center ${interactive ? 'cursor-pointer transition-transform duration-200 hover:scale-105 active:scale-95' : ''} select-none ${className}`}
       title={`Dex — Cyber Cat (${shownState})`}
     >
       <img
+        ref={imgRef}
         src={src}
         alt="Dex, the Cyber Cat assistant"
         draggable={false}
@@ -245,7 +271,7 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
         height={size}
         onLoad={handleImgLoad}
         onError={handleImgError}
-        className={`drop-shadow-lg pointer-events-none ${dragging ? '!drop-shadow-none' : ''}`}
+        className={`drop-shadow-lg pointer-events-none ${reducedMotion ? 'hidden' : ''} ${dragging ? '!drop-shadow-none' : ''}`}
         style={{
           width: size,
           height: size,
@@ -255,6 +281,22 @@ export const PetCanvas: React.FC<PetCanvasProps> = ({
           transition: 'transform 0.35s ease',
         }}
       />
+      {reducedMotion && (
+        <canvas
+          ref={canvasRef}
+          role="img"
+          width={size}
+          height={size}
+          aria-label="Dex, the Cyber Cat assistant"
+          className="pointer-events-none"
+          style={{
+            width: size,
+            height: size,
+            imageRendering: 'pixelated',
+            transform: edgeTransform,
+          }}
+        />
+      )}
     </div>
   );
 };

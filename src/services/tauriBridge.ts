@@ -125,7 +125,7 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
             tool_name: 'summarize',
             tool_arguments: {},
             dependencies: [{ prerequisite_step_id: 'step_2', dependency_type: 'control_flow' }],
-            observation_summary: 'All 10 subsystems operational with zero latency regression.',
+            observation_summary: 'CPU, memory, and battery metrics look healthy.',
             payload_ref: null,
             status: 'success',
             requires_approval: false,
@@ -432,8 +432,8 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       return [
         {
           id: 'sug_welcome',
-          title: 'Review System Readiness',
-          description: 'All 10 ambient assistant subsystems are active and verified under Revision 3.8.',
+          title: 'Quick PC check-in',
+          description: 'Review your current CPU, memory, and open desktop windows.',
           source: 'execution',
           action_goal: 'Check system statistics and active windows',
           urgency: 'low',

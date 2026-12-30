@@ -81,24 +81,24 @@ export const HistoryView: React.FC = () => {
   return (
     <div className="h-full overflow-y-auto p-4 space-y-3">
       <div className="flex items-center gap-2">
-        <h2 className="text-sm font-semibold text-gray-100 flex items-center gap-2">
-          <Clock className="w-4 h-4 text-violet-400" /> Execution History
+        <h2 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
+          <Clock className="w-4 h-4 text-[var(--accent)]" /> Execution History
         </h2>
-        <span className="text-[11px] text-gray-500">{items.length} runs</span>
+        <span className="text-[11px] text-[var(--text-muted)]">{items.length} runs</span>
         <div className="flex-1" />
         <div className="relative">
-          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-500" />
+          <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--text-muted)]" />
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search goal, status, id…"
-            className="pl-8 pr-3 py-1.5 rounded-lg bg-[#181926] border border-[#2b2d42] text-xs text-gray-200 outline-none focus:border-violet-500/60 w-56"
+            className="pl-8 pr-3 py-1.5 rounded-lg bg-[var(--bg-input)] border border-[var(--border-subtle)] text-xs text-[var(--text-primary)] outline-none focus:border-[var(--accent)]/60 w-56"
           />
         </div>
         <button
           onClick={() => void refresh()}
           disabled={loading}
-          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1c1d2e] hover:bg-[#24263a] border border-[#2d2f47] text-[11px] text-gray-300 disabled:opacity-50"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-input)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[11px] text-[var(--text-secondary)] disabled:opacity-50"
         >
           {loading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
           Refresh
@@ -112,11 +112,11 @@ export const HistoryView: React.FC = () => {
       )}
 
       {loading && items.length === 0 ? (
-        <p className="text-xs text-gray-500 flex items-center gap-2">
+        <p className="text-xs text-[var(--text-muted)] flex items-center gap-2">
           <Loader2 className="w-4 h-4 animate-spin" /> Loading execution history…
         </p>
       ) : visible.length === 0 ? (
-        <p className="text-xs text-gray-500">
+        <p className="text-xs text-[var(--text-muted)]">
           {items.length === 0
             ? 'No executions recorded yet. Runs you start from Chat will appear here.'
             : 'No executions match your search.'}
@@ -144,16 +144,16 @@ export const HistoryView: React.FC = () => {
                   </span>
                 )}
                 <span className="flex-1 min-w-0">
-                  <span className="block text-xs text-gray-200 truncate">{item.goal}</span>
-                  <span className="block text-[10px] text-gray-500">
+                  <span className="block text-xs text-[var(--text-primary)] truncate">{item.goal}</span>
+                  <span className="block text-[10px] text-[var(--text-muted)]">
                     {formatHistoryDate(item.created_at_ms)} · {item.step_count} steps · {formatDurationMs(item.duration_ms)}
                     {item.has_error ? ' · has errors' : ''}
                   </span>
                 </span>
                 {openingId === item.id ? (
-                  <Loader2 className="w-4 h-4 animate-spin text-violet-300 shrink-0" />
+                  <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)] shrink-0" />
                 ) : (
-                  <Eye className="w-4 h-4 text-gray-500 shrink-0" />
+                  <Eye className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
                 )}
               </button>
               <button
@@ -164,7 +164,7 @@ export const HistoryView: React.FC = () => {
                     ? 'An execution is already running'
                     : 'Run this goal again as a new execution (approvals still apply)'
                 }
-                className="px-2.5 rounded-xl bg-[#181a2b] hover:bg-[#23263b] border border-[#2a2d45] text-gray-400 hover:text-emerald-300 disabled:opacity-40 disabled:hover:text-gray-400 shrink-0"
+                className="px-2.5 rounded-xl bg-[#181a2b] hover:bg-[var(--bg-hover)] border border-[#2a2d45] text-[var(--text-secondary)] hover:text-emerald-300 disabled:opacity-40 disabled:hover:text-[var(--text-secondary)] shrink-0"
               >
                 {rerunningId === item.id ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

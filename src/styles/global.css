@@ -37,15 +37,15 @@
   --duration-slow: 260ms;
   --ease-standard: cubic-bezier(0.2, 0, 0, 1);
 
-  /* Accent (default: restrained indigo/lavender) */
-  --accent-light: #5b4cd4;
-  --accent-dark: #8b7cf6;
-  --accent-hover-light: #4a3cc0;
-  --accent-hover-dark: #9d90fa;
-  --accent-soft-light: rgba(91, 76, 212, 0.10);
-  --accent-soft-dark: rgba(139, 124, 246, 0.14);
-  --accent-border-light: rgba(91, 76, 212, 0.28);
-  --accent-border-dark: rgba(139, 124, 246, 0.32);
+  /* Accent (default: restrained indigo, WCAG AA >= 4.5:1 with white text) */
+  --accent-light: #4f40c4;
+  --accent-dark: #6d5ce8;
+  --accent-hover-light: #4234ad;
+  --accent-hover-dark: #5b4cd4;
+  --accent-soft-light: rgba(79, 64, 196, 0.10);
+  --accent-soft-dark: rgba(125, 110, 240, 0.16);
+  --accent-border-light: rgba(79, 64, 196, 0.28);
+  --accent-border-dark: rgba(125, 110, 240, 0.36);
   --accent-fg-light: #ffffff;
   --accent-fg-dark: #ffffff;
 
@@ -54,14 +54,14 @@
   --bg-sidebar: #11131a;
   --bg-surface: #161822;
   --bg-elevated: #1d202d;
-  --bg-hover: #212433;
+  --bg-hover: #232737;
   --bg-input: #13151e;
-  --border-subtle: #232636;
-  --border-strong: #32364c;
+  --border-subtle: #25293a;
+  --border-strong: #363c54;
 
   --text-primary: #eef0f6;
-  --text-secondary: #a5aab8;
-  --text-muted: #70768a;
+  --text-secondary: #b2b7c6;
+  --text-muted: #9399ad;
 
   --accent: var(--accent-dark);
   --accent-hover: var(--accent-hover-dark);
@@ -107,8 +107,8 @@
   --border-strong: #c8cedb;
 
   --text-primary: #14161c;
-  --text-secondary: #4a5060;
-  --text-muted: #6c7386;
+  --text-secondary: #434959;
+  --text-muted: #565d6e;
 
   --accent: var(--accent-light);
   --accent-hover: var(--accent-hover-light);
@@ -155,11 +155,11 @@
 }
 
 :root[data-accent="emerald"] {
-  --accent-light: #059669;
+  --accent-light: #047857;
   --accent-dark: #34d399;
-  --accent-hover-light: #047857;
+  --accent-hover-light: #065f46;
   --accent-hover-dark: #6ee7b7;
-  --accent-soft-light: rgba(5, 150, 105, 0.10);
+  --accent-soft-light: rgba(4, 120, 87, 0.10);
   --accent-soft-dark: rgba(52, 211, 153, 0.14);
   --accent-border-light: rgba(5, 150, 105, 0.28);
   --accent-border-dark: rgba(52, 211, 153, 0.32);
@@ -255,8 +255,16 @@
   }
 
   :focus-visible {
-    outline: none;
+    outline: 2px solid transparent;
     box-shadow: var(--focus-ring);
+  }
+
+  @media (forced-colors: active) {
+    :focus-visible {
+      outline: 2px solid Highlight !important;
+      outline-offset: 2px;
+      box-shadow: none !important;
+    }
   }
 }
 

@@ -194,16 +194,16 @@ export const MemoryView: React.FC = () => {
             }
           />
         ) : (
-          <div className="space-y-2">
+          <div className="rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
             {filtered.map((m) => {
               const isEditing = editingKey === m.key;
               return (
                 <div
                   key={m.key}
-                  className="flex items-start justify-between gap-3 p-3.5 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
+                  className="flex items-start justify-between gap-3 px-4 py-3.5"
                 >
                   <div className="flex-1 min-w-0">
-                    <div className="text-xs font-semibold text-[var(--accent)]">{m.key}</div>
+                    <div className="text-xs font-semibold text-[var(--text-secondary)] font-mono">{m.key}</div>
                     {isEditing ? (
                       <div className="flex items-center gap-2 mt-1.5">
                         <Input

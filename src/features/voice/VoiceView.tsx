@@ -278,7 +278,7 @@ export const VoiceView: React.FC = () => {
 
               <Button
                 size="sm"
-                variant="ghost"
+                variant="secondary"
                 onClick={() => {
                   void safeInvoke<boolean>('toggle_wake_word_mute')
                     .then((m) => setWakeStatus((prev) => ({ ...prev, muted: Boolean(m) })))
@@ -286,7 +286,7 @@ export const VoiceView: React.FC = () => {
                 }}
               >
                 {!wakeStatus.enabled
-                  ? 'Wake word disabled'
+                  ? 'Wake word off'
                   : wakeStatus.muted
                     ? 'Unmute wake word'
                     : 'Mute wake word'}
@@ -340,9 +340,9 @@ export const VoiceView: React.FC = () => {
               </div>
             )}
 
-            <div className="flex items-center gap-2 pt-1">
+            <div className="flex items-center justify-between gap-2 pt-1">
               <Button
-                variant={isDictationListening ? 'danger' : 'secondary'}
+                variant={isDictationListening ? 'danger' : 'primary'}
                 size="sm"
                 disabled={!micAllowed}
                 leftIcon={isDictationListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
@@ -354,7 +354,7 @@ export const VoiceView: React.FC = () => {
               </Button>
               <Button
                 size="sm"
-                variant="ghost"
+                variant="secondary"
                 leftIcon={<ClipboardPaste className="w-3.5 h-3.5" />}
                 onClick={() => void safeInvoke('paste_last_dictation').catch((e) => setLocalError(String(e)))}
               >

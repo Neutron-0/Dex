@@ -540,39 +540,38 @@ export const FloatingWidget: React.FC = () => {
       onMouseLeave={() => setIsHovered(false)}
       className="w-[260px] h-[320px] select-none flex flex-col items-center justify-center relative bg-transparent overflow-hidden"
     >
-      {/* 1. Dynamic Floating Speech Bubble (Only appears when talking, listening, or on feedback) */}
-      <div className="flex items-center gap-1.5 mb-0.5">
-        <span className="px-2 py-0.5 rounded-full bg-[#131422]/90 border border-[#2a2c44] text-[10px] font-medium text-gray-200 shadow">
+      {/* 1. Status & Dynamic Floating Speech Bubble */}
+      <div className="flex items-center gap-1.5 mb-1">
+        <span className="px-2.5 py-0.5 rounded-full bg-[var(--bg-surface)]/95 border border-[var(--border-subtle)] text-[11px] font-medium text-[var(--text-primary)] shadow-[var(--shadow-sm)]">
           {assistantStateLabel}
         </span>
         {wakeMuted && (
           <button
+            type="button"
+            aria-label="Unmute wake word"
             onClick={(e) => {
               e.stopPropagation();
               void safeInvoke<boolean>('toggle_wake_word_mute').then((m) => setWakeMuted(Boolean(m))).catch(() => {});
             }}
             title="Wake word muted (click or press Ctrl+Shift+M to unmute)"
-            className="px-2 py-0.5 rounded-full bg-rose-600/90 text-white text-[10px] font-semibold flex items-center gap-1 shadow"
+            className="px-2 py-0.5 rounded-full bg-[var(--error)] text-white text-[10px] font-semibold flex items-center gap-1 shadow cursor-pointer"
           >
             <MicOff className="w-2.5 h-2.5" /> MUTED
           </button>
         )}
       </div>
-      <div
-        data-tauri-drag-region="false"
-        style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        className={`min-h-[56px] max-h-[96px] flex items-end justify-center w-full px-2 mb-1 transition-all duration-300 ${
-          showBubble && bubbleText && !isDraggingPet ? 'opacity-100 scale-100' : 'opacity-0 scale-95 pointer-events-none'
-        }`}
-      >
-        {bubbleText && (
-          <div className="relative max-w-[244px] px-3 py-2 rounded-2xl bg-[#131422]/95 border border-violet-500/40 shadow-2xl backdrop-blur-md text-[11px] text-gray-100 text-center leading-snug">
+      {showBubble && bubbleText && !isDraggingPet && (
+        <div
+          data-tauri-drag-region="false"
+          style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
+          className="max-h-[88px] flex items-end justify-center w-full px-2 mb-1.5"
+        >
+          <div className="relative max-w-[244px] px-3 py-2 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/95 border border-[var(--accent-border)] shadow-[var(--shadow-md)] backdrop-blur-md text-xs text-[var(--text-primary)] text-center leading-snug">
             <span className="line-clamp-3 overflow-y-auto block">{bubbleText}</span>
-            {/* Speech bubble tail pointing down to pet */}
-            <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-[#131422] border-r border-b border-violet-500/40 rotate-45" />
+            <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-[var(--bg-surface)] border-r border-b border-[var(--accent-border)] rotate-45" />
           </div>
-        )}
-      </div>
+        </div>
+      )}
 
       {/* 2. Living Animated Character / Mascot (Draggable & Tap-to-Talk) */}
       <div
@@ -681,49 +680,52 @@ export const FloatingWidget: React.FC = () => {
         </div>
       )}
 
-      {/* 3. Subtle Floating Tool Pill (Smoothly appears on hover or when listening) */}
+      {/* 3. Subtle Floating Tool Pill (Appears on hover, focus-within, or when active) */}
       <div
         data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        className={`mt-1 flex items-center gap-1.5 px-2.5 py-1 rounded-2xl bg-[#111220]/90 border border-violet-500/30 shadow-lg backdrop-blur-md transition-all duration-200 ${
+        className={`mt-1 flex items-center gap-1 px-2 py-1 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/95 border border-[var(--border-subtle)] shadow-[var(--shadow-md)] backdrop-blur-md transition-all duration-200 focus-within:opacity-100 focus-within:translate-y-0 focus-within:pointer-events-auto ${
           (isHovered || isListening || isBusy || isExecActive) && !isDraggingPet
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 translate-y-2 pointer-events-none'
         }`}
       >
-        {/* Emergency stop: the always-visible surface must be able to halt
-            a running agent. Panic-tapping the pet previously started voice
-            while the agent kept clicking. */}
         {isExecActive && (
           <button
+            type="button"
+            aria-label="Stop Dex execution"
             onClick={(e) => {
               e.stopPropagation();
               void cancelExecution();
             }}
             title="Stop Dex execution"
-            className="p-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white shadow-md shadow-rose-600/40 transition-colors"
+            className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-sm)] bg-[var(--error)] text-white shadow-sm transition-colors cursor-pointer"
           >
             <Square className="w-3.5 h-3.5" />
           </button>
         )}
         {/* Mode Toggle (Assistant vs Dictate) */}
         <button
+          type="button"
+          aria-label={`Switch voice mode (current: ${activeMode === 'assistant' ? 'Voice Assistant' : 'Dictation'})`}
           onClick={(e) => {
             e.stopPropagation();
             setActiveMode((prev) => (prev === 'assistant' ? 'dictation' : 'assistant'));
           }}
           title={`Mode: ${activeMode === 'assistant' ? 'Voice Assistant' : 'Dictation'}`}
-          className={`p-1 rounded-lg text-xs transition-colors ${
+          className={`w-7 h-7 flex items-center justify-center rounded-[var(--radius-sm)] text-xs transition-colors cursor-pointer ${
             activeMode === 'assistant'
-              ? 'bg-violet-600/40 text-violet-200'
-              : 'bg-cyan-600/40 text-cyan-200'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+              : 'bg-[var(--info-soft)] text-[var(--info)]'
           }`}
         >
           {activeMode === 'assistant' ? <Bot className="w-3.5 h-3.5" /> : <FileText className="w-3.5 h-3.5" />}
         </button>
 
-        {/* Mini Cyber Cat toggle (compact variant of the sprite pack) */}
+        {/* Mini Cyber Cat toggle */}
         <button
+          type="button"
+          aria-label={overrideClip ? 'Return to live Cyber Cat state' : 'Open Cyber Cat animations'}
           onClick={(e) => {
             e.stopPropagation();
             if (overrideClip && !showAnimPicker) {
@@ -733,12 +735,12 @@ export const FloatingWidget: React.FC = () => {
             }
           }}
           title={overrideClip ? `Playing: ${overrideClip.name} — click for live` : 'Play Cyber Cat animations'}
-          className={`p-1 rounded-lg text-xs transition-colors ${
+          className={`w-7 h-7 flex items-center justify-center rounded-[var(--radius-sm)] text-xs transition-colors cursor-pointer ${
             overrideClip || showAnimPicker
-              ? 'bg-orange-600/40 text-orange-200'
+              ? 'bg-[var(--warning-soft)] text-[var(--warning)]'
               : miniCat
-                ? 'bg-violet-600/40 text-violet-200'
-                : 'text-gray-400 hover:text-orange-300 hover:bg-orange-600/20'
+                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                : 'text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
           }`}
         >
           <Cat className="w-3.5 h-3.5" />
@@ -746,14 +748,16 @@ export const FloatingWidget: React.FC = () => {
 
         {/* Quick Mic Button */}
         <button
+          type="button"
+          aria-label={isListening ? 'Stop Listening' : 'Tap to Talk'}
           onClick={(e) => void handleMicToggle(e)}
           title={isListening ? 'Stop Listening' : 'Tap to Talk'}
-          className={`p-1.5 rounded-xl transition-all shadow-md cursor-pointer ${
+          className={`w-7 h-7 flex items-center justify-center rounded-[var(--radius-md)] transition-all shadow-sm cursor-pointer ${
             isListening
-              ? 'bg-rose-600 text-white animate-pulse shadow-rose-600/40'
+              ? 'bg-[var(--error)] text-white animate-pulse'
               : isBusy
-              ? 'bg-amber-600 text-white animate-spin'
-              : 'bg-violet-600 hover:bg-violet-500 text-white shadow-violet-600/40'
+              ? 'bg-[var(--warning)] text-white'
+              : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)]'
           }`}
         >
           {isListening ? <MicOff className="w-3.5 h-3.5" /> : isBusy ? <Sparkles className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
@@ -761,36 +765,42 @@ export const FloatingWidget: React.FC = () => {
 
         {/* Open Dashboard Button */}
         <button
+          type="button"
+          aria-label="Open Dashboard"
           onClick={(e) => {
             e.stopPropagation();
             void handleOpenDashboard('chat');
           }}
           title="Open Dashboard"
-          className="p-1 rounded-lg text-gray-400 hover:text-violet-300 hover:bg-violet-600/20 transition-colors"
+          className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
         >
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
 
         {/* Settings Button */}
         <button
+          type="button"
+          aria-label="Open Settings"
           onClick={(e) => {
             e.stopPropagation();
             void handleOpenDashboard('settings');
           }}
           title="Settings"
-          className="p-1 rounded-lg text-gray-400 hover:text-violet-300 hover:bg-violet-600/20 transition-colors"
+          className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
         >
           <Settings className="w-3.5 h-3.5" />
         </button>
 
         {/* Minimize Button */}
         <button
+          type="button"
+          aria-label="Minimize companion"
           onClick={(e) => {
             e.stopPropagation();
             void handleMinimize();
           }}
           title="Minimize"
-          className="p-1 rounded-lg text-gray-400 hover:text-rose-300 hover:bg-rose-500/20 transition-colors"
+          className="w-7 h-7 flex items-center justify-center rounded-[var(--radius-sm)] text-[var(--text-secondary)] hover:text-[var(--error)] hover:bg-[var(--error-soft)] transition-colors cursor-pointer"
         >
           <Minus className="w-3.5 h-3.5" />
         </button>
