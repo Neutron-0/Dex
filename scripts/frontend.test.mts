@@ -480,11 +480,100 @@ test('execution store loadExecution + clearLoadedExecution (history replay path)
   assert.equal(useExecutionStore.getState().status, 'idle');
 });
 
-test('resolveInitialTab reads valid lazy-window ?tab= queries and falls back to chat', async () => {
-  const { resolveInitialTab } = await import('../src/layout/tabUtils.ts');
-  assert.equal(resolveInitialTab(''), 'chat');
+test('resolveInitialTab and normalizeTab resolve assistant-first routes and legacy aliases', async () => {
+  const { resolveInitialTab, normalizeTab, getTabLabel } = await import('../src/layout/tabUtils.ts');
+  assert.equal(resolveInitialTab(''), 'assistant');
+  assert.equal(resolveInitialTab('?tab=assistant'), 'assistant');
+  assert.equal(resolveInitialTab('?tab=chat'), 'assistant');
+  assert.equal(resolveInitialTab('?tab=scheduler'), 'automations');
+  assert.equal(resolveInitialTab('?tab=timeline'), 'activity');
+  assert.equal(resolveInitialTab('?tab=history'), 'activity');
   assert.equal(resolveInitialTab('?tab=settings'), 'settings');
   assert.equal(resolveInitialTab('?window=main&tab=diagnostics'), 'diagnostics');
-  assert.equal(resolveInitialTab('?tab=not_a_real_tab'), 'chat');
-  assert.equal(resolveInitialTab('?tab=__proto__'), 'chat');
+  assert.equal(resolveInitialTab('?tab=not_a_real_tab'), 'assistant');
+  assert.equal(resolveInitialTab('?tab=__proto__'), 'assistant');
+  assert.equal(normalizeTab('voice'), 'voice');
+  assert.equal(normalizeTab('conversations'), 'conversations');
+  assert.equal(getTabLabel('automations'), 'Automations');
+});
+
+test('useThemeStore switches themes, accents, density, and sidebar collapse', async () => {
+  const { useThemeStore } = await import('../src/stores/themeStore.ts');
+  useThemeStore.getState().setThemeMode('light');
+  assert.equal(useThemeStore.getState().themeMode, 'light');
+  assert.equal(useThemeStore.getState().resolvedTheme, 'light');
+
+  useThemeStore.getState().setAccent('blue');
+  assert.equal(useThemeStore.getState().accent, 'blue');
+
+  useThemeStore.getState().setDensity('compact');
+  assert.equal(useThemeStore.getState().density, 'compact');
+
+  useThemeStore.getState().setSidebarCollapsed(true);
+  assert.equal(useThemeStore.getState().sidebarCollapsed, true);
+
+  useThemeStore.getState().resetAppearance();
+  assert.equal(useThemeStore.getState().themeMode, 'system');
+  assert.equal(useThemeStore.getState().accent, 'indigo');
+  assert.equal(useThemeStore.getState().sidebarCollapsed, false);
+});
+
+test('useConversationStore and useChatStore persist, rename, pin, archive, restore, and delete conversations', async () => {
+  const { useConversationStore, deriveConversationTitle } = await import('../src/stores/conversationStore.ts');
+  const { useChatStore } = await import('../src/stores/chatStore.ts');
+
+  assert.equal(deriveConversationTitle('   Hello   Dex  '), 'Hello Dex');
+  assert.equal(deriveConversationTitle(''), 'New conversation');
+
+  // Starts empty (no fabricated conversations)
+  await useConversationStore.getState().fetchConversations(true);
+  assert.equal(useConversationStore.getState().conversations.length, 0);
+
+  const conv = await useConversationStore.getState().createConversation('Morning check');
+  assert.equal(useConversationStore.getState().activeConversationId, conv.id);
+
+  const msgId = useChatStore.getState().addMessage({ role: 'user', content: 'Check system health' });
+  assert.ok(msgId);
+  await new Promise((r) => setTimeout(r, 20));
+
+  await useConversationStore.getState().renameConversation(conv.id, 'System Health Check');
+  await useConversationStore.getState().pinConversation(conv.id, true);
+  await useConversationStore.getState().fetchConversations(false);
+  assert.equal(useConversationStore.getState().conversations[0].title, 'System Health Check');
+  assert.equal(useConversationStore.getState().conversations[0].pinned, true);
+
+  // Archive hides from default list, shows in archived list, and restore brings it back
+  await useConversationStore.getState().archiveConversation(conv.id, true);
+  await useConversationStore.getState().fetchConversations(false);
+  assert.equal(useConversationStore.getState().conversations.length, 0);
+
+  await useConversationStore.getState().archiveConversation(conv.id, false);
+  await useConversationStore.getState().fetchConversations(false);
+  assert.equal(useConversationStore.getState().conversations.length, 1);
+
+  // Reopen hydrates messages into chatStore
+  useChatStore.getState().startNewChat();
+  assert.equal(useChatStore.getState().messages.length, 0);
+  await useChatStore.getState().openConversation(conv.id);
+  assert.equal(useChatStore.getState().messages.length, 1);
+  assert.equal(useChatStore.getState().messages[0].content, 'Check system health');
+
+  // Delete removes conversation
+  await useConversationStore.getState().deleteConversation(conv.id);
+  await useConversationStore.getState().fetchConversations(true);
+  assert.equal(useConversationStore.getState().conversations.length, 0);
+});
+
+test('getExecutionProgressText returns conversational status without fake percentages', async () => {
+  const { getExecutionProgressText } = await import('../src/features/chat/TaskDetailsDrawer.tsx');
+  assert.equal(getExecutionProgressText('running', []), 'Understanding your request…');
+  assert.equal(
+    getExecutionProgressText('running', [{ stepNumber: 1, intent: 'Checking disk space', status: 'executing' }]),
+    'Checking disk space…'
+  );
+  assert.equal(getExecutionProgressText('waiting_approval', []), 'Waiting for your approval…');
+  assert.equal(
+    getExecutionProgressText('completed', [{ stepNumber: 1, intent: 'Done', status: 'success' }]),
+    'Completed 1 action'
+  );
 });
