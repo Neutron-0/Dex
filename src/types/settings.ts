@@ -30,6 +30,44 @@ export interface AppSettings {
   has_telegram_token?: boolean;
   telegram_chat_id?: string;
   mcp_servers?: McpServerConfig[];
+  /** Dictation trigger mode: 'hold' (hold-to-talk) or 'toggle' (tap-to-toggle). */
+  dictation_trigger_mode?: 'hold' | 'toggle' | string;
+  /** Global shortcut for pasting the last dictation. */
+  paste_last_hotkey?: string;
+  /** Global shortcut for Command Mode (select text -> speak -> replace). */
+  command_mode_hotkey?: string;
+  /** Selected Parakeet model ('parakeet_unified_en' | 'parakeet_v3'). */
+  parakeet_model?: string;
+  /** Idle unload timeout in seconds for warm Parakeet model (0 = keep warm). */
+  parakeet_idle_unload_secs?: number;
+  /** Optional Layer 3 Holo Polish rewrite (off by default). */
+  dictation_polish_enabled?: boolean;
+  /** Hard deadline in ms for Layer 3 Polish. */
+  dictation_polish_timeout_ms?: number;
+  /** Dictation history retention ('off' | 'day' | 'week' | 'month' | 'forever'). */
+  dictation_history_retention?: 'off' | 'day' | 'week' | 'month' | 'forever' | string;
+}
+
+export interface HotkeyConflict {
+  hotkey: string;
+  actions: string[];
+  severity: 'error' | 'warning';
+  message: string;
+}
+
+export interface McpToolSpec {
+  server_name: string;
+  name: string;
+  description: string;
+  input_schema?: Record<string, unknown>;
+}
+
+export interface DetectedLocalPaths {
+  llama_binary_path: string | null;
+  llama_model_path: string | null;
+  llama_mmproj_path: string | null;
+  vosk_model_path: string | null;
+  models_root_dir: string;
 }
 
 /** Scoped local-bridge tokens (goal = POST /api/goal only, read = GET /api/status only). */

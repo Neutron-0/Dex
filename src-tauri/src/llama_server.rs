@@ -5,9 +5,10 @@
 //! strictly to `127.0.0.1`.
 
 use serde::{Deserialize, Serialize};
+use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use crate::state::settings::AppSettings;
@@ -33,18 +34,33 @@ pub struct LlamaServerManager {
     last_error: Mutex<Option<String>>,
     restarts: Mutex<u32>,
     active_port: Mutex<Option<u16>>,
+    stderr_tail: Arc<Mutex<Vec<String>>>,
+    lifecycle_lock: tokio::sync::Mutex<()>,
 }
 
 static MANAGER: OnceLock<LlamaServerManager> = OnceLock::new();
 
 impl LlamaServerManager {
     pub fn shared() -> &'static Self {
-        MANAGER.get_or_init(|| Self {
+        MANAGER.get_or_init(Self::new)
+    }
+
+    pub fn new() -> Self {
+        Self {
             child: Mutex::new(None),
             last_error: Mutex::new(None),
             restarts: Mutex::new(0),
             active_port: Mutex::new(None),
-        })
+            stderr_tail: Arc::new(Mutex::new(Vec::new())),
+            lifecycle_lock: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    pub fn last_stderr(&self) -> String {
+        self.stderr_tail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .join("\n")
     }
 
     /// Resolve the `llama-server` executable path from settings or standard Windows locations.
@@ -137,6 +153,11 @@ impl LlamaServerManager {
 
     /// Start the managed `llama-server` process and wait until `/health` passes.
     pub async fn start(&self, settings: &AppSettings) -> Result<LlamaServerStatus, String> {
+        let _guard = self.lifecycle_lock.lock().await;
+        self.start_inner(settings).await
+    }
+
+    async fn start_inner(&self, settings: &AppSettings) -> Result<LlamaServerStatus, String> {
         let port = if settings.llama_port == 0 {
             8080
         } else {
@@ -157,14 +178,30 @@ impl LlamaServerManager {
             }
         };
 
-        self.stop();
-
         let bin = Self::resolve_binary_path(&settings.llama_binary_path);
-        let mut cmd = Command::new(&bin);
-        cmd.args(&args)
+        self.spawn_and_wait_health(&bin, &args, settings, port, Duration::from_secs(30))
+            .await
+    }
+
+    async fn spawn_and_wait_health(
+        &self,
+        bin: &Path,
+        args: &[String],
+        settings: &AppSettings,
+        port: u16,
+        timeout: Duration,
+    ) -> Result<LlamaServerStatus, String> {
+        self.stop();
+        self.stderr_tail
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+
+        let mut cmd = Command::new(bin);
+        cmd.args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null());
+            .stderr(Stdio::piped());
 
         #[cfg(target_os = "windows")]
         {
@@ -173,7 +210,7 @@ impl LlamaServerManager {
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
 
-        let child = cmd.spawn().map_err(|e| {
+        let mut child = cmd.spawn().map_err(|e| {
             let msg = format!(
                 "Failed to spawn llama-server ({}): {e}",
                 bin.display()
@@ -182,6 +219,20 @@ impl LlamaServerManager {
             msg
         })?;
 
+        if let Some(stderr) = child.stderr.take() {
+            let tail = Arc::clone(&self.stderr_tail);
+            std::thread::spawn(move || {
+                let reader = BufReader::new(stderr);
+                for line in reader.lines().map_while(Result::ok) {
+                    let mut buf = tail.lock().unwrap_or_else(|e| e.into_inner());
+                    if buf.len() >= 40 {
+                        buf.remove(0);
+                    }
+                    buf.push(crate::utils::truncate_str(&line, 300).to_string());
+                }
+            });
+        }
+
         {
             let mut guard = self.child.lock().unwrap_or_else(|e| e.into_inner());
             *guard = Some(child);
@@ -189,23 +240,35 @@ impl LlamaServerManager {
             *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = None;
         }
 
-        // Wait up to 30 seconds for the model to load and `/health` to return 200.
-        let deadline = Instant::now() + Duration::from_secs(30);
+        // Wait up to `timeout` for the process to load and `/health` to return 200.
+        let deadline = Instant::now() + timeout;
         while Instant::now() < deadline {
             if !self.is_child_running() {
-                let msg = "llama-server exited unexpectedly during startup".to_string();
+                // Give the stderr reader thread a brief moment to flush final lines.
+                tokio::time::sleep(Duration::from_millis(60)).await;
+                let detail = self.last_stderr();
+                let msg = if detail.trim().is_empty() {
+                    "llama-server exited unexpectedly during startup".to_string()
+                } else {
+                    format!("llama-server exited unexpectedly during startup: {detail}")
+                };
                 *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
                 return Err(msg);
             }
             if Self::health_check(port).await.unwrap_or(false) {
                 return Ok(self.status_sync(settings, true));
             }
-            tokio::time::sleep(Duration::from_millis(250)).await;
+            tokio::time::sleep(Duration::from_millis(150)).await;
         }
 
-        let msg = format!(
-            "Timed out waiting for llama-server health check on 127.0.0.1:{port}"
-        );
+        let detail = self.last_stderr();
+        let msg = if detail.trim().is_empty() {
+            format!("Timed out waiting for llama-server health check on 127.0.0.1:{port}")
+        } else {
+            format!(
+                "Timed out waiting for llama-server health check on 127.0.0.1:{port}: {detail}"
+            )
+        };
         *self.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(msg.clone());
         Err(msg)
     }
@@ -222,12 +285,13 @@ impl LlamaServerManager {
 
     /// Restart `llama-server` with the supplied settings.
     pub async fn restart(&self, settings: &AppSettings) -> Result<LlamaServerStatus, String> {
+        let _guard = self.lifecycle_lock.lock().await;
         self.stop();
         {
             let mut r = self.restarts.lock().unwrap_or_else(|e| e.into_inner());
             *r = r.saturating_add(1);
         }
-        self.start(settings).await
+        self.start_inner(settings).await
     }
 
     pub fn is_child_running(&self) -> bool {
@@ -284,6 +348,12 @@ impl LlamaServerManager {
     }
 }
 
+impl Default for LlamaServerManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl Drop for LlamaServerManager {
     fn drop(&mut self) {
         self.stop();
@@ -293,6 +363,27 @@ impl Drop for LlamaServerManager {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    async fn spawn_fake_health_server(status_code: u16) -> u16 {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else {
+                    break;
+                };
+                let mut buf = [0u8; 512];
+                let _ = stream.read(&mut buf).await;
+                let resp = format!(
+                    "HTTP/1.1 {status_code} OK\r\nContent-Length: 15\r\nConnection: close\r\n\r\n{{\"status\":\"ok\"}}"
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+        port
+    }
 
     #[test]
     fn build_launch_args_requires_existing_model() {
@@ -333,5 +424,81 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["--mmproj", &settings.llama_mmproj_path]));
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn fake_process_crash_captures_stderr_detail() {
+        let mgr = LlamaServerManager::new();
+        let settings = AppSettings {
+            llama_port: 1,
+            ..Default::default()
+        };
+        #[cfg(target_os = "windows")]
+        let (bin, args) = (
+            PathBuf::from("cmd"),
+            vec![
+                "/C".to_string(),
+                "echo fake-model-load-failure 1>&2 && exit /B 2".to_string(),
+            ],
+        );
+        #[cfg(not(target_os = "windows"))]
+        let (bin, args) = (
+            PathBuf::from("sh"),
+            vec![
+                "-c".to_string(),
+                "echo fake-model-load-failure >&2; exit 2".to_string(),
+            ],
+        );
+
+        let err = mgr
+            .spawn_and_wait_health(&bin, &args, &settings, 1, Duration::from_secs(3))
+            .await
+            .unwrap_err();
+        assert!(
+            err.contains("fake-model-load-failure"),
+            "stderr should be captured in error: {err}"
+        );
+        assert!(!mgr.is_child_running());
+    }
+
+    #[tokio::test]
+    async fn fake_process_health_check_start_stop_and_restart_counter() {
+        let port = spawn_fake_health_server(200).await;
+        assert!(LlamaServerManager::health_check(port).await.unwrap());
+
+        let mgr = LlamaServerManager::new();
+        let settings = AppSettings {
+            llama_port: port,
+            ..Default::default()
+        };
+
+        // Start reuses healthy loopback server.
+        let status = mgr.start(&settings).await.unwrap();
+        assert!(status.healthy);
+        assert!(status.running);
+        assert_eq!(status.port, port);
+
+        // Restart increments restart counter and still reports healthy.
+        let restarted = mgr.restart(&settings).await.unwrap();
+        assert!(restarted.healthy);
+        assert_eq!(restarted.restarts, 1);
+
+        // Spawn a real dummy sleeping process, verify running, then stop cleans it up.
+        #[cfg(target_os = "windows")]
+        let (bin, args) = (
+            PathBuf::from("cmd"),
+            vec!["/C".to_string(), "ping -n 30 127.0.0.1 >nul".to_string()],
+        );
+        #[cfg(not(target_os = "windows"))]
+        let (bin, args) = (PathBuf::from("sleep"), vec!["30".to_string()]);
+
+        let running_status = mgr
+            .spawn_and_wait_health(&bin, &args, &settings, port, Duration::from_secs(3))
+            .await
+            .unwrap();
+        assert!(running_status.pid.is_some());
+        assert!(mgr.is_child_running());
+        mgr.stop();
+        assert!(!mgr.is_child_running());
     }
 }

@@ -186,6 +186,13 @@ impl PersonalDictionary {
         self.data.lock().map(|g| g.replacements.clone()).unwrap_or_default()
     }
 
+    pub fn remove_replacement(&self, from: &str) -> Result<(), String> {
+        let from_key = from.trim().to_lowercase();
+        let mut guard = self.data.lock().map_err(|e| e.to_string())?;
+        guard.replacements.remove(&from_key);
+        self.save_locked(&guard)
+    }
+
     pub fn add_snippet(&self, cue: &str, expansion: &str) -> Result<(), String> {
         let cue_key = cue.trim().to_lowercase();
         if cue_key.is_empty() {

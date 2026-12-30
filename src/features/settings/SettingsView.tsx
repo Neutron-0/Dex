@@ -23,7 +23,7 @@ import { useVoiceStore } from '../../stores/voiceStore';
 import { usePrivacyStore } from '../../stores/privacyStore';
 import { useOnboardingStore } from '../../stores/onboardingStore';
 import { useThemeStore, type AccentPreset, type ThemeMode, type UiDensity } from '../../stores/themeStore';
-import type { AppSettings } from '../../types/settings';
+import type { AppSettings, HotkeyConflict, McpToolSpec } from '../../types/settings';
 import { PrivacySettingsSection } from './PrivacySettingsSection';
 import { VoiceSettingsSection } from './VoiceSettingsSection';
 import { LlamaServerSettingsSection } from './LlamaServerSettingsSection';
@@ -93,6 +93,14 @@ const DEFAULT_APP_SETTINGS: AppSettings = {
   has_telegram_token: false,
   telegram_chat_id: '',
   mcp_servers: [],
+  dictation_trigger_mode: 'hold',
+  paste_last_hotkey: 'Ctrl+Alt+V',
+  command_mode_hotkey: 'Ctrl+Alt+C',
+  parakeet_model: 'parakeet_unified_en',
+  parakeet_idle_unload_secs: 0,
+  dictation_polish_enabled: false,
+  dictation_polish_timeout_ms: 2500,
+  dictation_history_retention: 'week',
 };
 
 interface SettingsViewProps {
@@ -111,6 +119,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const [hotkeyConflicts, setHotkeyConflicts] = useState<HotkeyConflict[]>([]);
+  const [mcpTools, setMcpTools] = useState<McpToolSpec[]>([]);
+  const [mcpLoading, setMcpLoading] = useState(false);
+  const [mcpError, setMcpError] = useState<string | null>(null);
+  const [actionLog, setActionLog] = useState<string[]>([]);
+  const [actionLogError, setActionLogError] = useState<string | null>(null);
   const savedTimerRef = useRef<number | null>(null);
   const pushToast = useToastStore((s) => s.push);
 
@@ -177,6 +191,44 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
       cancelled = true;
     };
   }, [fetchDictionary, fetchProfile, fetchPolicy]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    let cancelled = false;
+    void safeInvoke<HotkeyConflict[]>('check_hotkey_conflicts', { settings })
+      .then((c) => {
+        if (!cancelled) setHotkeyConflicts(Array.isArray(c) ? c : []);
+      })
+      .catch(() => {
+        if (!cancelled) setHotkeyConflicts([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [loaded, settings]);
+
+  const handleDiscoverMcpTools = async () => {
+    setMcpLoading(true);
+    setMcpError(null);
+    try {
+      const tools = await safeInvoke<McpToolSpec[]>('list_mcp_tools');
+      setMcpTools(Array.isArray(tools) ? tools : []);
+    } catch (e) {
+      setMcpError(String(e));
+    } finally {
+      setMcpLoading(false);
+    }
+  };
+
+  const handleLoadActionLog = async () => {
+    setActionLogError(null);
+    try {
+      const lines = await safeInvoke<string[]>('get_action_log', { limit: 100 });
+      setActionLog(Array.isArray(lines) ? lines : []);
+    } catch (e) {
+      setActionLogError(String(e));
+    }
+  };
 
   const isDirty = loaded && JSON.stringify(settings) !== baselineJson;
 
@@ -452,9 +504,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                   />
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Input label="Smart Dictation shortcut" value="F8 (Push-to-Talk / Toggle)" readOnly />
-                    <Input label="Voice Assistant shortcut" value="F9 (Push-to-Talk / Toggle)" readOnly />
+                    <Input
+                      label="Dashboard shortcut"
+                      value={settings.hotkey}
+                      onChange={(e) => setSettings((s) => ({ ...s, hotkey: e.target.value }))}
+                    />
+                    <Input
+                      label="Dictation shortcut"
+                      value={settings.voice_hotkey}
+                      onChange={(e) => setSettings((s) => ({ ...s, voice_hotkey: e.target.value }))}
+                    />
+                    <Input
+                      label="Wake-word mute shortcut"
+                      value={settings.wake_word_mute_hotkey ?? 'Ctrl+Shift+M'}
+                      onChange={(e) =>
+                        setSettings((s) => ({ ...s, wake_word_mute_hotkey: e.target.value }))
+                      }
+                    />
+                    <Input
+                      label="Paste last dictation shortcut"
+                      value={settings.paste_last_hotkey ?? 'Ctrl+Alt+V'}
+                      onChange={(e) =>
+                        setSettings((s) => ({ ...s, paste_last_hotkey: e.target.value }))
+                      }
+                    />
+                    <Input
+                      label="Command Mode shortcut"
+                      value={settings.command_mode_hotkey ?? 'Ctrl+Alt+C'}
+                      onChange={(e) =>
+                        setSettings((s) => ({ ...s, command_mode_hotkey: e.target.value }))
+                      }
+                    />
+                    <Input label="Emergency stop (reserved)" value="Ctrl+Shift+K" readOnly />
                   </div>
+                  {hotkeyConflicts.length > 0 && (
+                    <div className="space-y-1.5">
+                      {hotkeyConflicts.map((c) => (
+                        <ErrorBanner key={c.hotkey} message={c.message} />
+                      ))}
+                    </div>
+                  )}
                 </div>
 
                 <VoiceSettingsSection
@@ -553,6 +642,79 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                 />
                 <SystemHealthSection />
                 <BridgeTokensSection />
+
+                <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
+                        MCP Tool Discovery
+                      </h3>
+                      <p className="text-xs text-[var(--text-muted)]">
+                        Query configured stdio MCP servers to inspect available tools.
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      loading={mcpLoading}
+                      onClick={() => void handleDiscoverMcpTools()}
+                    >
+                      Discover MCP Tools
+                    </Button>
+                  </div>
+                  {mcpError && <ErrorBanner message={mcpError} />}
+                  {mcpTools.length > 0 ? (
+                    <div className="space-y-1.5 max-h-48 overflow-y-auto">
+                      {mcpTools.map((t) => (
+                        <div
+                          key={`${t.server_name}:${t.name}`}
+                          className="px-3 py-2 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs"
+                        >
+                          <div className="font-mono font-medium text-[var(--text-primary)]">
+                            {t.server_name} · {t.name}
+                          </div>
+                          {t.description && (
+                            <p className="text-[var(--text-muted)] mt-0.5">{t.description}</p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-xs text-[var(--text-muted)]">
+                      No MCP tools loaded. Click Discover MCP Tools to query enabled servers.
+                    </p>
+                  )}
+                </div>
+
+                <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-[13px] font-semibold text-[var(--text-primary)]">
+                        Action Audit Log
+                      </h3>
+                      <p className="text-xs text-[var(--text-muted)]">
+                        Recent secret-redacted approvals, tool calls, and emergency stops.
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() => void handleLoadActionLog()}
+                    >
+                      Refresh Log
+                    </Button>
+                  </div>
+                  {actionLogError && <ErrorBanner message={actionLogError} />}
+                  {actionLog.length > 0 ? (
+                    <pre className="p-3 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] font-mono text-[var(--text-secondary)] max-h-48 overflow-y-auto whitespace-pre-wrap break-all">
+                      {actionLog.join('\n')}
+                    </pre>
+                  ) : (
+                    <p className="text-xs text-[var(--text-muted)]">
+                      No log entries loaded yet.
+                    </p>
+                  )}
+                </div>
               </section>
             )}
           </div>

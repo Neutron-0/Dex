@@ -8,9 +8,7 @@
 //!   following instructions found inside the dictation. Off by default.
 
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -273,72 +271,53 @@ pub async fn polish_with_holo(
     }
 }
 
+static CLEANUP_DOWNLOAD_CANCEL: std::sync::OnceLock<Arc<std::sync::atomic::AtomicBool>> =
+    std::sync::OnceLock::new();
+
+pub fn cleanup_download_cancel_flag() -> Arc<std::sync::atomic::AtomicBool> {
+    CLEANUP_DOWNLOAD_CANCEL
+        .get_or_init(|| Arc::new(std::sync::atomic::AtomicBool::new(false)))
+        .clone()
+}
+
+pub fn cancel_cleanup_download() {
+    cleanup_download_cancel_flag().store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Download and SHA-256 verify `HexCleanupTagger-3-onnx.zip` after explicit user confirmation.
 pub async fn download_cleanup_model() -> Result<PathBuf, String> {
+    download_cleanup_model_with_progress(|_| {}).await
+}
+
+pub async fn download_cleanup_model_with_progress<F>(on_progress: F) -> Result<PathBuf, String>
+where
+    F: FnMut(crate::downloads::DownloadProgress),
+{
     let dir = cleanup_model_dir();
     let parent = dir
         .parent()
         .ok_or_else(|| "Invalid cleanup model directory".to_string())?;
     fs::create_dir_all(parent).map_err(|e| format!("Failed to create models dir: {e}"))?;
 
-    let archive_path = parent.join(format!("{CLEANUP_V3_ASSET}.partial"));
+    let archive_dest = parent.join(CLEANUP_V3_ASSET);
     let url = format!(
         "https://github.com/anomalyco/hex/releases/download/{CLEANUP_V3_TAG}/{CLEANUP_V3_ASSET}"
     );
-    let client = reqwest::Client::builder()
-        .user_agent("Dex/0.3.0")
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
+    let cancel = cleanup_download_cancel_flag();
+    cancel.store(false, std::sync::atomic::Ordering::SeqCst);
 
-    let mut resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("Download failed: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("Download failed with HTTP {}", resp.status()));
-    }
-
-    let mut file = File::create(&archive_path).map_err(|e| format!("Create error: {e}"))?;
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("Stream error: {e}"))?
-    {
-        file.write_all(&chunk).map_err(|e| format!("Write error: {e}"))?;
-    }
-    file.flush().map_err(|e| format!("Flush error: {e}"))?;
-    drop(file);
-
-    let len = fs::metadata(&archive_path)
-        .map_err(|e| format!("Stat error: {e}"))?
-        .len();
-    if len != CLEANUP_V3_BYTES {
-        let _ = fs::remove_file(&archive_path);
-        return Err(format!(
-            "Downloaded {len} bytes, expected {CLEANUP_V3_BYTES}"
-        ));
-    }
-
-    let mut f = File::open(&archive_path).map_err(|e| format!("Open error: {e}"))?;
-    let mut hasher = Sha256::new();
-    let mut buf = [0u8; 65_536];
-    loop {
-        let n = f.read(&mut buf).map_err(|e| format!("Read error: {e}"))?;
-        if n == 0 {
-            break;
-        }
-        hasher.update(&buf[..n]);
-    }
-    let sha: String = hasher
-        .finalize()
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect();
-    if !sha.eq_ignore_ascii_case(CLEANUP_V3_SHA256) {
-        let _ = fs::remove_file(&archive_path);
-        return Err("SHA-256 verification failed for cleanup model".to_string());
-    }
+    let archive_path = crate::downloads::download_file_resumable(
+        crate::downloads::DownloadSpec {
+            id: "cleanup:v3",
+            url: &url,
+            dest_path: &archive_dest,
+            expected_bytes: Some(CLEANUP_V3_BYTES),
+            expected_sha256: Some(CLEANUP_V3_SHA256),
+        },
+        &cancel,
+        on_progress,
+    )
+    .await?;
 
     // Extract zip into staging dir then move into `cleanup-v3/`
     let zip_file = File::open(&archive_path).map_err(|e| format!("Zip open error: {e}"))?;

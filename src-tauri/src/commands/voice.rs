@@ -264,8 +264,10 @@ pub async fn get_parakeet_status(
 pub async fn download_parakeet_model(
     model_id: Option<String>,
     confirmed: bool,
+    app: tauri::AppHandle,
     voice: State<'_, VoicePipelineHandle>,
 ) -> Result<crate::voice::asr::ParakeetModelStatus, String> {
+    use tauri::Emitter;
     let id = model_id
         .as_deref()
         .map(crate::voice::asr::ParakeetModelId::from_str_lenient)
@@ -279,10 +281,20 @@ pub async fn download_parakeet_model(
             spec.license
         ));
     }
-    crate::voice::asr::parakeet::download_parakeet_model(id).await?;
+    let emit_app = app.clone();
+    crate::voice::asr::parakeet::download_parakeet_model_with_progress(id, move |prog| {
+        let _ = emit_app.emit("download:progress", &prog);
+    })
+    .await?;
     let pipeline = voice.0.lock().await;
     pipeline.parakeet.set_model(id);
     Ok(pipeline.parakeet.status())
+}
+
+#[tauri::command]
+pub async fn cancel_parakeet_download() -> Result<(), String> {
+    crate::voice::asr::parakeet::cancel_parakeet_download();
+    Ok(())
 }
 
 #[tauri::command]
@@ -305,8 +317,10 @@ pub async fn get_cleanup_model_status(
 #[tauri::command]
 pub async fn download_cleanup_model(
     confirmed: bool,
+    app: tauri::AppHandle,
     voice: State<'_, VoicePipelineHandle>,
 ) -> Result<crate::voice::cleanup::CleanupModelStatus, String> {
+    use tauri::Emitter;
     if !confirmed {
         return Err(format!(
             "Download requires confirmation ({} MB, license {})",
@@ -314,9 +328,73 @@ pub async fn download_cleanup_model(
             crate::voice::cleanup::CLEANUP_V3_LICENSE
         ));
     }
-    crate::voice::cleanup::download_cleanup_model().await?;
+    let emit_app = app.clone();
+    crate::voice::cleanup::download_cleanup_model_with_progress(move |prog| {
+        let _ = emit_app.emit("download:progress", &prog);
+    })
+    .await?;
     let pipeline = voice.0.lock().await;
     Ok(pipeline.cleanup.status())
+}
+
+#[tauri::command]
+pub async fn cancel_cleanup_download() -> Result<(), String> {
+    crate::voice::cleanup::cancel_cleanup_download();
+    Ok(())
+}
+
+#[tauri::command]
+pub async fn list_dictation_replacements(
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<std::collections::HashMap<String, String>, String> {
+    let pipeline = voice.0.lock().await;
+    Ok(pipeline.dictionary.get_replacements())
+}
+
+#[tauri::command]
+pub async fn add_dictation_replacement(
+    from: String,
+    to: String,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<(), String> {
+    let pipeline = voice.0.lock().await;
+    pipeline.dictionary.add_replacement(&from, &to)
+}
+
+#[tauri::command]
+pub async fn remove_dictation_replacement(
+    from: String,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<(), String> {
+    let pipeline = voice.0.lock().await;
+    pipeline.dictionary.remove_replacement(&from)
+}
+
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct AudioInputDeviceInfo {
+    pub name: String,
+    pub is_default: bool,
+}
+
+#[tauri::command]
+pub async fn list_audio_input_devices() -> Result<Vec<AudioInputDeviceInfo>, String> {
+    tokio::task::spawn_blocking(|| {
+        use cpal::traits::{DeviceTrait, HostTrait};
+        let host = cpal::default_host();
+        let default_name = host.default_input_device().and_then(|d| d.name().ok());
+        let mut out = Vec::new();
+        if let Ok(devices) = host.input_devices() {
+            for dev in devices {
+                if let Ok(name) = dev.name() {
+                    let is_default = default_name.as_deref() == Some(name.as_str());
+                    out.push(AudioInputDeviceInfo { name, is_default });
+                }
+            }
+        }
+        out
+    })
+    .await
+    .map_err(|e| format!("Audio device enumeration failed: {e}"))
 }
 
 #[tauri::command]
