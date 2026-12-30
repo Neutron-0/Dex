@@ -1,17 +1,47 @@
 // Approval Modal for Security & Human-in-the-loop Gates
+// Uses native <dialog> via our Dialog primitive, preserving all ApprovalService semantics.
 
-import React from 'react';
+import React, { useMemo, useState } from 'react';
+import { Check, ChevronDown, ChevronRight, ShieldAlert, Terminal, X } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
 import { useExecutionStore } from '../../stores/executionStore';
-import { ShieldAlert, Check, X, Terminal } from 'lucide-react';
+import { Button, Dialog } from '../../components/ui';
+
+function summarizeArgs(argsJson: string): { target?: string; entries: Array<[string, string]> } {
+  if (!argsJson) return { entries: [] };
+  try {
+    const parsed = JSON.parse(argsJson) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object') return { entries: [] };
+    const entries = Object.entries(parsed).map(([k, v]) => [
+      k,
+      typeof v === 'string' ? v : JSON.stringify(v),
+    ]) as Array<[string, string]>;
+    const targetKey = ['path', 'file_path', 'url', 'command', 'app_name', 'target', 'hwnd'].find(
+      (k) => k in parsed
+    );
+    return {
+      target: targetKey ? String(parsed[targetKey]) : undefined,
+      entries,
+    };
+  } catch {
+    return { entries: [] };
+  }
+}
 
 export const ApprovalModal: React.FC = () => {
   const { approvalDialog, setApprovalDialog } = useChatStore();
   const { approveStep } = useExecutionStore();
-  const [pending, setPending] = React.useState(false);
-  const [error, setError] = React.useState<string | null>(null);
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [showRaw, setShowRaw] = useState(false);
 
-  if (!approvalDialog || !approvalDialog.isOpen) return null;
+  const isOpen = Boolean(approvalDialog && approvalDialog.isOpen);
+  const parsedArgs = useMemo(
+    () => summarizeArgs(approvalDialog?.argsJson ?? ''),
+    [approvalDialog?.argsJson]
+  );
+
+  if (!approvalDialog || !isOpen) return null;
 
   const handleResolve = async (approved: boolean) => {
     if (pending) return;
@@ -19,12 +49,7 @@ export const ApprovalModal: React.FC = () => {
     setError(null);
     const captured = approvalDialog;
     try {
-      // The execution id is carried by the dialog: the decision must reach
-      // the run that asked for it, not whichever run happens to be current.
       await approveStep(captured.executionId, captured.stepId, approved);
-      // Close only if this dialog is still the open one: a newer request may
-      // have replaced it while the invoke was in flight, and nulling it
-      // would strand that execution with no visible decision path.
       const current = useChatStore.getState().approvalDialog;
       if (
         current &&
@@ -34,8 +59,6 @@ export const ApprovalModal: React.FC = () => {
         setApprovalDialog(null);
       }
     } catch (e: unknown) {
-      // Keep the dialog open on failure so the user can retry — closing it
-      // would strand the execution in WaitingApproval with no visible path.
       setError(String(e));
     } finally {
       setPending(false);
@@ -43,58 +66,99 @@ export const ApprovalModal: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in duration-150">
-      <div
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="approval-title"
-        className="w-full max-w-md bg-[#13141f] border border-amber-500/40 rounded-2xl p-5 shadow-2xl space-y-4"
-      >
-        <div className="flex items-center gap-3">
-          <div className="p-2.5 rounded-xl bg-amber-950/60 border border-amber-500/30 text-amber-400">
-            <ShieldAlert className="w-6 h-6" />
+    <Dialog
+      open={isOpen}
+      onClose={() => void handleResolve(false)}
+      titleId="approval-title"
+      className="w-full max-w-lg"
+    >
+      <div className="space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="p-2.5 rounded-[var(--radius-md)] bg-[var(--warning-soft)] border border-[var(--warning-border)] text-[var(--warning)] shrink-0">
+            <ShieldAlert className="w-5 h-5" />
           </div>
-          <div>
-            <h3 id="approval-title" className="text-sm font-semibold text-gray-100">Permission Approval Required</h3>
-            <p className="text-xs text-gray-400">Dex is requesting authorization to execute an action.</p>
+          <div className="min-w-0">
+            <h1 id="approval-title" className="text-base font-semibold text-[var(--text-primary)]">
+              Permission Required
+            </h1>
+            <p className="text-[13px] text-[var(--text-secondary)] mt-0.5">
+              Dex is asking for your approval before performing this action.
+            </p>
           </div>
         </div>
 
-        <div className="p-3.5 bg-[#1a1b2b] rounded-xl border border-[#2b2d44] space-y-2 text-xs">
-          <div className="flex items-center gap-2 text-violet-300 font-mono font-medium">
-            <Terminal className="w-3.5 h-3.5" />
-            <span>{approvalDialog.toolName}</span>
+        <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5 text-[13px]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-medium text-[var(--text-muted)]">Action</span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-mono px-2 py-0.5 rounded bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-[var(--accent)]">
+              <Terminal className="w-3 h-3" />
+              {approvalDialog.toolName}
+            </span>
           </div>
-          <p className="text-gray-300">{approvalDialog.description}</p>
+
+          <div>
+            <div className="text-xs font-medium text-[var(--text-muted)] mb-0.5">What Dex wants to do</div>
+            <p className="text-[var(--text-primary)] leading-relaxed">{approvalDialog.description}</p>
+          </div>
+
+          {parsedArgs.target && (
+            <div>
+              <div className="text-xs font-medium text-[var(--text-muted)] mb-0.5">Affected resource</div>
+              <div className="text-xs font-mono text-[var(--text-primary)] bg-[var(--bg-surface)] px-2.5 py-1.5 rounded-[var(--radius-sm)] border border-[var(--border-subtle)] break-all">
+                {parsedArgs.target}
+              </div>
+            </div>
+          )}
+
+          <div className="text-xs text-[var(--text-secondary)] pt-1 border-t border-[var(--border-subtle)]">
+            If approved, Dex will execute this step immediately. Rejecting cancels this action without making changes.
+          </div>
+
           {approvalDialog.argsJson && (
-            <pre className="p-2 bg-[#0e0f18] rounded-lg text-[11px] text-gray-300 font-mono max-h-32 overflow-y-auto">
-              {approvalDialog.argsJson}
-            </pre>
+            <div>
+              <button
+                type="button"
+                onClick={() => setShowRaw((v) => !v)}
+                className="inline-flex items-center gap-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                {showRaw ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
+                <span>Technical parameters</span>
+              </button>
+              {showRaw && (
+                <pre className="mt-2 p-2.5 bg-[var(--bg-app)] border border-[var(--border-subtle)] rounded-[var(--radius-sm)] text-[11px] text-[var(--text-secondary)] font-mono max-h-36 overflow-y-auto whitespace-pre-wrap break-all">
+                  {approvalDialog.argsJson}
+                </pre>
+              )}
+            </div>
           )}
         </div>
 
-        {error && <p className="text-xs text-rose-300">{error}</p>}
+        {error && (
+          <p className="text-xs text-[var(--error)] bg-[var(--error-soft)] border border-[var(--error-border)] rounded-[var(--radius-sm)] px-3 py-2">
+            {error}
+          </p>
+        )}
 
-        <div className="flex items-center justify-end gap-2 pt-2">
-          <button
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <Button
             autoFocus
-            onClick={() => handleResolve(false)}
+            variant="secondary"
+            onClick={() => void handleResolve(false)}
             disabled={pending}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-gray-300 bg-[#202234] hover:bg-[#2b2e45] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            leftIcon={<X className="w-4 h-4" />}
           >
-            <X className="w-3.5 h-3.5" />
             Reject
-          </button>
-          <button
-            onClick={() => handleResolve(true)}
-            disabled={pending}
-            className="flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-medium text-white bg-amber-600 hover:bg-amber-500 transition-colors shadow-lg shadow-amber-600/30 disabled:opacity-50 disabled:cursor-not-allowed"
+          </Button>
+          <Button
+            variant="primary"
+            onClick={() => void handleResolve(true)}
+            loading={pending}
+            leftIcon={<Check className="w-4 h-4" />}
           >
-            <Check className="w-3.5 h-3.5" />
-            {pending ? 'Resolving…' : 'Authorize Action'}
-          </button>
+            {pending ? 'Resolving…' : 'Approve action'}
+          </Button>
         </div>
       </div>
-    </div>
+    </Dialog>
   );
 };
