@@ -1,32 +1,90 @@
-import type { TabType } from './Sidebar';
+export type TabType =
+  | 'assistant'
+  | 'conversations'
+  | 'automations'
+  | 'memory'
+  | 'voice'
+  | 'skills'
+  | 'activity'
+  | 'settings'
+  | 'graph'
+  | 'context'
+  | 'agents'
+  | 'diagnostics';
+
+const LEGACY_TAB_MAP: Record<string, TabType> = {
+  chat: 'assistant',
+  scheduler: 'automations',
+  timeline: 'activity',
+  history: 'activity',
+};
 
 const VALID_TABS: ReadonlySet<string> = new Set<TabType>([
-  'chat',
-  'graph',
-  'skills',
-  'timeline',
-  'history',
-  'agents',
-  'context',
+  'assistant',
+  'conversations',
+  'automations',
   'memory',
-  'scheduler',
+  'voice',
+  'skills',
+  'activity',
   'settings',
+  'graph',
+  'context',
+  'agents',
   'diagnostics',
 ]);
 
+export function normalizeTab(raw: unknown): TabType | null {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().toLowerCase();
+  if (Object.prototype.hasOwnProperty.call(LEGACY_TAB_MAP, trimmed)) {
+    return LEGACY_TAB_MAP[trimmed];
+  }
+  if (VALID_TABS.has(trimmed)) {
+    return trimmed as TabType;
+  }
+  return null;
+}
+
 /**
  * Resolve the initial dashboard tab from `window.location.search`.
- * Used when `main` is lazily created via `show_main_window_tab` so
- * first-open navigation from the desktop pet does not race `emitTo`.
+ * Supports both new assistant-first tab names and legacy deep links
+ * (`?tab=chat`, `?tab=scheduler`, `?tab=timeline`, `?tab=history`).
  */
 export function resolveInitialTab(search: string): TabType {
   try {
     const tab = new URLSearchParams(search).get('tab');
-    if (tab && VALID_TABS.has(tab)) {
-      return tab as TabType;
-    }
+    return normalizeTab(tab) ?? 'assistant';
   } catch {
-    // Ignore malformed query strings
+    return 'assistant';
   }
-  return 'chat';
+}
+
+export function getTabLabel(tab: TabType): string {
+  switch (tab) {
+    case 'assistant':
+      return 'Assistant';
+    case 'conversations':
+      return 'Conversations';
+    case 'automations':
+      return 'Automations';
+    case 'memory':
+      return 'Memory';
+    case 'voice':
+      return 'Voice & Dictation';
+    case 'skills':
+      return 'Skills';
+    case 'activity':
+      return 'Activity';
+    case 'settings':
+      return 'Settings';
+    case 'graph':
+      return 'Execution Graph';
+    case 'context':
+      return 'Context Inspector';
+    case 'agents':
+      return 'Coding Agents';
+    case 'diagnostics':
+      return 'Attention Diagnostics';
+  }
 }

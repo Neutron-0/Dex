@@ -1,228 +1,340 @@
-// Sidebar Navigation Component
+// Assistant-First Collapsible Sidebar Navigation
 
-import React, { useEffect, useRef } from 'react';
-import { MessageSquare, Network, Settings, Database, Clock, Activity, Bot, Compass, MessageCircle, Zap, History } from 'lucide-react';
-import { PetCanvas } from '../features/pet/PetCanvas';
-import { usePetStore, type PetMood } from '../stores/petStore';
-import { useProactiveStore } from '../stores/proactiveStore';
+import React, { useEffect, useState } from 'react';
+import {
+  Activity,
+  Bot,
+  CalendarClock,
+  Cat,
+  ChevronDown,
+  ChevronRight,
+  Compass,
+  Database,
+  LayoutPanelLeft,
+  MessageSquare,
+  MessagesSquare,
+  Mic,
+  Network,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Pin,
+  Plus,
+  Settings,
+  Sparkles,
+  Zap,
+} from 'lucide-react';
+import { TabType } from './tabUtils';
+import { useThemeStore } from '../stores/themeStore';
+import { useConversationStore } from '../stores/conversationStore';
+import { useChatStore } from '../stores/chatStore';
 import { useExecutionStore } from '../stores/executionStore';
 import { useVoiceStore } from '../stores/voiceStore';
-
-export type TabType = 'chat' | 'graph' | 'skills' | 'timeline' | 'history' | 'agents' | 'context' | 'memory' | 'scheduler' | 'settings' | 'diagnostics';
+import { usePetStore } from '../stores/petStore';
+import { PetCanvas } from '../features/pet/PetCanvas';
 
 interface SidebarProps {
   activeTab: TabType;
   setActiveTab: (tab: TabType) => void;
+  onOpenSettingsSection?: (section: string) => void;
 }
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
-  const mood = usePetStore((s) => s.mood);
-  const setStoreMood = usePetStore((s) => s.setMood);
-  // Footer status reflects real store state, not a hardcoded claim.
+interface NavItemDef {
+  id: TabType;
+  label: string;
+  icon: React.ReactNode;
+}
+
+const PRIMARY_NAV: NavItemDef[] = [
+  { id: 'assistant', label: 'Assistant', icon: <Sparkles className="w-4 h-4 shrink-0" /> },
+  { id: 'conversations', label: 'Conversations', icon: <MessagesSquare className="w-4 h-4 shrink-0" /> },
+  { id: 'automations', label: 'Automations', icon: <CalendarClock className="w-4 h-4 shrink-0" /> },
+  { id: 'memory', label: 'Memory', icon: <Database className="w-4 h-4 shrink-0" /> },
+  { id: 'voice', label: 'Voice & Dictation', icon: <Mic className="w-4 h-4 shrink-0" /> },
+];
+
+const CAPABILITY_NAV: NavItemDef[] = [
+  { id: 'skills', label: 'Skills', icon: <Zap className="w-4 h-4 shrink-0" /> },
+  { id: 'activity', label: 'Activity', icon: <Activity className="w-4 h-4 shrink-0" /> },
+];
+
+const ADVANCED_NAV: NavItemDef[] = [
+  { id: 'graph', label: 'Execution Graph', icon: <Network className="w-4 h-4 shrink-0" /> },
+  { id: 'context', label: 'Context Inspector', icon: <Compass className="w-4 h-4 shrink-0" /> },
+  { id: 'agents', label: 'Coding Agents', icon: <Bot className="w-4 h-4 shrink-0" /> },
+  { id: 'diagnostics', label: 'Diagnostics', icon: <LayoutPanelLeft className="w-4 h-4 shrink-0" /> },
+];
+
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  setActiveTab,
+  onOpenSettingsSection,
+}) => {
+  const collapsed = useThemeStore((s) => s.sidebarCollapsed);
+  const toggleSidebar = useThemeStore((s) => s.toggleSidebar);
+
+  const conversations = useConversationStore((s) => s.conversations);
+  const activeConversationId = useConversationStore((s) => s.activeConversationId);
+  const fetchConversations = useConversationStore((s) => s.fetchConversations);
+  const openConversation = useChatStore((s) => s.openConversation);
+  const startNewChat = useChatStore((s) => s.startNewChat);
+
+  const isExecuting = useExecutionStore((s) => s.isExecuting);
   const execError = useExecutionStore((s) => s.error);
   const voiceError = useVoiceStore((s) => s.error);
-  const hasError = Boolean(execError || voiceError);
-  const { petState } = useProactiveStore(); // Removed fetchPetState - now handled centrally
+  const mood = usePetStore((s) => s.mood);
 
-  // Sync pet-store mood ONLY when the backend proactive mood actually
-  // changes. The previous effect depended on both moods, so execution-
-  // driven petStore changes (e.g. 'working') were immediately clobbered
-  // back to the proactive 'idle'. Backend expressions are mapped onto
-  // the PetMood union instead of an unchecked cast.
-  const prevProactiveMoodRef = useRef<string | undefined>(petState.mood);
+  const isAdvancedActive = ADVANCED_NAV.some((item) => item.id === activeTab);
+  const [advancedOpen, setAdvancedOpen] = useState(isAdvancedActive);
+
   useEffect(() => {
-    const next = petState.mood;
-    if (!next || next === prevProactiveMoodRef.current) return;
-    prevProactiveMoodRef.current = next;
-    const mapped: Record<string, PetMood> = {
-      idle: 'idle',
-      thinking: 'thinking',
-      working: 'working',
-      happy: 'happy',
-      celebrating: 'happy',
-      annoyed: 'annoyed',
-      speaking: 'speaking',
-      sleeping: 'sleeping',
-      error: 'error',
-      alert: 'thinking',
-    };
-    const mood = mapped[next];
-    if (mood) setStoreMood(mood);
-  }, [petState.mood, setStoreMood]);
+    void fetchConversations(false);
+  }, [fetchConversations]);
+
+  useEffect(() => {
+    if (isAdvancedActive) setAdvancedOpen(true);
+  }, [isAdvancedActive]);
+
+  const handleNewChat = () => {
+    startNewChat();
+    setActiveTab('assistant');
+  };
+
+  const handleSelectConversation = async (id: string) => {
+    await openConversation(id);
+    setActiveTab('assistant');
+  };
+
+  const recentConversations = conversations.filter((c) => !c.archived).slice(0, 5);
+  const hasAttention = Boolean(execError || voiceError);
+
+  const renderNavButton = (item: NavItemDef) => {
+    const active = activeTab === item.id;
+    return (
+      <button
+        key={item.id}
+        type="button"
+        onClick={() => setActiveTab(item.id)}
+        title={collapsed ? item.label : undefined}
+        aria-label={item.label}
+        aria-current={active ? 'page' : undefined}
+        className={`flex items-center ${
+          collapsed ? 'w-10 mx-auto justify-center px-0' : 'w-full gap-2.5 px-2.5'
+        } h-9 rounded-[var(--radius-md)] text-[13px] font-medium transition-colors duration-[var(--duration-fast)] cursor-pointer ${
+          active
+            ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'
+            : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
+        }`}
+      >
+        {item.icon}
+        {!collapsed && <span className="truncate">{item.label}</span>}
+      </button>
+    );
+  };
 
   return (
-    <div className="w-64 bg-[#11121c] border-r border-[#1e2030] flex flex-col justify-between p-3 select-none">
-      {/* Header & Character Presence */}
-      <div className="space-y-4">
-        {/* Character Card */}
-        <div className="p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] flex flex-col items-center justify-center text-center shadow-lg relative overflow-hidden">
-          <div className="absolute -top-6 -right-6 w-24 h-24 bg-violet-600/10 rounded-full blur-xl pointer-events-none" />
-
-          {/* Living Speech Bubble */}
-          {petState.speech_bubble && (
-            <div className="mb-2 px-2.5 py-1 rounded-xl bg-violet-600/25 border border-violet-500/40 text-[11px] text-violet-200 font-medium animate-bounce flex items-center gap-1 shadow-md">
-              <MessageCircle className="w-3 h-3 text-violet-300 shrink-0" />
-              <span className="truncate max-w-[170px]">{petState.speech_bubble}</span>
-            </div>
+    <aside
+      aria-label="Primary navigation"
+      className={`${
+        collapsed ? 'w-[64px]' : 'w-[240px]'
+      } shrink-0 bg-[var(--bg-sidebar)] border-r border-[var(--border-subtle)] flex flex-col justify-between transition-[width] duration-[var(--duration-normal)] ease-[var(--ease-standard)] select-none h-full overflow-hidden`}
+    >
+      {/* Top Branding + New Chat + Collapse */}
+      <div className="p-3 space-y-3 flex-1 overflow-y-auto overflow-x-hidden">
+        <div className={`flex items-center ${collapsed ? 'justify-center' : 'justify-between px-1'}`}>
+          {!collapsed && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('assistant')}
+              className="flex items-center gap-2 text-left cursor-pointer rounded-[var(--radius-sm)] py-0.5"
+            >
+              <span className="w-7 h-7 rounded-[var(--radius-md)] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
+                <Sparkles className="w-4 h-4" />
+              </span>
+              <span className="text-sm font-semibold tracking-tight text-[var(--text-primary)]">
+                Dex
+              </span>
+            </button>
           )}
-
-          {/* Mini Cyber Cat variant fits the compact sidebar card. */}
-          <PetCanvas size={110} mini />
-          <div className="mt-1">
-            <h2 className="text-sm font-bold text-gray-100 flex items-center justify-center gap-1.5">
-              <span>Dex</span>
-              <span className="w-1.5 h-1.5 rounded-full bg-violet-400 animate-pulse" />
-            </h2>
-            <p className="text-[10px] text-violet-300/80 capitalize font-mono tracking-wider">
-              {petState.mood || mood}
-            </p>
-          </div>
+          <button
+            type="button"
+            onClick={toggleSidebar}
+            title={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!collapsed}
+            className="w-8 h-8 rounded-[var(--radius-md)] flex items-center justify-center text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
+          >
+            {collapsed ? <PanelLeftOpen className="w-4 h-4" /> : <PanelLeftClose className="w-4 h-4" />}
+          </button>
         </div>
 
-        {/* Navigation Tabs */}
-        <nav className="space-y-1">
-          <button
-            onClick={() => setActiveTab('chat')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'chat'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <MessageSquare className="w-4 h-4" />
-            <span>Chat & Execution</span>
-          </button>
+        {/* Prominent New Chat */}
+        <button
+          type="button"
+          onClick={handleNewChat}
+          title={collapsed ? 'New chat' : undefined}
+          aria-label="New chat"
+          className={`flex items-center ${
+            collapsed ? 'w-10 mx-auto justify-center px-0' : 'w-full justify-center gap-2 px-3'
+          } h-9 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[13px] font-medium shadow-[var(--shadow-sm)] transition-colors cursor-pointer`}
+        >
+          <Plus className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>New Chat</span>}
+        </button>
 
-          <button
-            onClick={() => setActiveTab('skills')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'skills'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Zap className="w-4 h-4 text-amber-400" />
-            <span>Skills & Self-Engine</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('graph')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'graph'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Network className="w-4 h-4" />
-            <span>Visual Execution Graph</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('timeline')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'timeline'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Clock className="w-4 h-4" />
-            <span>Activity Timeline</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('history')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'history'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <History className="w-4 h-4" />
-            <span>Execution History</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('agents')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'agents'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Bot className="w-4 h-4" />
-            <span>Coding Agents</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('context')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'context'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Compass className="w-4 h-4 text-cyan-400" />
-            <span>Context & Styling</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('scheduler')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'scheduler'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Clock className="w-4 h-4 text-amber-400" />
-            <span>Scheduled Tasks</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('memory')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'memory'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Database className="w-4 h-4" />
-            <span>Semantic Memory</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('diagnostics')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'diagnostics'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Activity className="w-4 h-4" />
-            <span>Attention Diagnostics</span>
-          </button>
-
-          <button
-            onClick={() => setActiveTab('settings')}
-            className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-medium transition-colors ${
-              activeTab === 'settings'
-                ? 'bg-violet-600/15 text-violet-300 border border-violet-500/30'
-                : 'text-gray-400 hover:text-gray-200 hover:bg-[#181926]'
-            }`}
-          >
-            <Settings className="w-4 h-4" />
-            <span>Settings & Dictation</span>
-          </button>
+        {/* Primary Navigation */}
+        <nav aria-label="Main sections" className="space-y-0.5 pt-1">
+          {PRIMARY_NAV.map(renderNavButton)}
         </nav>
+
+        {/* Additional Capabilities */}
+        <div className="pt-2 border-t border-[var(--border-subtle)] space-y-0.5">
+          {!collapsed && (
+            <div className="px-2.5 pb-1 text-[11px] font-medium text-[var(--text-muted)]">
+              Capabilities
+            </div>
+          )}
+          {CAPABILITY_NAV.map(renderNavButton)}
+        </div>
+
+        {/* Recent Conversations (only when real persisted data exists) */}
+        {!collapsed && recentConversations.length > 0 && (
+          <div className="pt-2 border-t border-[var(--border-subtle)] space-y-0.5">
+            <div className="px-2.5 pb-1 flex items-center justify-between">
+              <span className="text-[11px] font-medium text-[var(--text-muted)]">Recent</span>
+              <button
+                type="button"
+                onClick={() => setActiveTab('conversations')}
+                className="text-[11px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+              >
+                All
+              </button>
+            </div>
+            {recentConversations.map((conv) => {
+              const isCurrent = activeTab === 'assistant' && activeConversationId === conv.id;
+              return (
+                <button
+                  key={conv.id}
+                  type="button"
+                  onClick={() => void handleSelectConversation(conv.id)}
+                  className={`w-full flex items-center gap-2 px-2.5 h-8 rounded-[var(--radius-sm)] text-xs text-left transition-colors cursor-pointer ${
+                    isCurrent
+                      ? 'bg-[var(--bg-hover)] text-[var(--text-primary)] font-medium'
+                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]/60'
+                  }`}
+                  title={conv.title}
+                >
+                  {conv.pinned ? (
+                    <Pin className="w-3 h-3 text-[var(--accent)] shrink-0" />
+                  ) : (
+                    <MessageSquare className="w-3 h-3 text-[var(--text-muted)] shrink-0" />
+                  )}
+                  <span className="truncate flex-1">{conv.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Collapsible Advanced Section */}
+        <div className="pt-2 border-t border-[var(--border-subtle)]">
+          {collapsed ? (
+            <div className="space-y-0.5">{ADVANCED_NAV.map(renderNavButton)}</div>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={() => setAdvancedOpen((v) => !v)}
+                aria-expanded={advancedOpen}
+                className="w-full flex items-center justify-between px-2.5 py-1.5 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-secondary)] cursor-pointer rounded-[var(--radius-sm)]"
+              >
+                <span>Advanced</span>
+                {advancedOpen ? (
+                  <ChevronDown className="w-3.5 h-3.5" />
+                ) : (
+                  <ChevronRight className="w-3.5 h-3.5" />
+                )}
+              </button>
+              {advancedOpen && (
+                <div className="space-y-0.5 mt-0.5">{ADVANCED_NAV.map(renderNavButton)}</div>
+              )}
+            </>
+          )}
+        </div>
       </div>
 
-      {/* Footer Info — bound to real error state, never a canned claim */}
-      <div className="p-2.5 rounded-xl bg-[#151624] border border-[#202235] text-[10px] text-gray-500 flex items-center justify-between">
-        <span className="font-mono">v0.3.0 Release</span>
-        <span className={`${hasError ? 'text-rose-400' : 'text-emerald-400'} flex items-center gap-1`}>
-          <span className={`w-1.5 h-1.5 rounded-full ${hasError ? 'bg-rose-400' : 'bg-emerald-400'}`} />
-          {hasError ? 'Attention needed' : 'Ready'}
-        </span>
+      {/* Bottom Section: Companion Access, Settings & Compact Status */}
+      <div className="p-3 border-t border-[var(--border-subtle)] space-y-1.5 bg-[var(--bg-sidebar)]">
+        {/* Compact Cyber Cat Companion Access */}
+        <button
+          type="button"
+          onClick={() => {
+            if (onOpenSettingsSection) {
+              onOpenSettingsSection('companion');
+            }
+            setActiveTab('settings');
+          }}
+          title={collapsed ? 'Cyber Cat Companion' : 'Open companion preferences'}
+          aria-label="Cyber Cat Companion"
+          className={`flex items-center ${
+            collapsed ? 'w-10 mx-auto justify-center px-0' : 'w-full gap-2.5 px-2.5'
+          } h-9 rounded-[var(--radius-md)] text-[13px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] transition-colors cursor-pointer`}
+        >
+          {collapsed ? (
+            <Cat className="w-4 h-4 shrink-0" />
+          ) : (
+            <>
+              <span className="w-6 h-6 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center overflow-hidden shrink-0">
+                <span className="scale-150 flex items-center justify-center">
+                  <PetCanvas size={24} mini interactive={false} />
+                </span>
+              </span>
+              <span className="truncate flex-1 text-left">Companion</span>
+              <span className="text-[11px] text-[var(--text-muted)] capitalize">{mood}</span>
+            </>
+          )}
+        </button>
+
+        {/* Settings */}
+        <button
+          type="button"
+          onClick={() => setActiveTab('settings')}
+          title={collapsed ? 'Settings' : undefined}
+          aria-label="Settings"
+          aria-current={activeTab === 'settings' ? 'page' : undefined}
+          className={`flex items-center ${
+            collapsed ? 'w-10 mx-auto justify-center px-0' : 'w-full gap-2.5 px-2.5'
+          } h-9 rounded-[var(--radius-md)] text-[13px] font-medium transition-colors cursor-pointer ${
+            activeTab === 'settings'
+              ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'
+              : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
+          }`}
+        >
+          <Settings className="w-4 h-4 shrink-0" />
+          {!collapsed && <span>Settings</span>}
+        </button>
+
+        {/* Compact Status */}
+        {!collapsed && (
+          <div className="px-2.5 pt-1 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
+            <span className="flex items-center gap-1.5">
+              <span
+                aria-hidden="true"
+                className={`w-1.5 h-1.5 rounded-full ${
+                  hasAttention
+                    ? 'bg-[var(--error)]'
+                    : isExecuting
+                      ? 'bg-[var(--accent)] animate-pulse'
+                      : 'bg-[var(--success)]'
+                }`}
+              />
+              <span>
+                {hasAttention ? 'Attention needed' : isExecuting ? 'Working' : 'Ready'}
+              </span>
+            </span>
+            <span className="font-mono text-[10px]">Ctrl+K</span>
+          </div>
+        )}
       </div>
-    </div>
+    </aside>
   );
 };

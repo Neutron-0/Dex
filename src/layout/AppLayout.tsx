@@ -1,48 +1,164 @@
-import React, { useState, useEffect, Suspense, lazy } from 'react';
-import { Sidebar, TabType } from './Sidebar';
-import { resolveInitialTab } from './tabUtils';
+// Application Shell — Assistant-First Workspace Layout
+
+import React, { useState, useEffect, Suspense, lazy, useCallback } from 'react';
+import { Sidebar } from './Sidebar';
+import { getTabLabel, normalizeTab, resolveInitialTab, TabType } from './tabUtils';
 import { ChatView } from '../features/chat/ChatView';
 import { ErrorBoundary } from '../components/ErrorBoundary';
+import { CommandPalette } from '../components/CommandPalette';
+import { ToastContainer } from '../components/ui';
 import { useExecutionStore } from '../stores/executionStore';
 import { useChatStore } from '../stores/chatStore';
-import { ApprovalModal } from '../features/chat/ApprovalModal';
 import { useOnboardingStore } from '../stores/onboardingStore';
+import { useThemeStore } from '../stores/themeStore';
+import { ApprovalModal } from '../features/chat/ApprovalModal';
 import { safeListen, safeInvoke } from '../services/tauriBridge';
-import { Columns, AlertCircle, CheckCircle2, Loader2, Sparkles, Pause, Play, Square, Mic, MicOff, History, OctagonAlert } from 'lucide-react';
+import {
+  AlertCircle,
+  CheckCircle2,
+  Columns,
+  Loader2,
+  Mic,
+  MicOff,
+  OctagonAlert,
+  Pause,
+  Play,
+  Search,
+  Sparkles,
+  Square,
+} from 'lucide-react';
 
-const ExecutionGraph = lazy(() => import('../features/graph/ExecutionGraph').then(m => ({ default: m.ExecutionGraph })));
-
-const ActivityTimeline = lazy(() => import('../features/timeline/ActivityTimeline').then(m => ({ default: m.ActivityTimeline })));
-const HistoryView = lazy(() => import('../features/history/HistoryView').then(m => ({ default: m.HistoryView })));
-const AgentMonitorView = lazy(() => import('../features/agents/AgentMonitorView').then(m => ({ default: m.AgentMonitorView })));
-const ContextInspectorView = lazy(() => import('../features/context/ContextInspectorView').then(m => ({ default: m.ContextInspectorView })));
-const MemoryView = lazy(() => import('../features/memory/MemoryView').then(m => ({ default: m.MemoryView })));
-const SchedulerView = lazy(() => import('../features/scheduler/SchedulerView').then(m => ({ default: m.SchedulerView })));
-const AttentionDiagnostics = lazy(() => import('../features/attention/AttentionDiagnostics').then(m => ({ default: m.AttentionDiagnostics })));
-const SettingsView = lazy(() => import('../features/settings/SettingsView').then(m => ({ default: m.SettingsView })));
-const SkillsView = lazy(() => import('../features/skills/SkillsView').then(m => ({ default: m.SkillsView })));
-const OnboardingWizard = lazy(() => import('../features/onboarding/OnboardingWizard').then(m => ({ default: m.OnboardingWizard })));
+const ExecutionGraph = lazy(() =>
+  import('../features/graph/ExecutionGraph').then((m) => ({ default: m.ExecutionGraph }))
+);
+const ActivityTimeline = lazy(() =>
+  import('../features/timeline/ActivityTimeline').then((m) => ({ default: m.ActivityTimeline }))
+);
+const ConversationsView = lazy(() =>
+  import('../features/conversations/ConversationsView').then((m) => ({
+    default: m.ConversationsView,
+  }))
+);
+const AgentMonitorView = lazy(() =>
+  import('../features/agents/AgentMonitorView').then((m) => ({ default: m.AgentMonitorView }))
+);
+const ContextInspectorView = lazy(() =>
+  import('../features/context/ContextInspectorView').then((m) => ({
+    default: m.ContextInspectorView,
+  }))
+);
+const MemoryView = lazy(() =>
+  import('../features/memory/MemoryView').then((m) => ({ default: m.MemoryView }))
+);
+const SchedulerView = lazy(() =>
+  import('../features/scheduler/SchedulerView').then((m) => ({ default: m.SchedulerView }))
+);
+const AttentionDiagnostics = lazy(() =>
+  import('../features/attention/AttentionDiagnostics').then((m) => ({
+    default: m.AttentionDiagnostics,
+  }))
+);
+const SettingsView = lazy(() =>
+  import('../features/settings/SettingsView').then((m) => ({ default: m.SettingsView }))
+);
+const SkillsView = lazy(() =>
+  import('../features/skills/SkillsView').then((m) => ({ default: m.SkillsView }))
+);
+const VoiceView = lazy(() =>
+  import('../features/voice/VoiceView').then((m) => ({ default: m.VoiceView }))
+);
+const OnboardingWizard = lazy(() =>
+  import('../features/onboarding/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard }))
+);
 
 const ViewLoadingFallback: React.FC = () => (
-  <div className="flex h-full w-full items-center justify-center bg-[#0b0c10]">
-    <Loader2 className="w-6 h-6 text-violet-400 animate-spin" />
+  <div className="flex h-full w-full items-center justify-center bg-[var(--bg-app)]">
+    <Loader2 className="w-6 h-6 text-[var(--accent)] animate-spin" />
   </div>
 );
 
+function getConversationalStatus(status: string): string {
+  switch (status) {
+    case 'received':
+    case 'understanding':
+      return 'Understanding your request…';
+    case 'planning':
+      return 'Planning next steps…';
+    case 'executing':
+    case 'observing':
+    case 'deciding':
+    case 'verifying':
+    case 'recovering':
+      return 'Working on your task…';
+    case 'waiting_approval':
+      return 'Waiting for your approval…';
+    case 'paused':
+      return 'Paused';
+    case 'completed':
+      return 'Finished';
+    case 'failed':
+      return 'Stopped with an issue';
+    case 'cancelled':
+      return 'Cancelled';
+    default:
+      return 'Working…';
+  }
+}
+
 export const AppLayout: React.FC = () => {
   const [activeTab, setActiveTab] = useState<TabType>(() =>
-    typeof window !== 'undefined' ? resolveInitialTab(window.location.search) : 'chat'
+    typeof window !== 'undefined' ? resolveInitialTab(window.location.search) : 'assistant'
   );
-  const [splitView, setSplitView] = useState<boolean>(true);
-  const [wakeMuted, setWakeMuted] = useState(false);
+  const [settingsSection, setSettingsSection] = useState<string>('general');
+  // Default chat layout is full-width; split execution graph is an optional advanced toggle.
+  const [splitView, setSplitView] = useState<boolean>(false);
+  const [paletteOpen, setPaletteOpen] = useState<boolean>(false);
+  const [wakeStatus, setWakeStatus] = useState<{ enabled: boolean; muted: boolean }>({
+    enabled: false,
+    muted: false,
+  });
+
+  const initThemeListener = useThemeStore((s) => s.initThemeListener);
+  useEffect(() => initThemeListener(), [initThemeListener]);
 
   useEffect(() => {
-    void safeInvoke<{ muted: boolean }>('get_wake_word_status')
-      .then((s) => setWakeMuted(Boolean(s?.muted)))
+    void safeInvoke<{ enabled?: boolean; muted?: boolean }>('get_wake_word_status')
+      .then((s) =>
+        setWakeStatus({
+          enabled: Boolean(s?.enabled ?? true),
+          muted: Boolean(s?.muted ?? false),
+        })
+      )
       .catch(() => {});
+
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void safeListen<boolean>('voice:wake-mute-toggled', (ev) => {
+      setWakeStatus((prev) => ({ ...prev, muted: Boolean(ev.payload) }));
+    })
+      .then((fn) => {
+        unlisten = fn;
+        if (cancelled) fn();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
   }, []);
-  // Per-field selectors: subscribing to the whole store rerendered the
-  // entire layout (incl. the workspace) on every execution-store tick.
+
+  // Global Ctrl+K Command Palette shortcut
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k' && !e.shiftKey) {
+        e.preventDefault();
+        setPaletteOpen((v) => !v);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, []);
+
   const status = useExecutionStore((s) => s.status);
   const isExecuting = useExecutionStore((s) => s.isExecuting);
   const executionError = useExecutionStore((s) => s.error);
@@ -53,30 +169,20 @@ export const AppLayout: React.FC = () => {
   const approvalOpen = useChatStore((s) => s.approvalDialog?.isOpen ?? false);
   const { status: onboardingStatus, error: onboardingError, fetchStatus: refetchOnboarding } =
     useOnboardingStore();
+
   useEffect(() => {
-    // Whitelist nav targets: IPC/DOM payloads are cast to TabType without
-    // validation, and an unknown string silently fell through to the
-    // Settings view.
-    const TAB_NAMES: TabType[] = [
-      'chat', 'graph', 'skills', 'timeline', 'history', 'agents',
-      'context', 'memory', 'scheduler', 'settings', 'diagnostics',
-    ];
-    const isTab = (v: unknown): v is TabType =>
-      typeof v === 'string' && (TAB_NAMES as string[]).includes(v);
     const handleNavigate = (e: Event) => {
-      const customEvent = e as CustomEvent<TabType>;
-      if (isTab(customEvent.detail)) {
-        setActiveTab(customEvent.detail);
-      }
+      const customEvent = e as CustomEvent<unknown>;
+      const next = normalizeTab(customEvent.detail);
+      if (next) setActiveTab(next);
     };
     window.addEventListener('dex:navigate-tab', handleNavigate);
 
     let unlistenIpc: (() => void) | undefined;
     let cancelled = false;
     void safeListen<unknown>('dex:navigate-tab', (ev) => {
-      if (isTab(ev.payload)) {
-        setActiveTab(ev.payload);
-      }
+      const next = normalizeTab(ev.payload);
+      if (next) setActiveTab(next);
     })
       .then((fn) => {
         unlistenIpc = fn;
@@ -93,24 +199,32 @@ export const AppLayout: React.FC = () => {
     };
   }, []);
 
+  const handleNavigate = useCallback((tab: TabType, section?: string) => {
+    if (section) setSettingsSection(section);
+    setActiveTab(tab);
+  }, []);
+
+  const wakeLabel = !wakeStatus.enabled
+    ? 'Wake word off'
+    : wakeStatus.muted
+      ? 'Wake word muted'
+      : 'Wake word ready';
+
   return (
-    <div className="flex h-screen w-screen bg-[#0b0c10] text-[#c5c6c7] overflow-hidden relative">
-      {/* Onboarding Wizard Overlay (First-run) */}
+    <div className="flex h-screen w-screen bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden relative">
       {!onboardingStatus.is_completed && (
         <Suspense fallback={null}>
           <OnboardingWizard />
         </Suspense>
       )}
-      {/* Status check failed: completion state is unknown. Say so with a
-          retry instead of silently assuming "completed" (a first-run
-          user with broken IPC would otherwise never see the wizard). */}
+
       {onboardingStatus.is_completed && onboardingError && (
-        <div className="absolute top-0 left-0 right-0 z-40 flex items-center justify-center gap-3 bg-rose-600/15 border-b border-rose-500/40 px-4 py-2 text-xs text-rose-200">
+        <div className="absolute top-0 left-0 right-0 z-40 flex items-center justify-center gap-3 bg-[var(--error-soft)] border-b border-[var(--error-border)] px-4 py-2 text-xs text-[var(--error)]">
           <span>Could not check first-run setup status: {onboardingError}</span>
           <button
             type="button"
             onClick={() => void refetchOnboarding()}
-            className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 font-medium"
+            className="px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--error-border)] font-medium cursor-pointer"
           >
             Retry
           </button>
@@ -118,159 +232,172 @@ export const AppLayout: React.FC = () => {
       )}
 
       {/* Left Sidebar */}
-      <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} />
+      <Sidebar
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        onOpenSettingsSection={setSettingsSection}
+      />
 
       {/* Main Workspace */}
-      <div className="flex-1 flex flex-col h-full overflow-hidden">
-        {/* Top Header / Activity Status Bar */}
-        <header className="h-12 border-b border-[#1e2030] bg-[#11121c] px-4 flex items-center justify-between select-none shrink-0">
-          <div className="flex items-center gap-3 overflow-hidden">
-            <span className="text-xs font-semibold text-gray-200 capitalize">
-              {activeTab === 'diagnostics'
-                ? 'Attention Diagnostics'
-                : activeTab === 'timeline'
-                ? 'Activity Timeline'
-                : activeTab === 'history'
-                ? 'Execution History'
-                : activeTab === 'agents'
-                ? 'Coding Agent Observation'
-                : activeTab === 'context'
-                ? 'Context Engine & Grounding'
-                : activeTab}
-            </span>
+      <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
+        {/* Clean Top Header */}
+        <header className="h-12 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 backdrop-blur-sm px-4 flex items-center justify-between gap-3 select-none shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <h1 className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+              {getTabLabel(activeTab)}
+            </h1>
 
-            {/* Active Execution Banner */}
-            {currentGoal && (
-              <div className="flex items-center gap-2.5 px-2.5 py-1 rounded-full bg-[#181926] border border-[#2b2d42] text-[11px] max-w-md truncate">
-                {status === 'executing' || status === 'planning' ? (
-                  <Loader2 className="w-3 h-3 text-violet-400 animate-spin shrink-0" />
-                ) : status === 'completed' ? (
-                  <CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" />
-                ) : status === 'failed' ? (
-                  <AlertCircle className="w-3 h-3 text-rose-400 shrink-0" />
+            {/* Conversational Active Execution Status */}
+            {currentGoal && isExecuting && (
+              <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs max-w-md min-w-0">
+                {status === 'waiting_approval' ? (
+                  <AlertCircle className="w-3.5 h-3.5 text-[var(--warning)] shrink-0" />
                 ) : (
-                  <Sparkles className="w-3 h-3 text-violet-400 shrink-0" />
+                  <Loader2 className="w-3.5 h-3.5 text-[var(--accent)] animate-spin shrink-0" />
                 )}
-                <span className="text-gray-400 truncate">
-                  <strong className="text-gray-200">{currentGoal}</strong>
+                <span className="text-[var(--text-secondary)] truncate">
+                  {getConversationalStatus(status)}
                 </span>
-                <span className="text-[10px] text-violet-300 font-mono uppercase shrink-0">
-                  [{status}]
-                </span>
-                {/* Persistent emergency controls (all tabs): previously
-                    Pause/Stop lived only in the scrolling Chat transcript. */}
-                {isExecuting && (
-                  <span className="flex items-center gap-1 shrink-0">
-                    {status === 'paused' ? (
-                      <button
-                        onClick={() => void resumeExecution()}
-                        className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-600/25 text-emerald-300 hover:bg-emerald-600/40 text-[10px] font-semibold"
-                        title="Resume execution"
-                      >
-                        <Play className="w-3 h-3" /> Resume
-                      </button>
-                    ) : (
-                      <button
-                        onClick={() => void pauseExecution()}
-                        className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-[#23243a] text-amber-300 hover:bg-[#2e2f4a] text-[10px] font-semibold"
-                        title="Pause execution"
-                      >
-                        <Pause className="w-3 h-3" /> Pause
-                      </button>
-                    )}
+                <span className="flex items-center gap-1 shrink-0 pl-1 border-l border-[var(--border-subtle)]">
+                  {status === 'paused' ? (
                     <button
-                      onClick={() => void cancelExecution()}
-                      className="flex items-center gap-1 px-2 py-0.5 rounded-md bg-rose-600/25 text-rose-300 hover:bg-rose-600/40 text-[10px] font-semibold"
-                      title="Stop execution (Esc)"
+                      type="button"
+                      onClick={() => void resumeExecution()}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--success-soft)] text-[var(--success)] text-[11px] font-medium cursor-pointer"
+                      title="Resume task"
                     >
-                      <Square className="w-3 h-3" /> Stop
+                      <Play className="w-3 h-3" /> Resume
                     </button>
-                  </span>
-                )}
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void pauseExecution()}
+                      className="flex items-center gap-1 px-1.5 py-0.5 rounded hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] text-[11px] font-medium cursor-pointer"
+                      title="Pause task"
+                    >
+                      <Pause className="w-3 h-3" /> Pause
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => void cancelExecution()}
+                    className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-[var(--error-soft)] text-[var(--error)] text-[11px] font-medium cursor-pointer"
+                    title="Stop task (Esc)"
+                  >
+                    <Square className="w-3 h-3" /> Stop
+                  </button>
+                </span>
               </div>
+            )}
+
+            {!isExecuting && currentGoal && status === 'completed' && activeTab !== 'assistant' && (
+              <span className="hidden md:inline-flex items-center gap-1.5 text-xs text-[var(--success)] whitespace-nowrap shrink-0">
+                <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Task completed
+              </span>
             )}
           </div>
 
-          {/* Execution control failures must be visible: a refused pause,
-              resume, cancel or approval used to fail silently. */}
           {executionError && (
             <div
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-rose-600/15 border border-rose-500/40 text-[11px] text-rose-300 max-w-md truncate"
+              className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[var(--error-soft)] border border-[var(--error-border)] text-xs text-[var(--error)] max-w-xs truncate"
               title={executionError}
             >
-              <AlertCircle className="w-3 h-3 shrink-0" />
+              <AlertCircle className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{executionError}</span>
             </div>
           )}
 
-          {/* Home Controls: Approvals, History, Mute, Stop */}
-          <div className="flex items-center gap-2">
+          {/* Header Controls */}
+          <div className="flex items-center gap-1.5 shrink-0">
             {status === 'waiting_approval' && (
               <button
-                onClick={() => setActiveTab('chat')}
-                className="px-2.5 py-1 rounded-lg bg-amber-600/20 border border-amber-500/40 text-amber-300 text-[11px] font-medium"
+                type="button"
+                onClick={() => setActiveTab('assistant')}
+                className="px-2.5 py-1 rounded-[var(--radius-md)] bg-[var(--warning-soft)] border border-[var(--warning-border)] text-[var(--warning)] text-xs font-medium cursor-pointer"
               >
-                Approval Pending
+                Approval pending
               </button>
             )}
+
             <button
-              onClick={() => setActiveTab('history')}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] text-gray-300 hover:text-white bg-[#161724] border border-[#23253a]"
-              title="Execution History"
+              type="button"
+              onClick={() => setPaletteOpen(true)}
+              title="Open Command Palette (Ctrl+K)"
+              aria-label="Open Command Palette"
+              className="hidden sm:flex items-center gap-2 h-8 px-2.5 rounded-[var(--radius-md)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-xs text-[var(--text-secondary)] cursor-pointer transition-colors"
             >
-              <History className="w-3.5 h-3.5" />
-              <span>History</span>
+              <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+              <span>Search…</span>
+              <kbd className="text-[10px] font-mono text-[var(--text-muted)]">Ctrl+K</kbd>
             </button>
+
             <button
+              type="button"
               onClick={() => {
                 void safeInvoke<boolean>('toggle_wake_word_mute')
-                  .then((m) => setWakeMuted(Boolean(m)))
+                  .then((m) => setWakeStatus((prev) => ({ ...prev, muted: Boolean(m) })))
                   .catch(() => {});
               }}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] border transition-colors ${
-                wakeMuted
-                  ? 'bg-rose-600/20 border-rose-500/40 text-rose-300'
-                  : 'bg-[#161724] border-[#23253a] text-gray-300 hover:text-white'
+              title={`${wakeLabel} (Ctrl+Shift+M)`}
+              aria-label={wakeLabel}
+              className={`flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-md)] text-xs border transition-colors cursor-pointer ${
+                wakeStatus.muted || !wakeStatus.enabled
+                  ? 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                  : 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--accent)]'
               }`}
-              title="Toggle wake-word mute (Ctrl+Shift+M)"
             >
-              {wakeMuted ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-              <span>{wakeMuted ? 'Muted' : 'Listening'}</span>
+              {wakeStatus.muted || !wakeStatus.enabled ? (
+                <MicOff className="w-3.5 h-3.5" />
+              ) : (
+                <Mic className="w-3.5 h-3.5" />
+              )}
+              <span className="hidden md:inline">{wakeLabel}</span>
             </button>
+
+            {(activeTab === 'assistant' || activeTab === 'graph') && (
+              <button
+                type="button"
+                onClick={() => setSplitView((v) => !v)}
+                aria-pressed={splitView}
+                title="Toggle split Execution Graph"
+                aria-label="Toggle split Execution Graph"
+                className={`flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-md)] text-xs border transition-colors cursor-pointer ${
+                  splitView
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]'
+                    : 'bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] border-[var(--border-subtle)]'
+                }`}
+              >
+                <Columns className="w-3.5 h-3.5" />
+                <span className="hidden lg:inline">Graph</span>
+              </button>
+            )}
+
             <button
+              type="button"
               onClick={() => {
                 void safeInvoke('kill_switch_stop').catch(() => {});
               }}
-              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] bg-rose-600/25 hover:bg-rose-600/40 border border-rose-500/40 text-rose-200 font-semibold"
               title="Emergency Stop Everything (Ctrl+Shift+K)"
+              aria-label="Emergency Stop"
+              className={`flex items-center gap-1.5 h-8 px-2.5 rounded-[var(--radius-md)] text-xs font-medium border transition-colors cursor-pointer ${
+                isExecuting
+                  ? 'bg-[var(--error)] text-white border-transparent shadow-sm'
+                  : 'bg-[var(--bg-elevated)] hover:bg-[var(--error-soft)] text-[var(--text-secondary)] hover:text-[var(--error)] border-[var(--border-subtle)]'
+              }`}
             >
               <OctagonAlert className="w-3.5 h-3.5" />
-              <span>Stop</span>
+              <span className="hidden md:inline">Stop</span>
             </button>
-            {(activeTab === 'chat' || activeTab === 'graph') && (
-              <button
-                onClick={() => setSplitView(!splitView)}
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs transition-colors ${
-                  splitView
-                    ? 'bg-violet-600/20 text-violet-300 border border-violet-500/30'
-                    : 'text-gray-400 hover:text-gray-200 bg-[#161724]'
-                }`}
-                title="Toggle Split View (Chat + Graph)"
-              >
-                <Columns className="w-3.5 h-3.5" />
-                <span className="text-[11px] font-medium">Split View</span>
-              </button>
-            )}
           </div>
         </header>
 
         {/* Workspace Body */}
-        <main className="flex-1 overflow-hidden relative">
+        <main className="flex-1 overflow-hidden relative bg-[var(--bg-app)]">
           <ErrorBoundary fallbackTitle="View Rendering Error">
             <Suspense fallback={<ViewLoadingFallback />}>
-              {activeTab === 'chat' ? (
+              {activeTab === 'assistant' ? (
                 splitView ? (
-                  <div className="grid grid-cols-2 h-full w-full divide-x divide-[#1e2030]">
+                  <div className="grid grid-cols-2 h-full w-full divide-x divide-[var(--border-subtle)]">
                     <div className="h-full overflow-hidden">
                       <ChatView />
                     </div>
@@ -281,41 +408,46 @@ export const AppLayout: React.FC = () => {
                 ) : (
                   <ChatView />
                 )
-              ) : activeTab === 'graph' ? (
-                <ExecutionGraph />
-              ) : activeTab === 'skills' ? (
-                <SkillsView />
-              ) : activeTab === 'timeline' ? (
-                <ActivityTimeline />
-              ) : activeTab === 'history' ? (
-                <HistoryView />
-              ) : activeTab === 'agents' ? (
-                <AgentMonitorView />
-              ) : activeTab === 'context' ? (
-                <ContextInspectorView />
+              ) : activeTab === 'conversations' ? (
+                <ConversationsView onOpenConversation={() => setActiveTab('assistant')} />
+              ) : activeTab === 'automations' ? (
+                <SchedulerView />
               ) : activeTab === 'memory' ? (
                 <MemoryView />
-              ) : activeTab === 'scheduler' ? (
-                <SchedulerView />
+              ) : activeTab === 'voice' ? (
+                <VoiceView />
+              ) : activeTab === 'skills' ? (
+                <SkillsView />
+              ) : activeTab === 'activity' ? (
+                <ActivityTimeline />
+              ) : activeTab === 'graph' ? (
+                <ExecutionGraph />
+              ) : activeTab === 'context' ? (
+                <ContextInspectorView />
+              ) : activeTab === 'agents' ? (
+                <AgentMonitorView />
               ) : activeTab === 'diagnostics' ? (
                 <AttentionDiagnostics />
               ) : (
-                <SettingsView />
+                <SettingsView initialSection={settingsSection} />
               )}
             </Suspense>
           </ErrorBoundary>
         </main>
       </div>
 
-      {/* Approval gate at app root: previously mounted only inside ChatView,
-          so switching tabs stranded a parked execution with no visible
-          approve/reject path. Also surface a hint in the header banner. */}
       {approvalOpen && (
-        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-full bg-amber-500/20 border border-amber-400/50 text-amber-200 text-[11px] font-semibold pointer-events-none">
+        <div className="absolute top-14 left-1/2 -translate-x-1/2 z-40 px-3 py-1.5 rounded-full bg-[var(--warning-soft)] border border-[var(--warning-border)] text-[var(--warning)] text-xs font-medium pointer-events-none">
           Approval required — review the dialog (Esc rejects)
         </div>
       )}
       <ApprovalModal />
+      <CommandPalette
+        open={paletteOpen}
+        onClose={() => setPaletteOpen(false)}
+        onNavigate={handleNavigate}
+      />
+      <ToastContainer />
     </div>
   );
 };
