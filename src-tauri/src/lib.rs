@@ -664,7 +664,7 @@ pub fn run() {
                         let due = crate::scheduler::take_due_tasks_in(&db, now);
                         if !due.is_empty() {
                             let runtime = sched_handle
-                                .state::<Arc<crate::engine::ExecutionRuntime>>()
+                                .state::<crate::engine::ExecutionRuntime>()
                                 .inner()
                                 .clone();
                             for task in due {

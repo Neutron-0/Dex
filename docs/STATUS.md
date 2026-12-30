@@ -11,8 +11,9 @@
 
 - **PR #3 (`ux/assistant-first-redesign`):** Reviewed, screenshot rounds & scorecards removed, merged to `main` (`655857f`, pre-merge tag `pre-pr3-merge`). `Dialog` / `ApprovalModal` programmatic-close & unmount fix carried onto `phase0/code-audit`.
 - **Phase 0 (Code Audit):** `CODE COMPLETE, NOT TESTED LIVE` — Full trace and register written to [docs/BUGS.md](BUGS.md) (57 items, every item with severity and phase). Merged PR #4 (`a337167`, pre-merge tag `pre-phase0-merge`).
-- **Phase 1 (Setup and wiring):** `CODE COMPLETE, NOT TESTED LIVE` — Wired `download_parakeet_model`, `cancel_parakeet_download`, `get_parakeet_status`, `unload_parakeet_model`, `download_cleanup_model`, `cancel_cleanup_download`, `get_cleanup_model_status`, `list_mcp_tools`, `get_pending_approvals`, `get_action_log`, `set_dictation_history_retention`, `barge_in_stop`, `add/remove/list_dictation_replacements`, `list_audio_input_devices`, `check_hotkey_conflicts`, `detect_local_paths`. Fixed `VoiceView` snippet `cue` mismatch and `DictationHistoryEntry.final_text` rendering. Added resumable SHA-256 downloader (`downloads.rs`) with fake HTTP server tests, hardened `LlamaServerManager` with stderr tail capture and lifecycle lock + fake process tests, and isolated browser mock data into `tauriMock.dev.ts` excluded from production builds with loud `DEV MOCK MODE` banner.
-- **Next:** Phase 2 (Core assistant).
+- **Phase 1 (Setup and wiring):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #5 (`c861fa0`, pre-merge tag `pre-phase1-merge`).
+- **Phase 2 (Core assistant):** `CODE COMPLETE, NOT TESTED LIVE` — Fixed scheduler ticker `state::<ExecutionRuntime>()` panic (`BUG-001`), added SSE streaming + cancel (`stream_chat_with_callback`), strengthened JSON schema validation (`enum`, `minimum`/`maximum`, `minLength`/`maxLength`, `items`, nested `properties`), aborted leaked Telegram approval poll tasks via `AbortHandle`, made `ApprovalService` voice order FIFO with timeout = no, killed timed-out delegated CLI processes in `coding_agent.rs`, and added real-call-path fake model server tests in `llm.rs`, `agent_loop.rs`, and `approval/mod.rs`.
+- **Next:** Phase 3 (Voice and dictation).
 
 ---
 
