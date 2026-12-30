@@ -102,7 +102,15 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
         };
 
         setTimeout(() => {
-          get().processEvent({
+          const startedEv: ExecutionEvent = {
+            type: 'ExecutionStarted',
+            payload: {
+              execution_id: executionId,
+              goal,
+              timestamp_ms: Date.now() - 350,
+            },
+          };
+          const planEv: ExecutionEvent = {
             type: 'PlanCreated',
             payload: {
               execution_id: executionId,
@@ -114,8 +122,8 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
               },
               timestamp_ms: Date.now(),
             },
-          });
-          get().processEvent({
+          };
+          const completedEv: ExecutionEvent = {
             type: 'ExecutionCompleted',
             payload: {
               execution_id: executionId,
@@ -123,7 +131,16 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
               total_duration_ms: 320,
               timestamp_ms: Date.now(),
             },
-          });
+          };
+          get().processEvent(startedEv);
+          get().processEvent(planEv);
+          get().processEvent(completedEv);
+          useChatStore.getState().processEvent(startedEv);
+          useChatStore.getState().processEvent(planEv);
+          useChatStore.getState().processEvent(completedEv);
+          useGraphStore.getState().processEvent(startedEv);
+          useGraphStore.getState().processEvent(planEv);
+          useGraphStore.getState().processEvent(completedEv);
         }, 400);
       }
 

@@ -173,6 +173,34 @@ impl Database {
             [],
         ).map_err(|e| format!("Failed to create memories table: {e}"))?;
 
+        // 4. Conversations & Messages tables
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS conversations (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                pinned INTEGER NOT NULL DEFAULT 0,
+                archived INTEGER NOT NULL DEFAULT 0,
+                created_at_ms INTEGER NOT NULL,
+                updated_at_ms INTEGER NOT NULL
+            );",
+            [],
+        ).map_err(|e| format!("Failed to create conversations table: {e}"))?;
+
+        conn.execute(
+            "CREATE TABLE IF NOT EXISTS conversation_messages (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                role TEXT NOT NULL,
+                content TEXT NOT NULL,
+                timestamp_ms INTEGER NOT NULL,
+                execution_id TEXT,
+                status TEXT,
+                steps_json TEXT,
+                FOREIGN KEY (conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+            );",
+            [],
+        ).map_err(|e| format!("Failed to create conversation_messages table: {e}"))?;
+
         // Long-run health: indexes for the time-ordered reads the UI performs,
         // and a retention cap so execution history cannot grow without bound
         // for years-long installs (old rows carry no user value).
@@ -181,6 +209,10 @@ impl Database {
                  ON execution_history(created_at_ms DESC);
              CREATE INDEX IF NOT EXISTS idx_memories_created
                  ON memories(created_at_ms DESC);
+             CREATE INDEX IF NOT EXISTS idx_conversations_updated
+                 ON conversations(pinned DESC, updated_at_ms DESC);
+             CREATE INDEX IF NOT EXISTS idx_conv_messages_conv
+                 ON conversation_messages(conversation_id, timestamp_ms ASC);
              DELETE FROM execution_history
               WHERE id NOT IN (
                   SELECT id FROM execution_history
@@ -467,7 +499,9 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute_batch(
             "DELETE FROM execution_history;
-             DELETE FROM memories;",
+             DELETE FROM memories;
+             DELETE FROM conversation_messages;
+             DELETE FROM conversations;",
         )
         .map_err(|e| e.to_string())?;
         if include_settings {
@@ -487,6 +521,267 @@ impl Database {
         let _ = conn.execute_batch("PRAGMA wal_checkpoint(TRUNCATE); VACUUM;");
         Ok(())
     }
+
+    // ==========================================
+    // CONVERSATION PERSISTENCE METHODS
+    // ==========================================
+
+    pub fn list_conversations(&self, include_archived: bool) -> Result<Vec<ConversationRecord>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let sql = if include_archived {
+            "SELECT c.id, c.title, c.pinned, c.archived, c.created_at_ms, c.updated_at_ms,
+                    (SELECT COUNT(*) FROM conversation_messages m WHERE m.conversation_id = c.id),
+                    (SELECT m.content FROM conversation_messages m WHERE m.conversation_id = c.id ORDER BY m.timestamp_ms DESC LIMIT 1)
+             FROM conversations c
+             ORDER BY c.pinned DESC, c.updated_at_ms DESC
+             LIMIT 200"
+        } else {
+            "SELECT c.id, c.title, c.pinned, c.archived, c.created_at_ms, c.updated_at_ms,
+                    (SELECT COUNT(*) FROM conversation_messages m WHERE m.conversation_id = c.id),
+                    (SELECT m.content FROM conversation_messages m WHERE m.conversation_id = c.id ORDER BY m.timestamp_ms DESC LIMIT 1)
+             FROM conversations c
+             WHERE c.archived = 0
+             ORDER BY c.pinned DESC, c.updated_at_ms DESC
+             LIMIT 200"
+        };
+        let mut stmt = conn.prepare(sql).map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let preview: Option<String> = row.get(7)?;
+                let trimmed_preview = preview.map(|p| {
+                    let s = p.trim();
+                    if s.chars().count() > 100 {
+                        format!("{}…", s.chars().take(100).collect::<String>())
+                    } else {
+                        s.to_string()
+                    }
+                });
+                Ok(ConversationRecord {
+                    id: row.get(0)?,
+                    title: row.get(1)?,
+                    pinned: row.get::<_, i64>(2)? != 0,
+                    archived: row.get::<_, i64>(3)? != 0,
+                    created_at_ms: row.get(4)?,
+                    updated_at_ms: row.get(5)?,
+                    message_count: row.get::<_, i64>(6)? as usize,
+                    preview: trimmed_preview,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| e.to_string())?);
+        }
+        Ok(out)
+    }
+
+    pub fn create_conversation(
+        &self,
+        id: &str,
+        title: &str,
+        now_ms: i64,
+    ) -> Result<ConversationRecord, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let clean_title = if title.trim().is_empty() {
+            "New conversation".to_string()
+        } else {
+            title.trim().chars().take(120).collect()
+        };
+        conn.execute(
+            "INSERT INTO conversations (id, title, pinned, archived, created_at_ms, updated_at_ms)
+             VALUES (?1, ?2, 0, 0, ?3, ?3)",
+            params![id, clean_title, now_ms],
+        )
+        .map_err(|e| format!("Failed to create conversation: {e}"))?;
+        Ok(ConversationRecord {
+            id: id.to_string(),
+            title: clean_title,
+            pinned: false,
+            archived: false,
+            created_at_ms: now_ms,
+            updated_at_ms: now_ms,
+            message_count: 0,
+            preview: None,
+        })
+    }
+
+    pub fn get_conversation(&self, id: &str) -> Result<Option<ConversationWithMessages>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let conv = conn
+            .query_row(
+                "SELECT id, title, pinned, archived, created_at_ms, updated_at_ms
+                 FROM conversations WHERE id = ?1",
+                params![id],
+                |row| {
+                    Ok(ConversationRecord {
+                        id: row.get(0)?,
+                        title: row.get(1)?,
+                        pinned: row.get::<_, i64>(2)? != 0,
+                        archived: row.get::<_, i64>(3)? != 0,
+                        created_at_ms: row.get(4)?,
+                        updated_at_ms: row.get(5)?,
+                        message_count: 0,
+                        preview: None,
+                    })
+                },
+            )
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        let Some(mut conversation) = conv else {
+            return Ok(None);
+        };
+
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, conversation_id, role, content, timestamp_ms, execution_id, status, steps_json
+                 FROM conversation_messages
+                 WHERE conversation_id = ?1
+                 ORDER BY timestamp_ms ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map(params![id], |row| {
+                Ok(ConversationMessageRecord {
+                    id: row.get(0)?,
+                    conversation_id: row.get(1)?,
+                    role: row.get(2)?,
+                    content: row.get(3)?,
+                    timestamp_ms: row.get(4)?,
+                    execution_id: row.get(5)?,
+                    status: row.get(6)?,
+                    steps_json: row.get(7)?,
+                })
+            })
+            .map_err(|e| e.to_string())?;
+
+        let mut messages = Vec::new();
+        for r in rows {
+            messages.push(r.map_err(|e| e.to_string())?);
+        }
+        conversation.message_count = messages.len();
+        conversation.preview = messages.last().map(|m| m.content.chars().take(100).collect());
+
+        Ok(Some(ConversationWithMessages {
+            conversation,
+            messages,
+        }))
+    }
+
+    pub fn rename_conversation(&self, id: &str, title: &str, now_ms: i64) -> Result<(), String> {
+        let clean = title.trim();
+        if clean.is_empty() {
+            return Err("Conversation title cannot be empty".to_string());
+        }
+        let truncated: String = clean.chars().take(120).collect();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let changed = conn
+            .execute(
+                "UPDATE conversations SET title = ?1, updated_at_ms = ?2 WHERE id = ?3",
+                params![truncated, now_ms, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err(format!("Conversation '{id}' not found"));
+        }
+        Ok(())
+    }
+
+    pub fn set_conversation_pinned(&self, id: &str, pinned: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let changed = conn
+            .execute(
+                "UPDATE conversations SET pinned = ?1 WHERE id = ?2",
+                params![if pinned { 1 } else { 0 }, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err(format!("Conversation '{id}' not found"));
+        }
+        Ok(())
+    }
+
+    pub fn set_conversation_archived(&self, id: &str, archived: bool) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let changed = conn
+            .execute(
+                "UPDATE conversations SET archived = ?1 WHERE id = ?2",
+                params![if archived { 1 } else { 0 }, id],
+            )
+            .map_err(|e| e.to_string())?;
+        if changed == 0 {
+            return Err(format!("Conversation '{id}' not found"));
+        }
+        Ok(())
+    }
+
+    pub fn delete_conversation(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM conversations WHERE id = ?1", params![id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn upsert_conversation_message(&self, msg: &ConversationMessageRecord) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO conversation_messages
+                (id, conversation_id, role, content, timestamp_ms, execution_id, status, steps_json)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+             ON CONFLICT(id) DO UPDATE SET
+                content = excluded.content,
+                status = excluded.status,
+                steps_json = excluded.steps_json,
+                execution_id = excluded.execution_id",
+            params![
+                msg.id,
+                msg.conversation_id,
+                msg.role,
+                msg.content,
+                msg.timestamp_ms,
+                msg.execution_id,
+                msg.status,
+                msg.steps_json,
+            ],
+        )
+        .map_err(|e| format!("Failed to save conversation message: {e}"))?;
+        conn.execute(
+            "UPDATE conversations SET updated_at_ms = MAX(updated_at_ms, ?1) WHERE id = ?2",
+            params![msg.timestamp_ms, msg.conversation_id],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ConversationRecord {
+    pub id: String,
+    pub title: String,
+    pub pinned: bool,
+    pub archived: bool,
+    pub created_at_ms: i64,
+    pub updated_at_ms: i64,
+    pub message_count: usize,
+    pub preview: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ConversationMessageRecord {
+    pub id: String,
+    pub conversation_id: String,
+    pub role: String,
+    pub content: String,
+    pub timestamp_ms: i64,
+    pub execution_id: Option<String>,
+    pub status: Option<String>,
+    pub steps_json: Option<String>,
+}
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ConversationWithMessages {
+    pub conversation: ConversationRecord,
+    pub messages: Vec<ConversationMessageRecord>,
 }
 
 /// Serializable export bundle returned by `Database::export_snapshot`.
@@ -612,5 +907,49 @@ mod tests {
         assert!(db.get_execution_record("exec_roundtrip").is_some());
 
         let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn conversation_crud_and_messages_round_trip() {
+        let db = Database::open_in_memory().unwrap();
+        let conv = db.create_conversation("conv_1", "Morning check-in", 1000).unwrap();
+        assert_eq!(conv.title, "Morning check-in");
+        assert!(!conv.pinned);
+        assert!(!conv.archived);
+
+        db.upsert_conversation_message(&ConversationMessageRecord {
+            id: "msg_1".to_string(),
+            conversation_id: "conv_1".to_string(),
+            role: "user".to_string(),
+            content: "Hello Dex".to_string(),
+            timestamp_ms: 1001,
+            execution_id: None,
+            status: None,
+            steps_json: None,
+        })
+        .unwrap();
+
+        db.rename_conversation("conv_1", "Updated title", 1005).unwrap();
+        db.set_conversation_pinned("conv_1", true).unwrap();
+
+        let listed = db.list_conversations(false).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].title, "Updated title");
+        assert!(listed[0].pinned);
+        assert_eq!(listed[0].message_count, 1);
+
+        let loaded = db.get_conversation("conv_1").unwrap().unwrap();
+        assert_eq!(loaded.messages.len(), 1);
+        assert_eq!(loaded.messages[0].content, "Hello Dex");
+
+        db.set_conversation_archived("conv_1", true).unwrap();
+        assert!(db.list_conversations(false).unwrap().is_empty());
+        assert_eq!(db.list_conversations(true).unwrap().len(), 1);
+
+        db.set_conversation_archived("conv_1", false).unwrap();
+        assert_eq!(db.list_conversations(false).unwrap().len(), 1);
+
+        db.delete_conversation("conv_1").unwrap();
+        assert!(db.get_conversation("conv_1").unwrap().is_none());
     }
 }

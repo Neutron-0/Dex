@@ -5,6 +5,7 @@ pub mod agents;
 pub mod attention;
 pub mod bridge_tokens;
 pub mod context;
+pub mod conversations;
 pub mod execution;
 pub mod memory_ipc;
 pub mod onboarding;
