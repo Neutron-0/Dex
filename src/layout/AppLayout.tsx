@@ -12,7 +12,7 @@ import { useChatStore } from '../stores/chatStore';
 import { useOnboardingStore } from '../stores/onboardingStore';
 import { useThemeStore } from '../stores/themeStore';
 import { ApprovalModal } from '../features/chat/ApprovalModal';
-import { safeListen, safeInvoke } from '../services/tauriBridge';
+import { isDevMockMode, safeListen, safeInvoke } from '../services/tauriBridge';
 import {
   AlertCircle,
   CheckCircle2,
@@ -180,8 +180,50 @@ export const AppLayout: React.FC = () => {
   const cancelExecution = useExecutionStore((s) => s.cancelExecution);
   const currentGoal = useExecutionStore((s) => s.currentExecution?.goal);
   const approvalOpen = useChatStore((s) => s.approvalDialog?.isOpen ?? false);
+  const setApprovalDialog = useChatStore((s) => s.setApprovalDialog);
   const { status: onboardingStatus, error: onboardingError, fetchStatus: refetchOnboarding } =
     useOnboardingStore();
+  const [pendingApprovalsCount, setPendingApprovalsCount] = useState(0);
+
+  // Sync any pending approvals from voice/Telegram/background runs on load.
+  useEffect(() => {
+    let cancelled = false;
+    const syncPending = () => {
+      void safeInvoke<
+        Array<{
+          request_id: string;
+          execution_id: string;
+          step_id: string;
+          tool_name: string;
+          target: string;
+          action_summary: string;
+        }>
+      >('get_pending_approvals')
+        .then((list) => {
+          if (cancelled) return;
+          const items = Array.isArray(list) ? list : [];
+          setPendingApprovalsCount(items.length);
+          if (items.length > 0 && !useChatStore.getState().approvalDialog?.isOpen) {
+            const first = items[0];
+            setApprovalDialog({
+              isOpen: true,
+              executionId: first.execution_id,
+              stepId: first.step_id,
+              toolName: first.tool_name,
+              description: first.action_summary || `Approve ${first.tool_name} on ${first.target}`,
+              argsJson: JSON.stringify({ target: first.target, request_id: first.request_id }, null, 2),
+            });
+          }
+        })
+        .catch(() => {});
+    };
+    syncPending();
+    const timer = window.setInterval(syncPending, 5000);
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [setApprovalDialog]);
 
   useEffect(() => {
     const handleNavigate = (e: Event) => {
@@ -253,6 +295,14 @@ export const AppLayout: React.FC = () => {
 
       {/* Main Workspace */}
       <div className="flex-1 flex flex-col h-full min-w-0 overflow-hidden">
+        {isDevMockMode() && (
+          <div
+            role="alert"
+            className="bg-[var(--warning-soft)] border-b border-[var(--warning-border)] text-[var(--warning)] px-4 py-1.5 text-xs font-semibold text-center shrink-0"
+          >
+            DEV MOCK MODE — Not connected to Dex desktop backend. All displayed data is simulated and excluded from production builds.
+          </div>
+        )}
         {/* Clean Top Header */}
         <header className="h-12 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)]/80 backdrop-blur-sm px-4 flex items-center justify-between gap-3 select-none shrink-0">
           <div className="flex items-center gap-3 min-w-0">
@@ -322,13 +372,13 @@ export const AppLayout: React.FC = () => {
 
           {/* Header Controls */}
           <div className="flex items-center gap-1.5 shrink-0">
-            {status === 'waiting_approval' && (
+            {(status === 'waiting_approval' || pendingApprovalsCount > 0) && (
               <button
                 type="button"
                 onClick={() => setActiveTab('assistant')}
                 className="px-2.5 py-1 rounded-[var(--radius-md)] bg-[var(--warning-soft)] border border-[var(--warning-border)] text-[var(--warning)] text-xs font-medium cursor-pointer"
               >
-                Approval pending
+                Approval pending{pendingApprovalsCount > 1 ? ` (${pendingApprovalsCount})` : ''}
               </button>
             )}
 

@@ -9,6 +9,7 @@ pub mod collaboration;
 pub mod commands;
 pub mod computer_use;
 pub mod context;
+pub mod downloads;
 pub mod engine;
 pub mod llama_server;
 pub mod logging;
@@ -99,8 +100,19 @@ pub fn run() {
     // External Agent Monitor Subsystem
     let agent_monitor = Arc::new(Mutex::new(AgentMonitor::new(activity_bus.clone())));
 
-        // 1. Offline Vosk engine (local-only, no cloud ASR)
-        let model_dir = PathBuf::from("models/vosk-model-small-en-us-0.15");
+        // 1. Offline Vosk engine (resolve across repo-relative, %APPDATA%, and %LOCALAPPDATA%)
+        let model_dir = [
+            PathBuf::from("models/vosk-model-small-en-us-0.15"),
+            dirs::data_dir()
+                .map(|d| d.join("Dex").join("models").join("vosk-model-small-en-us-0.15"))
+                .unwrap_or_default(),
+            dirs::data_local_dir()
+                .map(|d| d.join("Dex").join("models").join("vosk-model-small-en-us-0.15"))
+                .unwrap_or_default(),
+        ]
+        .into_iter()
+        .find(|p| p.exists() && p.join("am").exists())
+        .unwrap_or_else(|| PathBuf::from("models/vosk-model-small-en-us-0.15"));
         let asr_engine = Arc::new(VoskEngine::new(model_dir));
     let (mut voice_pipeline, mut voice_rx) = VoicePipeline::new(asr_engine, -45.0, 600);
     // Restore saved dictation formatting preferences (language profile).
@@ -894,6 +906,7 @@ pub fn run() {
             commands::settings::stop_llama_server,
             commands::settings::restart_llama_server,
             commands::settings::list_mcp_tools,
+            commands::settings::check_hotkey_conflicts,
             commands::system::get_system_stats,
             commands::system::list_desktop_windows,
             commands::system::show_main_window,
@@ -920,9 +933,11 @@ pub fn run() {
             commands::voice::barge_in_stop,
             commands::voice::get_parakeet_status,
             commands::voice::download_parakeet_model,
+            commands::voice::cancel_parakeet_download,
             commands::voice::unload_parakeet_model,
             commands::voice::get_cleanup_model_status,
             commands::voice::download_cleanup_model,
+            commands::voice::cancel_cleanup_download,
             commands::voice::paste_last_dictation,
             commands::voice::search_dictation_history,
             commands::voice::clear_dictation_history,
@@ -930,6 +945,10 @@ pub fn run() {
             commands::voice::list_dictation_snippets,
             commands::voice::add_dictation_snippet,
             commands::voice::remove_dictation_snippet,
+            commands::voice::list_dictation_replacements,
+            commands::voice::add_dictation_replacement,
+            commands::voice::remove_dictation_replacement,
+            commands::voice::list_audio_input_devices,
             commands::activity::get_timeline_snapshot,
             commands::activity::clear_timeline,
             commands::attention::get_attention_diagnostics,
@@ -948,6 +967,7 @@ pub fn run() {
             commands::onboarding::run_preflight,
             commands::onboarding::get_log_directory,
             commands::onboarding::open_log_directory,
+            commands::onboarding::detect_local_paths,
             commands::context::get_context_snapshot,
             commands::context::invalidate_context,
             commands::personalization::get_personalization_profile,

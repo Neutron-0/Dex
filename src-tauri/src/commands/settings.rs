@@ -80,3 +80,83 @@ pub async fn list_mcp_tools() -> Result<Vec<crate::mcp::McpToolSpec>, String> {
         .await
         .map_err(|e| format!("MCP discovery panicked: {e}"))
 }
+
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct HotkeyConflict {
+    pub hotkey: String,
+    pub actions: Vec<String>,
+    pub severity: String, // "error" | "warning"
+    pub message: String,
+}
+
+pub fn detect_hotkey_conflicts(settings: &AppSettings) -> Vec<HotkeyConflict> {
+    use std::collections::HashMap;
+    let mut map: HashMap<String, Vec<String>> = HashMap::new();
+    let entries = [
+        ("Dashboard toggle", settings.hotkey.trim()),
+        ("Dictation", settings.voice_hotkey.trim()),
+        ("Wake-word mute", settings.wake_word_mute_hotkey.trim()),
+        ("Paste last dictation", settings.paste_last_hotkey.trim()),
+        ("Command mode", settings.command_mode_hotkey.trim()),
+        ("Emergency stop (reserved)", "Ctrl+Shift+K"),
+    ];
+    for (label, raw) in entries {
+        if raw.is_empty() {
+            continue;
+        }
+        let norm = raw
+            .split('+')
+            .map(|p| p.trim().to_ascii_lowercase())
+            .collect::<Vec<_>>()
+            .join("+");
+        map.entry(norm).or_default().push(label.to_string());
+    }
+    let mut conflicts = Vec::new();
+    for (norm, actions) in map {
+        if actions.len() > 1 {
+            let severity = if actions.iter().any(|a| a.contains("reserved")) {
+                "error"
+            } else {
+                "warning"
+            };
+            conflicts.push(HotkeyConflict {
+                hotkey: norm.clone(),
+                actions: actions.clone(),
+                severity: severity.to_string(),
+                message: format!(
+                    "Shortcut '{}' is assigned to multiple actions: {}",
+                    norm,
+                    actions.join(", ")
+                ),
+            });
+        }
+    }
+    conflicts.sort_by(|a, b| a.hotkey.cmp(&b.hotkey));
+    conflicts
+}
+
+#[tauri::command]
+pub fn check_hotkey_conflicts(settings: Option<AppSettings>) -> Result<Vec<HotkeyConflict>, String> {
+    let s = settings.unwrap_or_else(load_settings);
+    Ok(detect_hotkey_conflicts(&s))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hotkey_conflict_detector_catches_duplicates_and_reserved() {
+        let mut s = AppSettings::default();
+        assert!(detect_hotkey_conflicts(&s).is_empty());
+
+        s.paste_last_hotkey = s.voice_hotkey.clone();
+        let conflicts = detect_hotkey_conflicts(&s);
+        assert_eq!(conflicts.len(), 1);
+        assert_eq!(conflicts[0].severity, "warning");
+
+        s.command_mode_hotkey = "ctrl+shift+k".to_string();
+        let conflicts2 = detect_hotkey_conflicts(&s);
+        assert!(conflicts2.iter().any(|c| c.severity == "error"));
+    }
+}

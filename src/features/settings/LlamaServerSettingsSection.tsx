@@ -31,8 +31,8 @@ export const LlamaServerSettingsSection: React.FC<LlamaServerSettingsSectionProp
     try {
       const s = await safeInvoke<LlamaServerStatus>('llama_server_status');
       setStatus(s);
-    } catch {
-      // Ignore in preview
+    } catch (e) {
+      setTestResult({ ok: false, msg: `Could not read llama-server status: ${String(e)}` });
     }
   };
 
@@ -103,7 +103,7 @@ export const LlamaServerSettingsSection: React.FC<LlamaServerSettingsSectionProp
             value={settings.llama_binary_path}
             onChange={(e) => setSettings({ ...settings, llama_binary_path: e.target.value })}
             placeholder="llama-server"
-            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+            className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
           />
         </label>
 
@@ -114,7 +114,7 @@ export const LlamaServerSettingsSection: React.FC<LlamaServerSettingsSectionProp
             value={settings.model}
             onChange={(e) => setSettings({ ...settings, model: e.target.value })}
             placeholder="Holo3.1-4B"
-            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+            className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
           />
         </label>
 
@@ -125,7 +125,7 @@ export const LlamaServerSettingsSection: React.FC<LlamaServerSettingsSectionProp
             value={settings.llama_model_path}
             onChange={(e) => setSettings({ ...settings, llama_model_path: e.target.value })}
             placeholder="C:\Models\Holo3.1-4B-Q8_0.gguf"
-            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-[var(--text-primary)] font-mono text-[11px] focus:outline-none focus:border-[var(--accent)]"
+            className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[11px] focus:outline-none focus:border-[var(--accent)]"
           />
         </label>
 
@@ -136,7 +136,7 @@ export const LlamaServerSettingsSection: React.FC<LlamaServerSettingsSectionProp
             value={settings.llama_mmproj_path}
             onChange={(e) => setSettings({ ...settings, llama_mmproj_path: e.target.value })}
             placeholder="C:\Models\mmproj-Holo3.1-4B-F16.gguf"
-            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-[var(--text-primary)] font-mono text-[11px] focus:outline-none focus:border-[var(--accent)]"
+            className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] font-mono text-[11px] focus:outline-none focus:border-[var(--accent)]"
           />
         </label>
 
@@ -150,7 +150,7 @@ export const LlamaServerSettingsSection: React.FC<LlamaServerSettingsSectionProp
             onChange={(e) =>
               setSettings({ ...settings, llama_port: Number(e.target.value) || 8080 })
             }
-            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+            className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
           />
         </label>
 
@@ -165,7 +165,7 @@ export const LlamaServerSettingsSection: React.FC<LlamaServerSettingsSectionProp
             onChange={(e) =>
               setSettings({ ...settings, llama_ctx_size: Number(e.target.value) || 8192 })
             }
-            className="w-full px-3 py-2 rounded-xl bg-[#161724] border border-[#23253a] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
+            className="w-full px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] focus:outline-none focus:border-[var(--accent)]"
           />
         </label>
       </div>
@@ -207,6 +207,11 @@ export const LlamaServerSettingsSection: React.FC<LlamaServerSettingsSectionProp
           <span className="text-[11px] font-mono text-[var(--text-secondary)]">
             {status.healthy ? `● healthy (PID ${status.pid ?? 'ext'})` : status.running ? '◐ starting' : '○ stopped'}
           </span>
+        )}
+        {status?.last_error && !testResult && (
+          <div className="w-full text-xs text-[var(--error)] bg-[var(--error-soft)] border border-[var(--error-border)] rounded-[var(--radius-sm)] px-3 py-2">
+            Last server error: {status.last_error}
+          </div>
         )}
         {testResult && (
           <span

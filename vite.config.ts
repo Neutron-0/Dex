@@ -7,8 +7,11 @@ import path from 'path';
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vitejs.dev/config/
-export default defineConfig(async () => ({
+export default defineConfig(async ({ command }) => ({
   plugins: [react(), tailwindcss()],
+  define: {
+    __DEX_DEV_MOCKS__: JSON.stringify(command === 'serve'),
+  },
   resolve: {
     alias: {
       '@': path.resolve(__dirname, './src'),

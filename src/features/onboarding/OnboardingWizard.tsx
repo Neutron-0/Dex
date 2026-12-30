@@ -2,7 +2,14 @@ import React, { useState, useEffect, useRef } from 'react';
 import { useOnboardingStore } from '../../stores/onboardingStore';
 import { usePrivacyStore } from '../../stores/privacyStore';
 import { tauriService } from '../../services/tauri';
-import { safeInvoke } from '../../services/tauriBridge';
+import { safeInvoke, safeListen } from '../../services/tauriBridge';
+import type { DetectedLocalPaths } from '../../types/settings';
+import type {
+  AudioInputDeviceInfo,
+  CleanupModelStatus,
+  DownloadProgress,
+  ParakeetModelStatus,
+} from '../../types/voice';
 import {
   ShieldCheck,
   Mic,
@@ -42,6 +49,13 @@ export const OnboardingWizard: React.FC = () => {
   const [testResult, setTestResult] = useState<{ success: boolean; message: string } | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
   const [preflight, setPreflight] = useState<PreflightReport | null>(null);
+  const [detectedPaths, setDetectedPaths] = useState<DetectedLocalPaths | null>(null);
+  const [audioDevices, setAudioDevices] = useState<AudioInputDeviceInfo[]>([]);
+  const [parakeetStatus, setParakeetStatus] = useState<ParakeetModelStatus | null>(null);
+  const [cleanupStatus, setCleanupStatus] = useState<CleanupModelStatus | null>(null);
+  const [dlProgress, setDlProgress] = useState<Record<string, DownloadProgress>>({});
+  const [dlBusy, setDlBusy] = useState<'parakeet' | 'cleanup' | null>(null);
+  const [dlError, setDlError] = useState<string | null>(null);
   const dirtyRef = useRef({ modelPath: false, mmprojPath: false });
   const testSeqRef = useRef(0);
   const invalidateTest = () => {
@@ -82,7 +96,64 @@ export const OnboardingWizard: React.FC = () => {
       .catch((err: unknown) => {
         console.warn('Failed to load settings for the wizard:', err);
       });
+    void safeInvoke<DetectedLocalPaths>('detect_local_paths')
+      .then((paths) => {
+        setDetectedPaths(paths);
+        if (paths.llama_model_path && !dirtyRef.current.modelPath) {
+          setModelPath((prev) => prev || paths.llama_model_path || '');
+        }
+        if (paths.llama_mmproj_path && !dirtyRef.current.mmprojPath) {
+          setMmprojPath((prev) => prev || paths.llama_mmproj_path || '');
+        }
+      })
+      .catch(() => {});
+    void safeInvoke<AudioInputDeviceInfo[]>('list_audio_input_devices')
+      .then((list) => setAudioDevices(Array.isArray(list) ? list : []))
+      .catch(() => {});
+    void safeInvoke<ParakeetModelStatus>('get_parakeet_status')
+      .then((s) => setParakeetStatus(s))
+      .catch(() => {});
+    void safeInvoke<CleanupModelStatus>('get_cleanup_model_status')
+      .then((s) => setCleanupStatus(s))
+      .catch(() => {});
+
+    let unlisten: (() => void) | undefined;
+    let cancelled = false;
+    void safeListen<DownloadProgress>('download:progress', (ev) => {
+      setDlProgress((prev) => ({ ...prev, [ev.payload.id]: ev.payload }));
+    })
+      .then((fn) => {
+        unlisten = fn;
+        if (cancelled) fn();
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+      if (unlisten) unlisten();
+    };
   }, [fetchReport, setSelectedProvider]);
+
+  const handleWizardDownload = async (kind: 'parakeet' | 'cleanup') => {
+    setDlBusy(kind);
+    setDlError(null);
+    try {
+      if (kind === 'parakeet') {
+        const s = await safeInvoke<ParakeetModelStatus>('download_parakeet_model', {
+          confirmed: true,
+        });
+        setParakeetStatus(s);
+      } else {
+        const s = await safeInvoke<CleanupModelStatus>('download_cleanup_model', {
+          confirmed: true,
+        });
+        setCleanupStatus(s);
+      }
+    } catch (e) {
+      setDlError(String(e));
+    } finally {
+      setDlBusy(null);
+    }
+  };
 
   const handleSelectProvider = (provId: string) => {
     setSelectedProvider(provId);
@@ -169,9 +240,9 @@ export const OnboardingWizard: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/90 backdrop-blur-md select-none">
-      <div className="w-full max-w-xl bg-[var(--bg-surface)] border border-[#23263b] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header with Step Indicator */}
-        <div className="px-8 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[#151624]">
+        <div className="px-8 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-sidebar)]">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-xl bg-violet-600/15 border border-[var(--accent)]/30 flex items-center justify-center text-[var(--accent)]">
               <Sparkles className="w-4 h-4" />
@@ -466,9 +537,100 @@ export const OnboardingWizard: React.FC = () => {
                   <div className="flex items-center justify-between">
                     <span className="text-[var(--text-secondary)]">Default Input Device:</span>
                     <span className="font-semibold text-[var(--text-primary)]">
-                      {report?.audio_device_name || 'System Default Microphone'}
+                      {report?.audio_device_name ||
+                        audioDevices.find((d) => d.is_default)?.name ||
+                        'System Default Microphone'}
                     </span>
                   </div>
+                  {audioDevices.length > 0 && (
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      Detected microphones: {audioDevices.map((d) => d.name).join(', ')}
+                    </div>
+                  )}
+                  {detectedPaths?.models_root_dir && (
+                    <div className="text-[11px] text-[var(--text-muted)] font-mono break-all">
+                      Models folder: {detectedPaths.models_root_dir}
+                    </div>
+                  )}
+                </div>
+
+                {/* Optional one-click local speech & cleanup model downloads */}
+                <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3 text-xs">
+                  <div className="font-semibold text-[var(--text-primary)]">
+                    Local Speech Models (optional download, SHA-256 verified)
+                  </div>
+                  {dlError && (
+                    <div className="text-[11px] text-[var(--error)] bg-[var(--error-soft)] border border-[var(--error-border)] rounded-lg px-2.5 py-1.5">
+                      {dlError}
+                    </div>
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-[var(--text-primary)]">
+                        Parakeet Unified EN ({parakeetStatus?.size_mb ?? 697} MB)
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        {parakeetStatus?.installed
+                          ? 'Installed and ready'
+                          : dlBusy === 'parakeet'
+                            ? `${Object.values(dlProgress).find((p) => p.id.startsWith('parakeet:'))?.phase ?? 'downloading'}…`
+                            : 'Not installed (CC-BY-4.0)'}
+                      </div>
+                    </div>
+                    {dlBusy === 'parakeet' ? (
+                      <button
+                        type="button"
+                        onClick={() => void safeInvoke('cancel_parakeet_download')}
+                        className="px-3 py-1 rounded-lg bg-[var(--error-soft)] border border-[var(--error-border)] text-[var(--error)] text-[11px] font-medium cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    ) : !parakeetStatus?.installed ? (
+                      <button
+                        type="button"
+                        disabled={dlBusy !== null}
+                        onClick={() => void handleWizardDownload('parakeet')}
+                        className="px-3 py-1 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-medium disabled:opacity-50 cursor-pointer"
+                      >
+                        Download
+                      </button>
+                    ) : null}
+                  </div>
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-medium text-[var(--text-primary)]">
+                        CleanupTaggerV3.1 ({cleanupStatus?.size_mb ?? 25} MB)
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)]">
+                        {cleanupStatus?.installed
+                          ? 'Installed and ready'
+                          : dlBusy === 'cleanup'
+                            ? `${dlProgress['cleanup:v3']?.phase ?? 'downloading'}…`
+                            : 'Not installed (Apache-2.0)'}
+                      </div>
+                    </div>
+                    {dlBusy === 'cleanup' ? (
+                      <button
+                        type="button"
+                        onClick={() => void safeInvoke('cancel_cleanup_download')}
+                        className="px-3 py-1 rounded-lg bg-[var(--error-soft)] border border-[var(--error-border)] text-[var(--error)] text-[11px] font-medium cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    ) : !cleanupStatus?.installed ? (
+                      <button
+                        type="button"
+                        disabled={dlBusy !== null}
+                        onClick={() => void handleWizardDownload('cleanup')}
+                        className="px-3 py-1 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-medium disabled:opacity-50 cursor-pointer"
+                      >
+                        Download
+                      </button>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="text-[var(--text-secondary)]">Smart Dictation Ready:</span>
                     <span
@@ -600,7 +762,7 @@ export const OnboardingWizard: React.FC = () => {
             {saveError}
           </div>
         )}
-        <div className="px-8 py-4 border-t border-[var(--border-subtle)] flex items-center justify-between bg-[#151624]">
+        <div className="px-8 py-4 border-t border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-sidebar)]">
           {currentStep > 1 ? (
             <button
               onClick={() => setStep(currentStep - 1)}

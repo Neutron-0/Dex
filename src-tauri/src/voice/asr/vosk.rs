@@ -51,7 +51,7 @@ impl VoskEngine {
                 self.model_path.display()
             );
             return Err(format!(
-                "Vosk model not found at {}. Please download it from Local Models tab.",
+                "Vosk model not found at {}. Run the Setup Wizard or check Voice & Dictation settings.",
                 self.model_path.display()
             ));
         }

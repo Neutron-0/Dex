@@ -8,7 +8,7 @@ use super::{AsrCapabilities, AsrEngine, AsrOptions, Transcript};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fs::{self, File};
-use std::io::{Read, Write};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -383,69 +383,50 @@ impl AsrEngine for ParakeetEngine {
     }
 }
 
+static PARAKEET_DOWNLOAD_CANCEL: std::sync::OnceLock<Arc<AtomicBool>> = std::sync::OnceLock::new();
+
+pub fn parakeet_download_cancel_flag() -> Arc<AtomicBool> {
+    PARAKEET_DOWNLOAD_CANCEL
+        .get_or_init(|| Arc::new(AtomicBool::new(false)))
+        .clone()
+}
+
+pub fn cancel_parakeet_download() {
+    parakeet_download_cancel_flag().store(true, Ordering::SeqCst);
+}
+
 /// Download and SHA-256 verify a pinned Parakeet model into `%LOCALAPPDATA%/Dex/models/asr/`.
+/// Supports HTTP `Range` resume, progress callbacks, and cancellation.
 /// Call only after explicit user confirmation showing the download size.
 pub async fn download_parakeet_model(id: ParakeetModelId) -> Result<PathBuf, String> {
+    download_parakeet_model_with_progress(id, |_| {}).await
+}
+
+pub async fn download_parakeet_model_with_progress<F>(
+    id: ParakeetModelId,
+    on_progress: F,
+) -> Result<PathBuf, String>
+where
+    F: FnMut(crate::downloads::DownloadProgress),
+{
     let spec = id.spec();
     let dir = models_dir();
-    fs::create_dir_all(&dir).map_err(|e| format!("Failed to create models dir: {e}"))?;
     let target = dir.join(spec.filename);
-    if target.is_file()
-        && fs::metadata(&target).map(|m| m.len()).unwrap_or(0) == spec.bytes
-        && verify_sha256(&target, spec.sha256)?
-    {
-        return Ok(target);
-    }
-
-    let partial = dir.join(format!("{}.partial", spec.filename));
+    let cancel = parakeet_download_cancel_flag();
+    cancel.store(false, Ordering::SeqCst);
     let url = spec.download_url();
-    let client = reqwest::Client::builder()
-        .user_agent("Dex/0.3.0")
-        .build()
-        .map_err(|e| format!("HTTP client error: {e}"))?;
-
-    let mut resp = client
-        .get(&url)
-        .send()
-        .await
-        .map_err(|e| format!("Download request failed: {e}"))?;
-    if !resp.status().is_success() {
-        return Err(format!("Download failed with HTTP {}", resp.status()));
-    }
-
-    let mut file = File::create(&partial)
-        .map_err(|e| format!("Failed to create partial file {}: {e}", partial.display()))?;
-    while let Some(chunk) = resp
-        .chunk()
-        .await
-        .map_err(|e| format!("Download stream error: {e}"))?
-    {
-        file.write_all(&chunk)
-            .map_err(|e| format!("Write error: {e}"))?;
-    }
-    file.flush().map_err(|e| format!("Flush error: {e}"))?;
-    drop(file);
-
-    let len = fs::metadata(&partial)
-        .map_err(|e| format!("Stat error: {e}"))?
-        .len();
-    if len != spec.bytes {
-        let _ = fs::remove_file(&partial);
-        return Err(format!(
-            "Downloaded size mismatch: got {len} bytes, expected {}",
-            spec.bytes
-        ));
-    }
-    if !verify_sha256(&partial, spec.sha256)? {
-        let _ = fs::remove_file(&partial);
-        return Err("SHA-256 verification failed for downloaded Parakeet model".to_string());
-    }
-
-    if target.exists() {
-        let _ = fs::remove_file(&target);
-    }
-    fs::rename(&partial, &target).map_err(|e| format!("Failed to install model: {e}"))?;
-    Ok(target)
+    crate::downloads::download_file_resumable(
+        crate::downloads::DownloadSpec {
+            id: &format!("parakeet:{}", spec.filename),
+            url: &url,
+            dest_path: &target,
+            expected_bytes: Some(spec.bytes),
+            expected_sha256: Some(spec.sha256),
+        },
+        &cancel,
+        on_progress,
+    )
+    .await
 }
 
 pub fn verify_sha256(path: &Path, expected_hex: &str) -> Result<bool, String> {
