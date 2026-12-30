@@ -13,7 +13,8 @@
 - **Voice & Wispr-Flow-Style Dictation:**
   - Vosk grammar wake loop (`"Hey Dex"` / `"stop"` / live voice approvals) with playback-gated echo suppression and late-completion speech output.
   - Local `ParakeetEngine` (`transcribe.cpp`, Vulkan + CPU fallback), 300 ms pre-roll buffer, hold/toggle modes, `Escape` cancel, focus & password-field guards, sequence-safe non-text clipboard restore, 3-layer cleanup (deterministic + `CleanupTaggerV3.1` + optional Holo Polish), Command Mode, snippets, and 7-day searchable dictation history.
-  - **M1 UI Gap:** Model download/settings/history screens are tracked in [HEX_PARITY.md](HEX_PARITY.md) under M1.
+- **Assistant-First UI & SQLite Conversation Persistence:** Collapsible assistant-first sidebar, Assistant Home, Markdown responses, `Ctrl+K` Command Palette, System/Dark/Light design tokens, categorized Settings, and SQLite-backed conversation history (`conversations` / `conversation_messages`). See [UX_REDESIGN.md](UX_REDESIGN.md).
+- **M1 UI Gap:** Model download/settings/history screens are tracked in [HEX_PARITY.md](HEX_PARITY.md) under M1.
 
 ---
 

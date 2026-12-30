@@ -169,16 +169,16 @@ export const OnboardingWizard: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/90 backdrop-blur-md select-none">
-      <div className="w-full max-w-xl bg-[#11121c] border border-[#23263b] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-xl bg-[var(--bg-surface)] border border-[#23263b] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header with Step Indicator */}
-        <div className="px-8 py-5 border-b border-[#1e2030] flex items-center justify-between bg-[#151624]">
+        <div className="px-8 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[#151624]">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-violet-600/15 border border-violet-500/30 flex items-center justify-center text-violet-400">
+            <div className="w-8 h-8 rounded-xl bg-violet-600/15 border border-[var(--accent)]/30 flex items-center justify-center text-[var(--accent)]">
               <Sparkles className="w-4 h-4" />
             </div>
             <div>
-              <h1 className="text-sm font-semibold text-gray-100">Dex Setup & Privacy</h1>
-              <p className="text-[11px] text-gray-400">
+              <h1 className="text-sm font-semibold text-[var(--text-primary)]">Dex Setup & Privacy</h1>
+              <p className="text-[11px] text-[var(--text-secondary)]">
                 Step {currentStep} of {totalSteps}
               </p>
             </div>
@@ -205,25 +205,23 @@ export const OnboardingWizard: React.FC = () => {
           {/* STEP 1: Welcome */}
           {currentStep === 1 && (
             <div className="space-y-4 text-center py-4">
-              <div className="w-16 h-16 rounded-3xl bg-violet-600/10 border border-violet-500/20 flex items-center justify-center text-violet-400 mx-auto">
+              <div className="w-16 h-16 rounded-3xl bg-violet-600/10 border border-[var(--accent)]/20 flex items-center justify-center text-[var(--accent)] mx-auto">
                 <ShieldCheck className="w-8 h-8" />
               </div>
               <div className="space-y-2">
-                <h2 className="text-lg font-bold text-gray-100">Welcome to Dex</h2>
-                <p className="text-xs text-gray-400 leading-relaxed max-w-md mx-auto">
-                  Dex is your local-first intelligent assistant. Unlike cloud agents, Dex processes
-                  voice, dictation, and tools entirely on your machine by default with zero cloud telemetry.
+                <h2 className="text-xl font-semibold text-[var(--text-primary)]">Welcome to Dex</h2>
+                <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed max-w-md mx-auto">
+                  Your private, local-first AI assistant for Windows. Talk naturally, dictate into any app, and automate everyday tasks—right on your PC.
                 </p>
               </div>
 
-              <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] text-left space-y-2">
-                <div className="flex items-center gap-2 text-xs font-semibold text-emerald-400">
+              <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-left space-y-1.5">
+                <div className="flex items-center gap-2 text-[13px] font-medium text-[var(--success)]">
                   <CheckCircle2 className="w-4 h-4" />
-                  <span>Strict Local Execution Guarantee</span>
+                  <span>Private by default</span>
                 </div>
-                <p className="text-[11px] text-gray-400">
-                  All speech-to-text models, deterministic commands, and activity logs remain on your device.
-                  Screenshots and clipboard access start OFF and stay on your machine unless you enable them below; consequential actions (typing, hotkeys, launches, destructive clicks) ask for your approval first, and Esc rejects or stops at any time.
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed">
+                  Voice recognition and assistant actions stay on your computer. Screen capture and clipboard access start off, and Dex always asks before taking important actions. Press Esc anytime to stop.
                 </p>
               </div>
             </div>
@@ -233,11 +231,11 @@ export const OnboardingWizard: React.FC = () => {
           {currentStep === 2 && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <h2 className="text-sm font-bold text-gray-100 flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-violet-400" />
+                <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-[var(--accent)]" />
                   <span>Privacy Gate & Signal Permissions</span>
                 </h2>
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-[var(--text-secondary)]">
                   Configure which system signals Dex is permitted to observe.
                 </p>
               </div>
@@ -248,7 +246,7 @@ export const OnboardingWizard: React.FC = () => {
                 </p>
               )}
               <div className="space-y-2.5" inert={!policyLoaded}>
-                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] cursor-pointer hover:border-[#353852] transition-colors">
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer hover:border-[var(--border-strong)] transition-colors">
                   <input
                     type="checkbox"
                     checked={policy.allow_audio_capture}
@@ -257,73 +255,73 @@ export const OnboardingWizard: React.FC = () => {
                         setSaveError(`Privacy setting not saved: ${String(err)}`)
                       );
                     }}
-                    className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
+                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
-                    <div className="font-semibold text-gray-200 flex items-center gap-1.5">
-                      <Mic className="w-3.5 h-3.5 text-violet-400" />
+                    <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                      <Mic className="w-3.5 h-3.5 text-[var(--accent)]" />
                       <span>Audio Input (Microphone)</span>
                     </div>
-                    <p className="text-gray-400 text-[11px] mt-0.5">
+                    <p className="text-[var(--text-secondary)] text-[11px] mt-0.5">
                       Permits local Vosk speech-to-text for dictation and voice commands.
                     </p>
                   </div>
                 </label>
 
-                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] cursor-pointer hover:border-[#353852] transition-colors">
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer hover:border-[var(--border-strong)] transition-colors">
                   <input
                     type="checkbox"
                     checked={policy.allow_window_inspection}
                     onChange={(e) => {
                       void updatePolicy({ allow_window_inspection: e.target.checked }).catch((err: unknown) => setSaveError(`Privacy setting not saved: ${String(err)}`));
                     }}
-                    className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
+                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
-                    <div className="font-semibold text-gray-200 flex items-center gap-1.5">
+                    <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
                       <Eye className="w-3.5 h-3.5 text-cyan-400" />
                       <span>Active Window Title Query</span>
                     </div>
-                    <p className="text-gray-400 text-[11px] mt-0.5">
+                    <p className="text-[var(--text-secondary)] text-[11px] mt-0.5">
                       Allows Dex to identify the active window title for context-aware dictation formatting.
                     </p>
                   </div>
                 </label>
 
-                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] cursor-pointer hover:border-[#353852] transition-colors">
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer hover:border-[var(--border-strong)] transition-colors">
                   <input
                     type="checkbox"
                     checked={policy.allow_agent_observation}
                     onChange={(e) => {
                       void updatePolicy({ allow_agent_observation: e.target.checked }).catch((err: unknown) => setSaveError(`Privacy setting not saved: ${String(err)}`));
                     }}
-                    className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
+                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
-                    <div className="font-semibold text-gray-200 flex items-center gap-1.5">
+                    <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
                       <Terminal className="w-3.5 h-3.5 text-amber-400" />
                       <span>External Coding Agent Awareness</span>
                     </div>
-                    <p className="text-gray-400 text-[11px] mt-0.5">
+                    <p className="text-[var(--text-secondary)] text-[11px] mt-0.5">
                       Allows non-invasive observation of Cursor and Claude Code process states and logs.
                     </p>
                   </div>
                 </label>
 
-                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#171827] border border-[#26283d] cursor-pointer hover:border-[#353852] transition-colors">
+                <label className="flex items-start gap-3 p-3.5 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] cursor-pointer hover:border-[var(--border-strong)] transition-colors">
                   <input
                     type="checkbox"
                     checked={policy.allow_screen_capture}
                     onChange={(e) => {
                       void updatePolicy({ allow_screen_capture: e.target.checked }).catch((err: unknown) => setSaveError(`Privacy setting not saved: ${String(err)}`));
                     }}
-                    className="mt-1 rounded border-gray-700 bg-[#10111a] text-violet-500 focus:ring-0"
+                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
-                    <div className="font-semibold text-gray-200">
+                    <div className="font-semibold text-[var(--text-primary)]">
                       <span>Screen Capture Tool (Disabled by default)</span>
                     </div>
-                    <p className="text-gray-400 text-[11px] mt-0.5">
+                    <p className="text-[var(--text-secondary)] text-[11px] mt-0.5">
                       Allows manual execution of the desktop screenshot tool on command.
                     </p>
                   </div>
@@ -336,11 +334,11 @@ export const OnboardingWizard: React.FC = () => {
           {currentStep === 3 && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <h2 className="text-sm font-bold text-gray-100 flex items-center gap-2">
-                  <Cpu className="w-4 h-4 text-violet-400" />
+                <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-[var(--accent)]" />
                   <span>AI Engine & Provider Selection</span>
                 </h2>
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-[var(--text-secondary)]">
                   Select your primary execution backend. Health is evaluated live by the backend.
                 </p>
               </div>
@@ -354,18 +352,18 @@ export const OnboardingWizard: React.FC = () => {
                     onClick={() => handleSelectProvider(prov.id)}
                     className={`w-full text-left p-3.5 rounded-2xl border cursor-pointer transition-colors ${
                       selectedProvider === prov.id
-                        ? 'bg-violet-600/15 border-violet-500/40 text-gray-100'
-                        : 'bg-[#171827] border-[#26283d] text-gray-300 hover:border-[#353852]'
+                        ? 'bg-violet-600/15 border-[var(--accent)]/40 text-[var(--text-primary)]'
+                        : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2 font-semibold text-xs">
-                        <Server className="w-4 h-4 text-violet-400" />
+                        <Server className="w-4 h-4 text-[var(--accent)]" />
                         <span>{prov.name}</span>
                       </div>
                       {getHealthBadge(prov.health)}
                     </div>
-                    <p className="text-[11px] text-gray-400 mt-1">
+                    <p className="text-[11px] text-[var(--text-secondary)] mt-1">
                       Models: {prov.models.join(', ')}
                     </p>
                   </button>
@@ -373,10 +371,10 @@ export const OnboardingWizard: React.FC = () => {
               </div>
 
               {/* Local Holo3.1-4B GGUF Paths */}
-              <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-3 pt-3">
+              <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-3 pt-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-gray-200 flex items-center gap-1.5">
-                    <Cpu className="w-3.5 h-3.5 text-violet-400" />
+                  <span className="text-xs font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
+                    <Cpu className="w-3.5 h-3.5 text-[var(--accent)]" />
                     <span>Holo3.1-4B Q8_0 Local Paths (127.0.0.1:{llamaPort})</span>
                   </span>
                   <span className="text-[10px] text-emerald-400">100% Local</span>
@@ -384,7 +382,7 @@ export const OnboardingWizard: React.FC = () => {
 
                 <div className="grid grid-cols-1 gap-2.5">
                   <div>
-                    <label className="text-[10px] text-gray-400 block mb-1">Holo3.1-4B Q8_0 GGUF Path</label>
+                    <label className="text-[10px] text-[var(--text-secondary)] block mb-1">Holo3.1-4B Q8_0 GGUF Path</label>
                     <input
                       type="text"
                       value={modelPath}
@@ -394,11 +392,11 @@ export const OnboardingWizard: React.FC = () => {
                         invalidateTest();
                       }}
                       placeholder="C:\Models\Holo3.1-4B-Q8_0.gguf"
-                      className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
+                      className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
                     />
                   </div>
                   <div>
-                    <label className="text-[10px] text-gray-400 block mb-1">mmproj Vision File Path</label>
+                    <label className="text-[10px] text-[var(--text-secondary)] block mb-1">mmproj Vision File Path</label>
                     <input
                       type="text"
                       value={mmprojPath}
@@ -408,7 +406,7 @@ export const OnboardingWizard: React.FC = () => {
                         invalidateTest();
                       }}
                       placeholder="C:\Models\mmproj-Holo3.1-4B-F16.gguf"
-                      className="w-full px-3 py-1.5 rounded-xl bg-[#10111a] border border-[#2d2f47] text-gray-200 text-xs font-mono focus:outline-none focus:border-violet-500"
+                      className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
                     />
                   </div>
                 </div>
@@ -418,16 +416,16 @@ export const OnboardingWizard: React.FC = () => {
                     type="button"
                     disabled={testingKey}
                     onClick={() => void handleTestLocalServer()}
-                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#222438] hover:bg-violet-600/30 text-gray-300 text-xs font-medium border border-[#343752] transition-colors disabled:opacity-40 cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#222438] hover:bg-violet-600/30 text-[var(--text-secondary)] text-xs font-medium border border-[#343752] transition-colors disabled:opacity-40 cursor-pointer"
                   >
                     {testingKey ? (
                       <>
-                        <Loader2 className="w-3 h-3 animate-spin text-violet-400" />
+                        <Loader2 className="w-3 h-3 animate-spin text-[var(--accent)]" />
                         <span>Testing...</span>
                       </>
                     ) : (
                       <>
-                        <Sparkles className="w-3 h-3 text-violet-400" />
+                        <Sparkles className="w-3 h-3 text-[var(--accent)]" />
                         <span>Test Local Server</span>
                       </>
                     )}
@@ -454,25 +452,25 @@ export const OnboardingWizard: React.FC = () => {
           {currentStep === 4 && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <h2 className="text-sm font-bold text-gray-100 flex items-center gap-2">
-                  <Mic className="w-4 h-4 text-violet-400" />
+                <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                  <Mic className="w-4 h-4 text-[var(--accent)]" />
                   <span>Effective Capabilities & Hardware Verification</span>
                 </h2>
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-[var(--text-secondary)]">
                   Aggregated capability readiness determined by backend provider status and privacy policy.
                 </p>
               </div>
 
               <div className="space-y-3">
-                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-2.5 text-xs">
+                <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2.5 text-xs">
                   <div className="flex items-center justify-between">
-                    <span className="text-gray-400">Default Input Device:</span>
-                    <span className="font-semibold text-gray-200">
+                    <span className="text-[var(--text-secondary)]">Default Input Device:</span>
+                    <span className="font-semibold text-[var(--text-primary)]">
                       {report?.audio_device_name || 'System Default Microphone'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-gray-400">Smart Dictation Ready:</span>
+                    <span className="text-[var(--text-secondary)]">Smart Dictation Ready:</span>
                     <span
                       className={`font-semibold flex items-center gap-1 ${
                         report?.effective_capabilities.dictation_available
@@ -487,19 +485,19 @@ export const OnboardingWizard: React.FC = () => {
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-gray-400">Offline Autonomy Guaranteed:</span>
+                    <span className="text-[var(--text-secondary)]">Offline Autonomy Guaranteed:</span>
                     <span className="text-emerald-400 font-semibold flex items-center gap-1">
                       <CheckCircle2 className="w-3.5 h-3.5" />
                       {report?.effective_capabilities.offline_guaranteed ? 'Enforced' : 'Cloud Enabled'}
                     </span>
                   </div>
                   <div className="flex items-center justify-between">
-                    <span className="text-gray-400">Coding Agent Monitoring:</span>
+                    <span className="text-[var(--text-secondary)]">Coding Agent Monitoring:</span>
                     <span
                       className={`font-semibold flex items-center gap-1 ${
                         report?.effective_capabilities.agent_monitoring_available
                           ? 'text-emerald-400'
-                          : 'text-gray-500'
+                          : 'text-[var(--text-muted)]'
                       }`}
                     >
                       <CheckCircle2 className="w-3.5 h-3.5" />
@@ -517,32 +515,32 @@ export const OnboardingWizard: React.FC = () => {
           {currentStep === 5 && (
             <div className="space-y-4">
               <div className="space-y-1">
-                <h2 className="text-sm font-bold text-gray-100 flex items-center gap-2">
-                  <Keyboard className="w-4 h-4 text-violet-400" />
+                <h2 className="text-sm font-bold text-[var(--text-primary)] flex items-center gap-2">
+                  <Keyboard className="w-4 h-4 text-[var(--accent)]" />
                   <span>Global Hotkey Configuration</span>
                 </h2>
-                <p className="text-xs text-gray-400">
+                <p className="text-xs text-[var(--text-secondary)]">
                   Dex provides system-wide instant voice hotkeys.
                 </p>
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-2 text-center">
-                  <div className="px-3 py-1.5 rounded-xl bg-[#222438] border border-[#343752] font-mono text-sm font-bold text-violet-300 inline-block">
+                <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2 text-center">
+                  <div className="px-3 py-1.5 rounded-xl bg-[#222438] border border-[#343752] font-mono text-sm font-bold text-[var(--accent)] inline-block">
                     F8
                   </div>
-                  <div className="font-semibold text-xs text-gray-200">Smart Dictation</div>
-                  <p className="text-[10px] text-gray-400">
+                  <div className="font-semibold text-xs text-[var(--text-primary)]">Smart Dictation</div>
+                  <p className="text-[10px] text-[var(--text-secondary)]">
                     Push-to-talk speech to formatted text in any active window.
                   </p>
                 </div>
 
-                <div className="p-4 rounded-2xl bg-[#171827] border border-[#26283d] space-y-2 text-center">
+                <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2 text-center">
                   <div className="px-3 py-1.5 rounded-xl bg-[#222438] border border-[#343752] font-mono text-sm font-bold text-cyan-300 inline-block">
                     F9
                   </div>
-                  <div className="font-semibold text-xs text-gray-200">Voice Assistant</div>
-                  <p className="text-[10px] text-gray-400">
+                  <div className="font-semibold text-xs text-[var(--text-primary)]">Voice Assistant</div>
+                  <p className="text-[10px] text-[var(--text-secondary)]">
                     Fast deterministic tool dispatch or multi-step execution.
                   </p>
                 </div>
@@ -557,16 +555,16 @@ export const OnboardingWizard: React.FC = () => {
                 <CheckCircle2 className="w-8 h-8" />
               </div>
               <div className="space-y-2">
-                <h2 className="text-lg font-bold text-gray-100">Dex is Ready!</h2>
-                <p className="text-xs text-gray-400 leading-relaxed max-w-md mx-auto">
+                <h2 className="text-lg font-bold text-[var(--text-primary)]">Dex is Ready!</h2>
+                <p className="text-xs text-[var(--text-secondary)] leading-relaxed max-w-md mx-auto">
                   Your environment and privacy preferences are configured. You can reconfigure any
                   setting at any time in the Settings tab.
                 </p>
               </div>
 
               {preflight && (
-                <div className="max-w-md mx-auto text-left p-3 rounded-2xl bg-[#171827] border border-[#26283d] space-y-1.5">
-                  <div className="text-[10px] uppercase tracking-wide text-gray-500 font-semibold">
+                <div className="max-w-md mx-auto text-left p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
+                  <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)] font-semibold">
                     Machine preflight — {preflight.status}
                   </div>
                   {preflight.checks.map((check) => (
@@ -582,8 +580,8 @@ export const OnboardingWizard: React.FC = () => {
                       >
                         {check.status === 'ok' ? '✓' : check.status === 'warn' ? '!' : '×'}
                       </span>
-                      <span className="text-gray-400">
-                        <span className="text-gray-300">{check.label}</span> — {check.detail}
+                      <span className="text-[var(--text-secondary)]">
+                        <span className="text-[var(--text-secondary)]">{check.label}</span> — {check.detail}
                         {check.advice && (
                           <span className="block text-amber-300/80">{check.advice}</span>
                         )}
@@ -602,11 +600,11 @@ export const OnboardingWizard: React.FC = () => {
             {saveError}
           </div>
         )}
-        <div className="px-8 py-4 border-t border-[#1e2030] flex items-center justify-between bg-[#151624]">
+        <div className="px-8 py-4 border-t border-[var(--border-subtle)] flex items-center justify-between bg-[#151624]">
           {currentStep > 1 ? (
             <button
               onClick={() => setStep(currentStep - 1)}
-              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#1c1d2e] hover:bg-[#272940] text-gray-300 text-xs font-medium border border-[#2c2f48] transition-colors"
+              className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[var(--bg-input)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] text-xs font-medium border border-[var(--border-subtle)] transition-colors"
             >
               <ArrowLeft className="w-3.5 h-3.5" />
               <span>Back</span>
@@ -625,7 +623,7 @@ export const OnboardingWizard: React.FC = () => {
                     setSaveError(`Could not finish setup: ${String(err)}`);
                   }
                 }}
-                className="px-3.5 py-2 rounded-xl text-gray-400 hover:text-gray-200 text-xs font-medium transition-colors cursor-pointer"
+                className="px-3.5 py-2 rounded-xl text-[var(--text-secondary)] hover:text-[var(--text-primary)] text-xs font-medium transition-colors cursor-pointer"
               >
                 Skip Setup
               </button>
@@ -638,7 +636,7 @@ export const OnboardingWizard: React.FC = () => {
                   }
                   setStep(currentStep + 1);
                 }}
-                className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg shadow-violet-600/25 transition-all cursor-pointer"
+                className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shadow-lg shadow-violet-600/25 transition-all cursor-pointer"
               >
                 <span>Continue</span>
                 <ArrowRight className="w-3.5 h-3.5" />

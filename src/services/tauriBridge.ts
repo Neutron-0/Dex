@@ -13,6 +13,27 @@ export const isTauri = (): boolean => {
 // ExecutionSummary {id, goal, status, created_at_ms, duration_ms,
 // step_count, has_error} — enforced by a shape test in frontend.test.mts.
 let mockExecutionCounter = 1;
+interface MockConversation {
+  id: string;
+  title: string;
+  pinned: boolean;
+  archived: boolean;
+  created_at_ms: number;
+  updated_at_ms: number;
+}
+interface MockConversationMessage {
+  id: string;
+  conversation_id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  timestamp_ms: number;
+  execution_id?: string | null;
+  status?: string | null;
+  steps_json?: string | null;
+}
+const mockConversations = new Map<string, MockConversation>();
+const mockConversationMessages = new Map<string, MockConversationMessage[]>();
+let mockConvCounter = 1;
 const mockHistory = [
   {
     id: 'exec_demo_1',
@@ -104,7 +125,7 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
             tool_name: 'summarize',
             tool_arguments: {},
             dependencies: [{ prerequisite_step_id: 'step_2', dependency_type: 'control_flow' }],
-            observation_summary: 'All 10 subsystems operational with zero latency regression.',
+            observation_summary: 'CPU, memory, and battery metrics look healthy.',
             payload_ref: null,
             status: 'success',
             requires_approval: false,
@@ -411,8 +432,8 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
       return [
         {
           id: 'sug_welcome',
-          title: 'Review System Readiness',
-          description: 'All 10 ambient assistant subsystems are active and verified under Revision 3.8.',
+          title: 'Quick PC check-in',
+          description: 'Review your current CPU, memory, and open desktop windows.',
           source: 'execution',
           action_goal: 'Check system statistics and active windows',
           urgency: 'low',
@@ -799,6 +820,109 @@ export async function safeInvoke<T>(cmd: string, args: Record<string, unknown> =
     case 'get_action_log':
     case 'get_pending_approvals':
       return [] as unknown as T;
+
+    case 'list_conversations': {
+      const includeArchived = Boolean(args.includeArchived);
+      const list = Array.from(mockConversations.values())
+        .filter((c) => includeArchived || !c.archived)
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updated_at_ms - a.updated_at_ms)
+        .map((c) => {
+          const msgs = mockConversationMessages.get(c.id) ?? [];
+          const last = msgs[msgs.length - 1];
+          return {
+            ...c,
+            message_count: msgs.length,
+            preview: last ? last.content.slice(0, 100) : null,
+          };
+        });
+      return list as unknown as T;
+    }
+
+    case 'create_conversation': {
+      const now = Date.now();
+      const id = (args.id as string) || `conv_mock_${mockConvCounter++}`;
+      const rawTitle = ((args.title as string) || '').trim();
+      const conv: MockConversation = {
+        id,
+        title: rawTitle || 'New conversation',
+        pinned: false,
+        archived: false,
+        created_at_ms: now,
+        updated_at_ms: now,
+      };
+      mockConversations.set(id, conv);
+      mockConversationMessages.set(id, []);
+      return { ...conv, message_count: 0, preview: null } as unknown as T;
+    }
+
+    case 'get_conversation': {
+      const id = args.id as string;
+      const conv = mockConversations.get(id);
+      if (!conv) return null as unknown as T;
+      const messages = mockConversationMessages.get(id) ?? [];
+      const last = messages[messages.length - 1];
+      return {
+        conversation: {
+          ...conv,
+          message_count: messages.length,
+          preview: last ? last.content.slice(0, 100) : null,
+        },
+        messages,
+      } as unknown as T;
+    }
+
+    case 'rename_conversation': {
+      const id = args.id as string;
+      const title = ((args.title as string) || '').trim();
+      if (!title) throw new Error('Conversation title cannot be empty');
+      const conv = mockConversations.get(id);
+      if (!conv) throw new Error(`Conversation '${id}' not found`);
+      conv.title = title;
+      conv.updated_at_ms = Date.now();
+      return undefined as unknown as T;
+    }
+
+    case 'pin_conversation': {
+      const id = args.id as string;
+      const conv = mockConversations.get(id);
+      if (!conv) throw new Error(`Conversation '${id}' not found`);
+      conv.pinned = Boolean(args.pinned);
+      return undefined as unknown as T;
+    }
+
+    case 'archive_conversation': {
+      const id = args.id as string;
+      const conv = mockConversations.get(id);
+      if (!conv) throw new Error(`Conversation '${id}' not found`);
+      conv.archived = Boolean(args.archived);
+      return undefined as unknown as T;
+    }
+
+    case 'delete_conversation': {
+      const id = args.id as string;
+      mockConversations.delete(id);
+      mockConversationMessages.delete(id);
+      return undefined as unknown as T;
+    }
+
+    case 'upsert_conversation_message': {
+      const conversationId = args.conversationId as string;
+      const message = args.message as Omit<MockConversationMessage, 'conversation_id'>;
+      const conv = mockConversations.get(conversationId);
+      if (conv) {
+        conv.updated_at_ms = Math.max(conv.updated_at_ms, message.timestamp_ms);
+      }
+      const list = mockConversationMessages.get(conversationId) ?? [];
+      const full: MockConversationMessage = { ...message, conversation_id: conversationId };
+      const idx = list.findIndex((m) => m.id === full.id);
+      if (idx >= 0) {
+        list[idx] = full;
+      } else {
+        list.push(full);
+      }
+      mockConversationMessages.set(conversationId, list);
+      return undefined as unknown as T;
+    }
 
     case 'show_main_window':
     case 'hide_pet_window':

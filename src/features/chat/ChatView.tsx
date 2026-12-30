@@ -1,58 +1,99 @@
-// Main Chat View Component
+// Assistant Home & Conversation Experience
 
-import React, { useRef, useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Activity,
+  CalendarClock,
+  Check,
+  Copy,
+  Eye,
+  FolderSearch,
+  Pause,
+  Play,
+  RotateCcw,
+  Sparkles,
+  Square,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
+import { useConversationStore } from '../../stores/conversationStore';
 import { useExecutionStore } from '../../stores/executionStore';
 import { useVoiceStore } from '../../stores/voiceStore';
-import { StepCard } from './StepCard';
 import { ProactiveSuggestionsFeed } from '../proactive/ProactiveSuggestionsFeed';
+import { PetCanvas } from '../pet/PetCanvas';
+import { MarkdownRenderer } from '../../components/MarkdownRenderer';
+import { MessageComposer } from './MessageComposer';
+import { TaskDetailsDrawer, getExecutionProgressText } from './TaskDetailsDrawer';
 import { ttsService } from '../../services/ttsService';
 import { webSpeechService } from '../../services/webSpeechService';
 import { isTauri } from '../../services/tauriBridge';
-import {
-  Send,
-  Sparkles,
-  Terminal,
-  HardDrive,
-  Eye,
-  Activity,
-  Mic,
-  MicOff,
-  Bot,
-  Volume2,
-  VolumeX,
-  Globe,
-  Hash,
-  Pause,
-  Play,
-  Square,
-} from 'lucide-react';
+
+function getTimeGreeting(): string {
+  const hour = new Date().getHours();
+  if (hour < 12) return 'Good morning.';
+  if (hour < 17) return 'Good afternoon.';
+  return 'Good evening.';
+}
+
+const SUGGESTIONS = [
+  {
+    icon: <Activity className="w-4 h-4 text-[var(--accent)]" />,
+    title: 'Help me with my computer',
+    subtitle: 'Check system health and open windows',
+    prompt: 'Check my system health, CPU usage, and open windows',
+  },
+  {
+    icon: <Eye className="w-4 h-4 text-[var(--info)]" />,
+    title: "Explain what's on my screen",
+    subtitle: 'Take a screenshot and summarize what is open',
+    prompt: 'Take a screenshot of my desktop and explain what is currently on my screen',
+  },
+  {
+    icon: <FolderSearch className="w-4 h-4 text-[var(--success)]" />,
+    title: 'Find something on my PC',
+    subtitle: 'Search your files and recent documents',
+    prompt: 'Find recently modified files in my Documents folder',
+  },
+  {
+    icon: <CalendarClock className="w-4 h-4 text-[var(--warning)]" />,
+    title: 'Manage my routines',
+    subtitle: 'Review active routines and scheduled tasks',
+    prompt: 'List my active routines and scheduled tasks',
+  },
+];
 
 export const ChatView: React.FC = () => {
   const messages = useChatStore((s) => s.messages);
   const inputValue = useChatStore((s) => s.inputValue);
   const setInputValue = useChatStore((s) => s.setInputValue);
   const addMessage = useChatStore((s) => s.addMessage);
+  const ensureActiveConversation = useConversationStore((s) => s.ensureActiveConversation);
+
   const startExecution = useExecutionStore((s) => s.startExecution);
   const isExecuting = useExecutionStore((s) => s.isExecuting);
   const execStatus = useExecutionStore((s) => s.status);
   const pauseExecution = useExecutionStore((s) => s.pauseExecution);
   const resumeExecution = useExecutionStore((s) => s.resumeExecution);
   const cancelExecution = useExecutionStore((s) => s.cancelExecution);
-  const [activeSpeakingId, setActiveSpeakingId] = useState<string | null>(null);
-  const [dryRun, setDryRun] = useState(false);
+
   const voiceState = useVoiceStore((s) => s.state);
   const sessionType = useVoiceStore((s) => s.sessionType);
   const startDictation = useVoiceStore((s) => s.startDictation);
   const startAssistant = useVoiceStore((s) => s.startAssistant);
   const stopDictation = useVoiceStore((s) => s.stopDictation);
+
+  const [activeSpeakingId, setActiveSpeakingId] = useState<string | null>(null);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [dryRun, setDryRun] = useState(false);
+  const [isWebSpeechActive, setIsWebSpeechActive] = useState(false);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+
+  const greeting = useMemo(() => getTimeGreeting(), []);
 
   useEffect(() => {
     const unsub = ttsService.onSpeakingChange((speaking) => {
-      if (!speaking) {
-        setActiveSpeakingId(null);
-      }
+      if (!speaking) setActiveSpeakingId(null);
     });
     return () => unsub();
   }, []);
@@ -60,79 +101,55 @@ export const ChatView: React.FC = () => {
   const isDictationActive = voiceState === 'listening' && sessionType === 'dictation';
   const isAssistantActive = voiceState === 'listening' && sessionType === 'assistant';
 
-  const scrollToBottom = () => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
-  };
-
   useEffect(() => {
-    scrollToBottom();
-  }, [messages]);
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length]);
 
-  const handleSubmit = async (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-    const prompt = inputValue.trim();
+  const sendPrompt = async (rawPrompt: string) => {
+    const prompt = rawPrompt.trim();
     if (!prompt || isExecuting) return;
 
-    // 1. Add user message to chat transcript
+    try {
+      await ensureActiveConversation(prompt);
+    } catch {
+      // Proceed even if conversation metadata creation fails; execution still runs
+    }
+
     addMessage({
       role: 'user',
-      content: dryRun ? `[Dry run] ${prompt}` : prompt,
+      content: dryRun ? `[Preview] ${prompt}` : prompt,
     });
     setInputValue('');
 
-    // 2. Trigger Authoritative Rust Execution Engine
     try {
       await startExecution(prompt, dryRun);
-    } catch (err: any) {
+    } catch (err: unknown) {
       addMessage({
         role: 'system',
-        content: `Failed to start execution: ${err?.message || err}`,
+        content: `Failed to start task: ${err instanceof Error ? err.message : String(err)}`,
       });
     }
   };
 
-  const handleQuickPrompt = (prompt: string) => {
-    setInputValue(prompt);
-  };
-
-  const [isWebSpeechActive, setIsWebSpeechActive] = useState(false);
-
   useEffect(() => {
     if (isTauri()) return;
-
     const unsubSpeech = webSpeechService.onTranscript((transcript, isFinal) => {
       setInputValue(transcript);
       if (isFinal) {
         const prompt = transcript.trim();
         if (prompt && !isExecuting) {
-          addMessage({
-            role: 'user',
-            content: prompt,
-          });
-          setInputValue('');
-          // Backend can still refuse (single-actuator guard race); surface
-          // it instead of an unhandled rejection.
-          void startExecution(prompt).catch((err: unknown) => {
-            addMessage({
-              role: 'system',
-              content: `Failed to start execution: ${String(err)}`,
-            });
-          });
+          void sendPrompt(prompt);
           webSpeechService.stopListening();
           setIsWebSpeechActive(false);
         }
       }
     });
-
-    const unsubStatus = webSpeechService.onStatus((active) => {
-      setIsWebSpeechActive(active);
-    });
-
+    const unsubStatus = webSpeechService.onStatus((active) => setIsWebSpeechActive(active));
     return () => {
       unsubSpeech();
       unsubStatus();
     };
-  }, [addMessage, isExecuting, setInputValue, startExecution]);
+  }, [isExecuting, setInputValue]);
 
   const handleDictationToggle = () => {
     if (isDictationActive || isWebSpeechActive) {
@@ -158,261 +175,278 @@ export const ChatView: React.FC = () => {
     }
   };
 
+  const handleCopy = (id: string, text: string) => {
+    if (typeof navigator !== 'undefined' && navigator.clipboard) {
+      void navigator.clipboard.writeText(text).then(() => {
+        setCopiedId(id);
+        window.setTimeout(() => setCopiedId((cur) => (cur === id ? null : cur)), 1600);
+      });
+    }
+  };
+
+  // Find the preceding user prompt for an assistant message so Retry works cleanly
+  const findPrecedingPrompt = (index: number): string | null => {
+    for (let i = index - 1; i >= 0; i--) {
+      if (messages[i].role === 'user') {
+        return messages[i].content.replace(/^\[Preview\]\s*/, '');
+      }
+    }
+    return null;
+  };
+
+  const isHome = messages.length === 0;
+
   return (
-    <div className="flex flex-col h-full bg-[#0e0f17] text-gray-200">
-      {/* Proactive Suggestions Feed */}
-      <ProactiveSuggestionsFeed />
-
-      {/* Transcript List */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4">
-        {messages.map((msg) => (
-          <div
-            key={msg.id}
-            className={`flex flex-col ${
-              msg.role === 'user' ? 'items-end' : 'items-start'
-            }`}
-          >
-            <div
-              className={`max-w-[85%] rounded-2xl p-4 text-xs leading-relaxed shadow-md ${
-                msg.role === 'user'
-                  ? 'bg-violet-600 text-white rounded-br-none'
-                  : 'bg-[#151622] border border-[#24263a] text-gray-200 rounded-bl-none'
-              }`}
-            >
-              {/* Message Header */}
-              <div className="flex items-center justify-between gap-1.5 text-[10px] text-gray-400 mb-1 font-medium">
-                <div className="flex items-center gap-1.5">
-                  <span>{msg.role === 'user' ? 'You' : 'Dex'}</span>
-                </div>
-                {msg.role === 'assistant' && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      if (activeSpeakingId === msg.id) {
-                        ttsService.stop();
-                        setActiveSpeakingId(null);
-                      } else {
-                        setActiveSpeakingId(msg.id);
-                        // Always clear the indicator when speech ends (or
-                        // never starts, e.g. status-narration filter):
-                        // previously it stuck on the "stop" icon forever.
-                        void ttsService
-                          .speak(msg.content)
-                          .catch(() => {})
-                          .finally(() => {
-                            setActiveSpeakingId((cur) => (cur === msg.id ? null : cur));
-                          });
-                      }
-                    }}
-                    className="p-1 rounded hover:bg-[#23263b] text-gray-400 hover:text-cyan-300 transition-colors"
-                    title="Listen with Human Neural Voice"
-                    aria-label="Listen with Human Neural Voice"
-                  >
-                    {activeSpeakingId === msg.id ? (
-                      <VolumeX className="w-3.5 h-3.5 text-cyan-400" />
-                    ) : (
-                      <Volume2 className="w-3.5 h-3.5" />
-                    )}
-                  </button>
-                )}
+    <div className="flex flex-col h-full bg-[var(--bg-app)] text-[var(--text-primary)]">
+      {isHome ? (
+        /* Assistant Home Screen */
+        <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center px-6 py-8">
+          <div className="w-full max-w-2xl space-y-6">
+            <ProactiveSuggestionsFeed />
+            <div className="flex flex-col items-center text-center space-y-3">
+              <div className="w-16 h-16 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shadow-[var(--shadow-sm)] overflow-hidden">
+                <span className="scale-150 flex items-center justify-center">
+                  <PetCanvas size={56} mini />
+                </span>
               </div>
-
-              {/* Execution Steps Accordion (if multi-step agent run) */}
-              {msg.steps && msg.steps.length > 0 && (
-                <div className="my-2 space-y-1">
-                  <div className="text-[11px] font-semibold text-violet-300 flex items-center gap-1 mb-1">
-                    <Sparkles className="w-3 h-3" />
-                    Autonomous Plan ({msg.steps.length} steps)
-                  </div>
-                  {msg.steps.map((s) => (
-                    <StepCard
-                      key={s.stepNumber}
-                      stepNumber={s.stepNumber}
-                      intent={s.intent}
-                      toolName={s.toolName}
-                      status={s.status}
-                      observation={s.observation}
-                    />
-                  ))}
-                </div>
-              )}
-
-              {/* Message Text */}
-              <div className="whitespace-pre-wrap">{msg.content}</div>
-
-              {/* Timestamp */}
-              <div className="text-[9px] text-gray-400/70 mt-1 text-right">
-                {new Date(msg.timestamp).toLocaleTimeString([], {
-                  hour: '2-digit',
-                  minute: '2-digit',
-                })}
+              <div className="space-y-1">
+                <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-[var(--text-primary)]">
+                  {greeting}
+                </h2>
+                <p className="text-base text-[var(--text-secondary)]">
+                  What can I help you with?
+                </p>
               </div>
             </div>
-          </div>
-        ))}
 
-        {isExecuting && (
-          <div className="flex items-center gap-2 text-xs text-violet-400 p-2 font-mono">
-            <span className="w-2 h-2 rounded-full bg-violet-400 animate-ping" />
-            <span>
-              {execStatus === 'paused'
-                ? 'Execution paused'
-                : execStatus === 'waiting_approval'
-                  ? 'Waiting for approval…'
-                  : 'Dex execution engine is synthesizing steps...'}
-            </span>
-            <span className="ml-auto flex items-center gap-1.5">
-              {execStatus === 'paused' ? (
+            <MessageComposer
+              value={inputValue}
+              onChange={setInputValue}
+              onSubmit={() => void sendPrompt(inputValue)}
+              isExecuting={isExecuting}
+              isAssistantListening={isAssistantActive || isWebSpeechActive}
+              isDictationListening={isDictationActive}
+              onToggleAssistantVoice={handleAssistantToggle}
+              onToggleDictation={handleDictationToggle}
+              dryRun={dryRun}
+              onToggleDryRun={() => setDryRun((v) => !v)}
+              autoFocus
+            />
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {SUGGESTIONS.map((item) => (
                 <button
+                  key={item.title}
                   type="button"
-                  onClick={() => void resumeExecution()}
-                  className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#1c1d2e] hover:bg-[#24263a] text-[11px] text-gray-300"
-                  title="Resume execution"
-                aria-label="Resume execution"
+                  onClick={() => setInputValue(item.prompt)}
+                  className="flex items-start gap-3 p-3.5 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] hover:border-[var(--border-strong)] text-left transition-colors cursor-pointer group"
                 >
-                  <Play className="w-3 h-3" /> Resume
+                  <span className="mt-0.5 p-1.5 rounded-[var(--radius-md)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0">
+                    {item.icon}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-[13px] font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)] transition-colors">
+                      {item.title}
+                    </div>
+                    <div className="text-xs text-[var(--text-muted)] mt-0.5">
+                      {item.subtitle}
+                    </div>
+                  </div>
                 </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void pauseExecution()}
-                  className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#1c1d2e] hover:bg-[#24263a] text-[11px] text-gray-300"
-                  title="Pause execution"
-                aria-label="Pause execution"
-                >
-                  <Pause className="w-3 h-3" /> Pause
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={() => void cancelExecution()}
-                className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#1c1d2e] hover:bg-[#3a2028] text-[11px] text-rose-300"
-                title="Cancel execution"
-                aria-label="Cancel execution"
-              >
-                <Square className="w-3 h-3" /> Stop
-              </button>
-            </span>
+              ))}
+            </div>
           </div>
-        )}
-
-        <div ref={messagesEndRef} />
-      </div>
-
-      {/* Suggested Quick Capabilities / Prompts */}
-      {messages.length <= 1 && (
-        <div className="px-4 py-2 border-t border-[#1e2030] bg-[#11121c] flex items-center gap-2 overflow-x-auto select-none shrink-0">
-          <button
-            onClick={() => handleQuickPrompt('Deep research latest quantum computing breakthroughs')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
-          >
-            <Globe className="w-3 h-3 text-cyan-400" />
-            <span>Autonomous Web Research</span>
-          </button>
-
-          <button
-            onClick={() => handleQuickPrompt('Show interactive Set-of-Marks numbers')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
-          >
-            <Hash className="w-3 h-3 text-pink-400" />
-            <span>Show Numbers (Voice Access)</span>
-          </button>
-
-          <button
-            onClick={() => handleQuickPrompt('Check CPU temperature and system health')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
-          >
-            <Activity className="w-3 h-3 text-emerald-400" />
-            <span>System Stats & CPU Temp</span>
-          </button>
-
-          <button
-            onClick={() => handleQuickPrompt('Take a screenshot of the desktop')}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-[#181928] hover:bg-[#23263b] text-gray-300 text-[11px] font-medium border border-[#2b2d42] transition-colors shrink-0"
-          >
-            <Eye className="w-3 h-3 text-violet-400" />
-            <span>Screenshot</span>
-          </button>
         </div>
+      ) : (
+        /* Active Conversation Transcript */
+        <>
+          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+            <div className="max-w-3xl mx-auto space-y-6">
+              {messages.map((msg, index) => {
+                if (msg.role === 'system') {
+                  return (
+                    <div
+                      key={msg.id}
+                      className="flex justify-center"
+                    >
+                      <span className="px-3 py-1 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs text-[var(--text-muted)]">
+                        {msg.content}
+                      </span>
+                    </div>
+                  );
+                }
+
+                if (msg.role === 'user') {
+                  return (
+                    <div key={msg.id} className="flex justify-end">
+                      <div className="max-w-[80%] rounded-[var(--radius-xl)] rounded-br-[var(--radius-sm)] px-4 py-3 bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--text-primary)]">
+                        <div className="text-[15px] leading-[1.6] whitespace-pre-wrap break-words">
+                          {msg.content}
+                        </div>
+                        <div className="text-[11px] text-[var(--text-muted)] mt-1 text-right">
+                          {new Date(msg.timestamp).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                }
+
+                const retryPrompt = findPrecedingPrompt(index);
+
+                return (
+                  <article key={msg.id} className="group flex items-start gap-3">
+                    <div className="w-7 h-7 rounded-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] flex items-center justify-center text-[var(--accent)] shrink-0 mt-0.5">
+                      <Sparkles className="w-3.5 h-3.5" />
+                    </div>
+                    <div className="flex-1 min-w-0 space-y-1.5">
+                      <div className="flex items-center gap-2 text-xs text-[var(--text-muted)]">
+                        <span className="font-semibold text-[var(--text-primary)]">Dex</span>
+                        <span>
+                          {new Date(msg.timestamp).toLocaleTimeString([], {
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
+                      </div>
+
+                      {msg.steps && (msg.steps.length > 0 || msg.status === 'running' || msg.status === 'waiting_approval' || msg.status === 'paused') && (
+                        <TaskDetailsDrawer status={msg.status} steps={msg.steps} />
+                      )}
+
+                      {msg.content ? (
+                        <MarkdownRenderer content={msg.content} />
+                      ) : msg.status === 'running' ? (
+                        <p className="text-[15px] text-[var(--text-secondary)]">
+                          {getExecutionProgressText(msg.status, msg.steps)}
+                        </p>
+                      ) : null}
+
+                      {/* Unobtrusive Message Actions */}
+                      {msg.content && (
+                        <div className="flex items-center gap-1 pt-1 opacity-70 group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
+                          <button
+                            type="button"
+                            onClick={() => handleCopy(msg.id, msg.content)}
+                            aria-label={copiedId === msg.id ? 'Copied response' : 'Copy response'}
+                            title="Copy response"
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            {copiedId === msg.id ? (
+                              <Check className="w-3.5 h-3.5 text-[var(--success)]" />
+                            ) : (
+                              <Copy className="w-3.5 h-3.5" />
+                            )}
+                            <span>{copiedId === msg.id ? 'Copied' : 'Copy'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (activeSpeakingId === msg.id) {
+                                ttsService.stop();
+                                setActiveSpeakingId(null);
+                              } else {
+                                setActiveSpeakingId(msg.id);
+                                void ttsService
+                                  .speak(msg.content)
+                                  .catch(() => {})
+                                  .finally(() => {
+                                    setActiveSpeakingId((cur) => (cur === msg.id ? null : cur));
+                                  });
+                              }
+                            }}
+                            aria-label={activeSpeakingId === msg.id ? 'Stop speaking' : 'Speak response'}
+                            title={activeSpeakingId === msg.id ? 'Stop speaking' : 'Speak response'}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                          >
+                            {activeSpeakingId === msg.id ? (
+                              <VolumeX className="w-3.5 h-3.5 text-[var(--accent)]" />
+                            ) : (
+                              <Volume2 className="w-3.5 h-3.5" />
+                            )}
+                            <span>{activeSpeakingId === msg.id ? 'Stop' : 'Speak'}</span>
+                          </button>
+
+                          {retryPrompt && !isExecuting && (
+                            <button
+                              type="button"
+                              onClick={() => void sendPrompt(retryPrompt)}
+                              aria-label="Retry request"
+                              title="Retry request"
+                              className="inline-flex items-center gap-1 px-2 py-1 rounded-[var(--radius-sm)] text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                            >
+                              <RotateCcw className="w-3.5 h-3.5" />
+                              <span>Retry</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  </article>
+                );
+              })}
+
+              {isExecuting && (
+                <div className="flex items-center justify-between gap-3 px-4 py-2.5 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs">
+                  <span className="flex items-center gap-2 text-[var(--text-secondary)]">
+                    <span className="w-2 h-2 rounded-full bg-[var(--accent)] animate-pulse" />
+                    <span>{getExecutionProgressText(execStatus === 'waiting_approval' ? 'waiting_approval' : execStatus === 'paused' ? 'paused' : 'running')}</span>
+                  </span>
+                  <span className="flex items-center gap-1.5">
+                    {execStatus === 'paused' ? (
+                      <button
+                        type="button"
+                        onClick={() => void resumeExecution()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--success-soft)] text-[var(--success)] font-medium cursor-pointer"
+                      >
+                        <Play className="w-3 h-3" /> Resume
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => void pauseExecution()}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--bg-elevated)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] font-medium cursor-pointer"
+                      >
+                        <Pause className="w-3 h-3" /> Pause
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => void cancelExecution()}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-[var(--radius-sm)] bg-[var(--error-soft)] text-[var(--error)] font-medium cursor-pointer"
+                    >
+                      <Square className="w-3 h-3" /> Stop
+                    </button>
+                  </span>
+                </div>
+              )}
+
+              <div ref={messagesEndRef} />
+            </div>
+          </div>
+
+          {/* Bottom Anchored Composer */}
+          <div className="px-4 sm:px-6 pb-4 pt-2 bg-[var(--bg-app)]">
+            <div className="max-w-3xl mx-auto">
+              <MessageComposer
+                value={inputValue}
+                onChange={setInputValue}
+                onSubmit={() => void sendPrompt(inputValue)}
+                isExecuting={isExecuting}
+                isAssistantListening={isAssistantActive || isWebSpeechActive}
+                isDictationListening={isDictationActive}
+                onToggleAssistantVoice={handleAssistantToggle}
+                onToggleDictation={handleDictationToggle}
+                dryRun={dryRun}
+                onToggleDryRun={() => setDryRun((v) => !v)}
+              />
+            </div>
+          </div>
+        </>
       )}
-
-      {/* Input Form */}
-      <div className="p-3 border-t border-[#1e2030] bg-[#11121c]">
-        <form onSubmit={handleSubmit} className="flex items-center gap-2">
-          <input
-            type="text"
-            maxLength={8000}
-            value={inputValue}
-            onChange={(e) => setInputValue(e.target.value)}
-            placeholder={
-              isExecuting
-                ? 'Dex is executing plan...'
-                : isAssistantActive || isWebSpeechActive
-                ? 'Voice Assistant listening (Speak now)...'
-                : isDictationActive
-                ? 'Dictation active (F8)...'
-                : 'Ask Dex to analyze, plan, or control Windows (F9 or click mic)...'
-            }
-            disabled={isExecuting}
-            className="flex-1 px-4 py-2.5 rounded-xl bg-[#181928] border border-[#2c2f48] focus:border-violet-500 focus:outline-none text-xs text-gray-100 placeholder-gray-500 transition-colors disabled:opacity-50"
-          />
-
-          {/* Voice Assistant Toggle Button (F9) */}
-          <button
-            type="button"
-            onClick={handleAssistantToggle}
-            className={`p-2.5 rounded-xl border transition-all flex items-center justify-center shrink-0 ${
-              isAssistantActive || isWebSpeechActive
-                ? 'bg-violet-600 text-white border-violet-400 shadow-lg shadow-violet-600/40 animate-pulse'
-                : 'bg-[#181928] hover:bg-[#23263b] text-gray-400 hover:text-violet-300 border-[#2c2f48]'
-            }`}
-            title={isAssistantActive || isWebSpeechActive ? 'Stop voice assistant' : 'Start Voice Assistant (F9 / Web Speech)'}
-              aria-label={isAssistantActive || isWebSpeechActive ? 'Stop voice assistant' : 'Start Voice Assistant'}
-          >
-            <Bot className="w-4 h-4" />
-          </button>
-
-          {/* Universal Dictation Toggle Button (F8) */}
-          <button
-            type="button"
-            onClick={handleDictationToggle}
-            className={`p-2.5 rounded-xl border transition-all flex items-center justify-center shrink-0 ${
-              isDictationActive
-                ? 'bg-cyan-500 text-white border-cyan-400 shadow-lg shadow-cyan-500/30 animate-pulse'
-                : 'bg-[#181928] hover:bg-[#23263b] text-gray-400 hover:text-cyan-300 border-[#2c2f48]'
-            }`}
-            title={isDictationActive ? 'Stop dictation' : 'Start Universal Dictation (F8)'}
-              aria-label={isDictationActive ? 'Stop dictation' : 'Start dictation'}
-          >
-            {isDictationActive ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
-          </button>
-
-          {/* Dry-run toggle: preview the plan (would-be tools/args/targets)
-              without actuating anything. */}
-          <button
-            type="button"
-            onClick={() => setDryRun((prev) => !prev)}
-            aria-pressed={dryRun}
-            title="Dry run: show the plan and would-be actions without executing anything"
-              aria-label="Toggle dry run preview"
-            className={`px-2.5 py-2.5 rounded-xl border text-[11px] font-semibold transition-all shrink-0 ${
-              dryRun
-                ? 'bg-amber-600/25 text-amber-300 border-amber-500/50'
-                : 'bg-[#181928] hover:bg-[#23263b] text-gray-400 hover:text-amber-300 border-[#2c2f48]'
-            }`}
-          >
-            Dry run
-          </button>
-
-          <button
-            type="submit"
-            disabled={!inputValue.trim() || isExecuting}
-            className="p-2.5 rounded-xl bg-violet-600 hover:bg-violet-500 text-white disabled:opacity-40 disabled:hover:bg-violet-600 transition-colors shadow-lg shadow-violet-600/30 flex items-center justify-center shrink-0"
-          >
-            <Send className="w-4 h-4" />
-          </button>
-        </form>
-      </div>
     </div>
   );
 };

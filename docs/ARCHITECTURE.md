@@ -53,6 +53,7 @@ graph TD
             KVTable["kv_store"]
             ExecTable["execution_history"]
             MemTable["memories"]
+            ConvTable["conversations & conversation_messages"]
         end
 
         subgraph SubsystemAmbient ["Ambient Intelligence & Proactive Supervisor"]

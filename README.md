@@ -22,7 +22,10 @@ Dex is a private, local-first Windows desktop assistant built with **Rust**, **T
   - Holo never writes project code. `coding_agent` (`delegate`) resolves saved project aliases, creates an isolated `git worktree`, streams `agy -p`, `claude -p`, or `codex exec` with a bounded timeout, runs worktree tests, summarizes `git diff --stat`, and classifies not-installed / not-logged-in / rate-limit / hung errors.
 - **Persistent MCP, Memory & Routines**:
   - Persistent stdio `McpSessionManager` with 15s per-request timeout, captured `stderr` ring buffer, and relevance-filtered tool schemas (`requires_approval = true`).
-  - Secret-guarded long-term memory (`MemoryView`: view, edit, delete, clear) and persistent scheduled/triggered **Routines** (`SchedulerView`: interval, phrase, startup, manual).
+  - Secret-guarded long-term memory (`MemoryView`: view, edit, delete, clear), persistent SQLite conversations (`ConversationsView`), and persistent scheduled/triggered **Automations** (`SchedulerView`: interval, phrase, startup, manual).
+- **Assistant-First Desktop UI (`Ctrl+K`)**:
+  - Collapsible assistant-first navigation (`Assistant`, `Conversations`, `Automations`, `Memory`, `Voice & Dictation`, `Skills`, `Activity`, collapsible `Advanced`, and categorized `Settings`).
+  - System/Dark/Light theme tokens, safe Markdown rendering, conversational task-details drawer, and keyboard-first Command Palette (`Ctrl+K`).
 - **First-Run Setup & Windows Installers**:
   - Preflight diagnostics verify `llama-server`, Holo3.1-4B GGUF, `mmproj`, microphone, speaker/Piper, screen capture, and Telegram with actionable fixes.
   - Windows installers build via `npm run tauri build` (`Dex_0.3.0_x64-setup.exe` and `Dex_0.3.0_x64_en-US.msi`, unsigned unless `TAURI_SIGNING_PRIVATE_KEY` is set).
@@ -51,6 +54,7 @@ npm run tauri build
 ## Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — System topology and subsystems
+- [docs/UX_REDESIGN.md](docs/UX_REDESIGN.md) — Assistant-first UI/UX architecture, design tokens, and navigation
 - [docs/SECURITY.md](docs/SECURITY.md) — `SecretRedactor`, local bridge auth, and workspace containment
 - [docs/PRIVACY.md](docs/PRIVACY.md) — `PrivacyGate` permission matrix
 - [docs/HEX_PARITY.md](docs/HEX_PARITY.md) — Hex Windows parity matrix (M0–M5)

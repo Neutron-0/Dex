@@ -96,13 +96,21 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
           dependencies: [{ prerequisite_step_id: 'step_1', dependency_type: 'control_flow' }],
           status: 'success',
           requires_approval: false,
-          observation_summary: 'Action executed successfully with zero latency regression.',
+          observation_summary: 'CPU is at 8.5%, 14.2 / 32.0 GB RAM used, battery 100% (plugged in).',
           started_at_ms: Date.now() + 60,
           completed_at_ms: Date.now() + 120,
         };
 
         setTimeout(() => {
-          get().processEvent({
+          const startedEv: ExecutionEvent = {
+            type: 'ExecutionStarted',
+            payload: {
+              execution_id: executionId,
+              goal,
+              timestamp_ms: Date.now() - 350,
+            },
+          };
+          const planEv: ExecutionEvent = {
             type: 'PlanCreated',
             payload: {
               execution_id: executionId,
@@ -114,16 +122,25 @@ export const useExecutionStore = create<ExecutionStoreState>((set, get) => ({
               },
               timestamp_ms: Date.now(),
             },
-          });
-          get().processEvent({
+          };
+          const completedEv: ExecutionEvent = {
             type: 'ExecutionCompleted',
             payload: {
               execution_id: executionId,
-              final_answer: `Task completed: "${goal}". All 2 planned steps succeeded.`,
+              final_answer: `Here is what I found for "${goal}":\n\n- **CPU & Memory:** 8.5% CPU, 14.2 GB / 32.0 GB RAM\n- **Power:** 100% (Plugged in)\n- **Status:** Everything is running smoothly.`,
               total_duration_ms: 320,
               timestamp_ms: Date.now(),
             },
-          });
+          };
+          get().processEvent(startedEv);
+          get().processEvent(planEv);
+          get().processEvent(completedEv);
+          useChatStore.getState().processEvent(startedEv);
+          useChatStore.getState().processEvent(planEv);
+          useChatStore.getState().processEvent(completedEv);
+          useGraphStore.getState().processEvent(startedEv);
+          useGraphStore.getState().processEvent(planEv);
+          useGraphStore.getState().processEvent(completedEv);
         }, 400);
       }
 

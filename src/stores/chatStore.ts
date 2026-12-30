@@ -1,7 +1,16 @@
-// Chat Store — Human-Readable Projection of Execution
+// Chat Store — Human-Readable Projection of Execution & Active Conversation
 
 import { create } from 'zustand';
 import { ExecutionEvent } from '../types/execution';
+import { useConversationStore } from './conversationStore';
+
+export interface ChatStepSummary {
+  stepNumber: number;
+  intent: string;
+  toolName?: string | null;
+  status: string;
+  observation?: string | null;
+}
 
 export interface ChatMessage {
   id: string;
@@ -10,13 +19,7 @@ export interface ChatMessage {
   timestamp: number;
   executionId?: string;
   status?: 'running' | 'completed' | 'failed' | 'waiting_approval' | 'cancelled' | 'paused';
-  steps?: {
-    stepNumber: number;
-    intent: string;
-    toolName?: string | null;
-    status: string;
-    observation?: string | null;
-  }[];
+  steps?: ChatStepSummary[];
 }
 
 export interface ApprovalDialogState {
@@ -35,31 +38,29 @@ interface ChatStoreState {
 
   setInputValue: (val: string) => void;
   addMessage: (msg: Omit<ChatMessage, 'id' | 'timestamp'>) => string;
+  setMessages: (msgs: ChatMessage[]) => void;
+  clearMessages: () => void;
+  openConversation: (conversationId: string) => Promise<void>;
+  startNewChat: () => void;
   setApprovalDialog: (dialog: ApprovalDialogState | null) => void;
   processEvent: (event: ExecutionEvent) => void;
 }
 
 const MAX_CHAT_MESSAGES = 300;
 
-/** Bound retained transcript size (long sessions with large answers
- * otherwise grow memory/render cost without limit). The welcome message
- * is always kept; the newest messages win. */
 function capMessages(msgs: ChatMessage[]): ChatMessage[] {
   if (msgs.length <= MAX_CHAT_MESSAGES) return msgs;
-  const welcome = msgs.filter((m) => m.id === 'welcome');
-  const rest = msgs.filter((m) => m.id !== 'welcome');
-  return [...welcome, ...rest.slice(-(MAX_CHAT_MESSAGES - welcome.length))];
+  return msgs.slice(-MAX_CHAT_MESSAGES);
+}
+
+function persistIfActive(msg: ChatMessage): void {
+  const convId = useConversationStore.getState().activeConversationId;
+  if (!convId) return;
+  void useConversationStore.getState().persistMessage(convId, msg);
 }
 
 export const useChatStore = create<ChatStoreState>((set, get) => ({
-  messages: [
-    {
-      id: 'welcome',
-      role: 'assistant',
-      content: 'Hello! I am Dex, your ambient AI companion. How can I help you on Windows today?',
-      timestamp: Date.now(),
-    },
-  ],
+  messages: [],
   inputValue: '',
   approvalDialog: null,
 
@@ -73,7 +74,45 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       timestamp: Date.now(),
     };
     set((state) => ({ messages: capMessages([...state.messages, newMsg]) }));
+    persistIfActive(newMsg);
     return id;
+  },
+
+  setMessages: (msgs) => set({ messages: capMessages(msgs) }),
+
+  clearMessages: () => set({ messages: [] }),
+
+  openConversation: async (conversationId: string) => {
+    const data = await useConversationStore.getState().loadConversation(conversationId);
+    if (!data) {
+      set({ messages: [] });
+      return;
+    }
+    const hydrated: ChatMessage[] = data.messages.map((m) => {
+      let steps: ChatStepSummary[] | undefined;
+      if (m.steps_json) {
+        try {
+          steps = JSON.parse(m.steps_json) as ChatStepSummary[];
+        } catch {
+          steps = undefined;
+        }
+      }
+      return {
+        id: m.id,
+        role: m.role,
+        content: m.content,
+        timestamp: m.timestamp_ms,
+        executionId: m.execution_id ?? undefined,
+        status: (m.status as ChatMessage['status']) ?? undefined,
+        steps,
+      };
+    });
+    set({ messages: capMessages(hydrated) });
+  },
+
+  startNewChat: () => {
+    useConversationStore.getState().startNewConversation();
+    set({ messages: [], inputValue: '' });
   },
 
   setApprovalDialog: (dialog) => set({ approvalDialog: dialog }),
@@ -84,9 +123,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
     switch (type) {
       case 'ExecutionStarted': {
-        const msgId = uuid();
         const execMessage: ChatMessage = {
-          id: msgId,
+          id: uuid(),
           role: 'assistant',
           content: '',
           timestamp: payload.timestamp_ms,
@@ -95,110 +133,113 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           steps: [],
         };
         set({ messages: capMessages([...messages, execMessage]) });
+        persistIfActive(execMessage);
         break;
       }
 
       case 'PlanCreated': {
-        set({
-          messages: messages.map((m) =>
-            m.executionId === payload.execution_id
-              ? {
-                  ...m,
-                  steps: payload.plan.steps.map((s) => ({
-                    stepNumber: s.step_number,
-                    intent: s.intent,
-                    toolName: s.tool_name,
-                    status: s.status,
-                    observation: s.observation_summary,
-                  })),
-                }
-              : m
-          ),
-        });
+        const updated = messages.map((m) =>
+          m.executionId === payload.execution_id
+            ? {
+                ...m,
+                steps: payload.plan.steps.map((s) => ({
+                  stepNumber: s.step_number,
+                  intent: s.intent,
+                  toolName: s.tool_name,
+                  status: s.status,
+                  observation: s.observation_summary,
+                })),
+              }
+            : m
+        );
+        set({ messages: updated });
+        const target = updated.find((m) => m.executionId === payload.execution_id && m.role === 'assistant');
+        if (target) persistIfActive(target);
         break;
       }
 
       case 'StepStarted': {
-        set({
-          messages: messages.map((m) => {
-            if (m.executionId !== payload.execution_id) return m;
-            const existingSteps = m.steps || [];
-            const stepExists = existingSteps.some((s) => s.stepNumber === payload.step_number);
-            const steps = stepExists
-              ? existingSteps.map((s) =>
-                  s.stepNumber === payload.step_number
-                    ? { ...s, status: 'executing', intent: payload.intent, toolName: payload.tool_name }
-                    : s
-                )
-              : [
-                  ...existingSteps,
-                  {
-                    stepNumber: payload.step_number,
-                    intent: payload.intent,
-                    toolName: payload.tool_name,
-                    status: 'executing',
-                    observation: null,
-                  },
-                ];
-            return { ...m, steps };
-          }),
+        const updated = messages.map((m) => {
+          if (m.executionId !== payload.execution_id) return m;
+          const existingSteps = m.steps || [];
+          const stepExists = existingSteps.some((s) => s.stepNumber === payload.step_number);
+          const steps = stepExists
+            ? existingSteps.map((s) =>
+                s.stepNumber === payload.step_number
+                  ? { ...s, status: 'executing', intent: payload.intent, toolName: payload.tool_name }
+                  : s
+              )
+            : [
+                ...existingSteps,
+                {
+                  stepNumber: payload.step_number,
+                  intent: payload.intent,
+                  toolName: payload.tool_name,
+                  status: 'executing',
+                  observation: null,
+                },
+              ];
+          return { ...m, steps };
         });
+        set({ messages: updated });
         break;
       }
 
       case 'StepCompleted': {
-        set({
-          messages: messages.map((m) => {
-            if (m.executionId !== payload.execution_id) return m;
-            const existingSteps = m.steps || [];
-            const stepExists = existingSteps.some((s) => s.stepNumber === payload.step_number);
-            const steps = stepExists
-              ? existingSteps.map((s) =>
-                  s.stepNumber === payload.step_number
-                    ? { ...s, status: 'success', observation: payload.observation_summary }
-                    : s
-                )
-              : [
-                  ...existingSteps,
-                  {
-                    stepNumber: payload.step_number,
-                    intent: `Step ${payload.step_number}`,
-                    toolName: null,
-                    status: 'success',
-                    observation: payload.observation_summary,
-                  },
-                ];
-            return { ...m, steps };
-          }),
+        const updated = messages.map((m) => {
+          if (m.executionId !== payload.execution_id) return m;
+          const existingSteps = m.steps || [];
+          const stepExists = existingSteps.some((s) => s.stepNumber === payload.step_number);
+          const steps = stepExists
+            ? existingSteps.map((s) =>
+                s.stepNumber === payload.step_number
+                  ? { ...s, status: 'success', observation: payload.observation_summary }
+                  : s
+              )
+            : [
+                ...existingSteps,
+                {
+                  stepNumber: payload.step_number,
+                  intent: `Step ${payload.step_number}`,
+                  toolName: null,
+                  status: 'success',
+                  observation: payload.observation_summary,
+                },
+              ];
+          return { ...m, steps };
         });
+        set({ messages: updated });
+        const target = updated.find((m) => m.executionId === payload.execution_id && m.role === 'assistant');
+        if (target) persistIfActive(target);
         break;
       }
 
       case 'StepFailed': {
-        set({
-          messages: messages.map((m) => {
-            if (m.executionId !== payload.execution_id) return m;
-            const existingSteps = m.steps || [];
-            const stepExists = existingSteps.some((s) => s.stepNumber === payload.step_number);
-            const steps = stepExists
-              ? existingSteps.map((s) =>
-                  s.stepNumber === payload.step_number
-                    ? { ...s, status: 'failed', observation: payload.error }
-                    : s
-                )
-              : [
-                  ...existingSteps,
-                  {
-                    stepNumber: payload.step_number,
-                    intent: `Step ${payload.step_number}`,
-                    toolName: null,
-                    status: 'failed',
-                    observation: payload.error,
-                  },
-                ];
-            return { ...m, steps };
-          }),
+        const updated = messages.map((m) => {
+          if (m.executionId !== payload.execution_id) return m;
+          const existingSteps = m.steps || [];
+          const stepExists = existingSteps.some((s) => s.stepNumber === payload.step_number);
+          const steps = stepExists
+            ? existingSteps.map((s) =>
+                s.stepNumber === payload.step_number
+                  ? { ...s, status: 'failed', observation: payload.error }
+                  : s
+              )
+            : [
+                ...existingSteps,
+                {
+                  stepNumber: payload.step_number,
+                  intent: `Step ${payload.step_number}`,
+                  toolName: null,
+                  status: 'failed',
+                  observation: payload.error,
+                },
+              ];
+          return { ...m, steps };
         });
+        set({ messages: updated });
+        const target = updated.find((m) => m.executionId === payload.execution_id && m.role === 'assistant');
+        if (target) persistIfActive(target);
         break;
       }
 
@@ -223,12 +264,23 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 
       case 'ApprovalResolved': {
         const open = get().approvalDialog;
-        // Only the dialog that asked for this decision may close. A
-        // resolution for another run (or another step) must not dismiss a
-        // pending question — the user would never answer it.
         const matchesOpen =
           !!open && open.executionId === payload.execution_id && open.stepId === payload.step_id;
         const toolLabel = matchesOpen ? open?.toolName ?? 'step' : 'step';
+        const auditMsg: ChatMessage = {
+          id: uuid(),
+          role: 'system',
+          content:
+            payload.step_id === '__plan__'
+              ? payload.approved
+                ? 'Approved plan — execution will proceed'
+                : 'Rejected plan — nothing was executed'
+              : payload.approved
+                ? `Approved: ${toolLabel} (step ${payload.step_id})`
+                : `Rejected: ${toolLabel} (step ${payload.step_id}) — action was not executed`,
+          timestamp: payload.timestamp_ms,
+          executionId: payload.execution_id,
+        };
         set({
           approvalDialog: matchesOpen ? null : open,
           messages: capMessages([
@@ -237,47 +289,30 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
                 ? { ...m, status: 'running' as const }
                 : m
             ),
-            // Persist the decision in the transcript: "did I approve that
-            // delete?" must be answerable after the run, not just while the
-            // modal was open.
-            {
-              id: uuid(),
-              role: 'system',
-              content:
-                payload.step_id === '__plan__'
-                  ? payload.approved
-                    ? 'Approved plan — execution will proceed'
-                    : 'Rejected plan — nothing was executed'
-                  : payload.approved
-                    ? `Approved: ${toolLabel} (step ${payload.step_id})`
-                    : `Rejected: ${toolLabel} (step ${payload.step_id}) — action was not executed`,
-              timestamp: payload.timestamp_ms,
-              executionId: payload.execution_id,
-            },
+            auditMsg,
           ]),
         });
+        persistIfActive(auditMsg);
         break;
       }
 
       case 'ExecutionCompleted': {
-        // Only the assistant execution message takes the final answer:
-        // system approval-audit messages for this run must survive
-        // (mapping every executionId match overwrote them).
         const found = messages.some(
           (m) => m.executionId === payload.execution_id && m.role === 'assistant'
         );
         if (found) {
-          set({
-            messages: messages.map((m) =>
-              m.executionId === payload.execution_id && m.role === 'assistant'
-                ? {
-                    ...m,
-                    content: payload.final_answer,
-                    status: 'completed',
-                  }
-                : m
-            ),
-          });
+          const updated = messages.map((m) =>
+            m.executionId === payload.execution_id && m.role === 'assistant'
+              ? {
+                  ...m,
+                  content: payload.final_answer,
+                  status: 'completed' as const,
+                }
+              : m
+          );
+          set({ messages: updated });
+          const target = updated.find((m) => m.executionId === payload.execution_id && m.role === 'assistant');
+          if (target) persistIfActive(target);
         } else {
           const newMsg: ChatMessage = {
             id: uuid(),
@@ -289,6 +324,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             steps: [],
           };
           set({ messages: capMessages([...messages, newMsg]) });
+          persistIfActive(newMsg);
         }
         break;
       }
@@ -298,17 +334,18 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           (m) => m.executionId === payload.execution_id && m.role === 'assistant'
         );
         if (found) {
-          set({
-            messages: messages.map((m) =>
-              m.executionId === payload.execution_id && m.role === 'assistant'
-                ? {
-                    ...m,
-                    content: m.content || `Execution failed: ${payload.error}`,
-                    status: 'failed',
-                  }
-                : m
-            ),
-          });
+          const updated = messages.map((m) =>
+            m.executionId === payload.execution_id && m.role === 'assistant'
+              ? {
+                  ...m,
+                  content: m.content || `Execution failed: ${payload.error}`,
+                  status: 'failed' as const,
+                }
+              : m
+          );
+          set({ messages: updated });
+          const target = updated.find((m) => m.executionId === payload.execution_id && m.role === 'assistant');
+          if (target) persistIfActive(target);
         } else {
           const newMsg: ChatMessage = {
             id: uuid(),
@@ -320,27 +357,27 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             steps: [],
           };
           set({ messages: capMessages([...messages, newMsg]) });
+          persistIfActive(newMsg);
         }
         break;
       }
 
       case 'ExecutionCancelled': {
-        // Without this case a cancelled run's message stayed "running"
-        // (spinning) forever.
-        set({
-          messages: messages.map((m) => {
-            if (m.executionId !== payload.execution_id || m.role !== 'assistant') return m;
-            return {
-              ...m,
-              status: 'cancelled' as const,
-              steps: m.steps?.map((s) =>
-                s.status === 'running' || s.status === 'executing'
-                  ? { ...s, status: 'cancelled' }
-                  : s
-              ),
-            };
-          }),
+        const updated = messages.map((m) => {
+          if (m.executionId !== payload.execution_id || m.role !== 'assistant') return m;
+          return {
+            ...m,
+            status: 'cancelled' as const,
+            steps: m.steps?.map((s) =>
+              s.status === 'running' || s.status === 'executing'
+                ? { ...s, status: 'cancelled' }
+                : s
+            ),
+          };
         });
+        set({ messages: updated });
+        const target = updated.find((m) => m.executionId === payload.execution_id && m.role === 'assistant');
+        if (target) persistIfActive(target);
         break;
       }
 
@@ -370,5 +407,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
 }));
 
 function uuid(): string {
-  return Math.random().toString(36).substring(2, 9);
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `msg_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
 }
