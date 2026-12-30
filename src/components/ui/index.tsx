@@ -285,11 +285,13 @@ export const Dialog: React.FC<DialogProps> = ({
 }) => {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
+  const closingFromPropRef = useRef(false);
 
   useEffect(() => {
     const el = dialogRef.current;
     if (!el) return;
     if (open) {
+      closingFromPropRef.current = false;
       previousFocusRef.current =
         document.activeElement instanceof HTMLElement ? document.activeElement : null;
       if (!el.open && typeof el.showModal === 'function') {
@@ -297,6 +299,7 @@ export const Dialog: React.FC<DialogProps> = ({
       }
     } else {
       if (el.open && typeof el.close === 'function') {
+        closingFromPropRef.current = true;
         el.close();
       }
       if (previousFocusRef.current && previousFocusRef.current.isConnected) {
@@ -312,6 +315,10 @@ export const Dialog: React.FC<DialogProps> = ({
       aria-labelledby={titleId}
       onClose={(e) => {
         e.currentTarget.returnValue = '';
+        if (closingFromPropRef.current) {
+          closingFromPropRef.current = false;
+          return;
+        }
         onClose();
       }}
       onClick={(e) => {

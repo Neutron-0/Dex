@@ -1,8 +1,17 @@
 # DEX — System Capabilities & Verification Status
 
-> See [README.md](../README.md) for setup and commands, [HEX_PARITY.md](HEX_PARITY.md) for the Hex integration roadmap (M0–M5), [ARCHITECTURE.md](ARCHITECTURE.md) for system topology, [SECURITY.md](SECURITY.md) for security boundaries, and [PRIVACY.md](PRIVACY.md) for privacy policy enforcement.
+> See [README.md](../README.md) for setup and commands, [BUGS.md](BUGS.md) for the Phase 0 audit register, [HEX_PARITY.md](HEX_PARITY.md) for the Hex integration roadmap (M0–M5), [ARCHITECTURE.md](ARCHITECTURE.md) for system topology, [SECURITY.md](SECURITY.md) for security boundaries, and [PRIVACY.md](PRIVACY.md) for privacy policy enforcement.
 
-**Branch Policy:** Work proceeds one milestone at a time on short-lived branches merged via PR after `Windows Verification CI` passes.
+**Branch Policy:** One short branch and PR per phase. Merge when gate passes and `Windows Verification CI` is green, tag `main` before each merge, then delete the branch.
+**Verification Label Policy:** Code checked only with builds, mocks, fixtures, and CI is labeled **CODE COMPLETE, NOT TESTED LIVE**. Live mic, screen, desktop, and model runs are excluded from this master run.
+
+---
+
+## 0. Master Run Resume Point
+
+- **PR #3 (`ux/assistant-first-redesign`):** Reviewed, screenshot rounds & scorecards removed, merged to `main` (`655857f`, pre-merge tag `pre-pr3-merge`). `Dialog` / `ApprovalModal` programmatic-close & unmount fix carried onto `phase0/code-audit`.
+- **Phase 0 (Code Audit):** `CODE COMPLETE, NOT TESTED LIVE` — Full trace and register written to [docs/BUGS.md](BUGS.md) (57 items, every item with severity and phase).
+- **Next:** Phase 1 (Setup and wiring).
 
 ---
 

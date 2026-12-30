@@ -1,7 +1,7 @@
 // Approval Modal for Security & Human-in-the-loop Gates
 // Uses native <dialog> via our Dialog primitive, preserving all ApprovalService semantics.
 
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Check, ChevronDown, ChevronRight, ShieldAlert, Terminal, X } from 'lucide-react';
 import { useChatStore } from '../../stores/chatStore';
 import { useExecutionStore } from '../../stores/executionStore';
@@ -41,10 +41,13 @@ export const ApprovalModal: React.FC = () => {
     [approvalDialog?.argsJson]
   );
 
-  if (!approvalDialog || !isOpen) return null;
+  useEffect(() => {
+    setError(null);
+    setShowRaw(false);
+  }, [approvalDialog?.executionId, approvalDialog?.stepId]);
 
   const handleResolve = async (approved: boolean) => {
-    if (pending) return;
+    if (pending || !approvalDialog) return;
     setPending(true);
     setError(null);
     const captured = approvalDialog;
@@ -68,11 +71,16 @@ export const ApprovalModal: React.FC = () => {
   return (
     <Dialog
       open={isOpen}
-      onClose={() => void handleResolve(false)}
+      onClose={() => {
+        if (!pending && approvalDialog) {
+          void handleResolve(false);
+        }
+      }}
       titleId="approval-title"
       className="w-full max-w-lg"
     >
-      <div className="space-y-4">
+      {approvalDialog ? (
+        <div className="space-y-4">
         <div className="flex items-start gap-3">
           <div className="p-2.5 rounded-[var(--radius-md)] bg-[var(--warning-soft)] border border-[var(--warning-border)] text-[var(--warning)] shrink-0">
             <ShieldAlert className="w-5 h-5" />
@@ -159,6 +167,7 @@ export const ApprovalModal: React.FC = () => {
           </Button>
         </div>
       </div>
+      ) : null}
     </Dialog>
   );
 };
