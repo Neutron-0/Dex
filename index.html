@@ -1,10 +1,11 @@
 <!doctype html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
+    <meta name="color-scheme" content="light dark" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Dex — Ambient AI Assistant</title>
+    <title>Dex — Personal AI Assistant</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Fira+Code:wght@400;500;600&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
@@ -78,7 +79,7 @@
     </style>
     <script src="/boot.js"></script>
   </head>
-  <body class="bg-transparent text-[#c5c6c7] font-sans antialiased select-none overflow-hidden h-screen w-screen">
+  <body class="bg-transparent font-sans antialiased select-none overflow-hidden h-screen w-screen">
     <div id="root" class="h-full w-full"></div>
     <!-- Sibling of #root on purpose: React owns #root and would clear it.
          The stand-in is the Cyber Cat idle animation itself (copied from the
