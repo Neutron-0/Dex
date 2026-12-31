@@ -67,6 +67,12 @@ const SkillsView = lazy(() =>
 const VoiceView = lazy(() =>
   import('../features/voice/VoiceView').then((m) => ({ default: m.VoiceView }))
 );
+const CaptureView = lazy(() =>
+  import('../features/capture/CaptureView').then((m) => ({ default: m.CaptureView }))
+);
+const MeetingsView = lazy(() =>
+  import('../features/meetings/MeetingsView').then((m) => ({ default: m.MeetingsView }))
+);
 const OnboardingWizard = lazy(() =>
   import('../features/onboarding/OnboardingWizard').then((m) => ({ default: m.OnboardingWizard }))
 );
@@ -477,6 +483,10 @@ export const AppLayout: React.FC = () => {
                 <MemoryView />
               ) : activeTab === 'voice' ? (
                 <VoiceView />
+              ) : activeTab === 'capture' ? (
+                <CaptureView />
+              ) : activeTab === 'meetings' ? (
+                <MeetingsView />
               ) : activeTab === 'skills' ? (
                 <SkillsView />
               ) : activeTab === 'activity' ? (

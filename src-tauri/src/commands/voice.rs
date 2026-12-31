@@ -398,6 +398,59 @@ pub async fn list_audio_input_devices() -> Result<Vec<AudioInputDeviceInfo>, Str
 }
 
 #[tauri::command]
+pub async fn list_speech_models() -> Result<Vec<crate::voice::asr::catalog::SpeechModelEntry>, String> {
+    Ok(crate::voice::asr::catalog::list_speech_models())
+}
+
+#[tauri::command]
+pub async fn import_custom_asr_model(
+    path: String,
+    display_name: Option<String>,
+) -> Result<crate::voice::asr::catalog::SpeechModelEntry, String> {
+    crate::voice::asr::catalog::import_custom_asr_model(
+        std::path::Path::new(&path),
+        display_name.as_deref(),
+    )
+}
+
+#[tauri::command]
+pub async fn switch_speech_model(
+    model_id: String,
+    voice: State<'_, VoicePipelineHandle>,
+) -> Result<String, String> {
+    let mut settings = crate::state::settings::load_settings();
+    settings.parakeet_model = model_id.clone();
+    crate::state::settings::save_settings(&settings)?;
+    if matches!(model_id.as_str(), "parakeet_unified_en" | "parakeet_v3") {
+        let pipeline = voice.0.lock().await;
+        pipeline
+            .parakeet
+            .set_model(crate::voice::asr::ParakeetModelId::from_str_lenient(&model_id));
+    }
+    Ok(model_id)
+}
+
+#[tauri::command]
+pub async fn get_output_pipeline() -> Result<crate::voice::output_pipeline::OutputPipelineConfig, String> {
+    Ok(crate::voice::output_pipeline::load_config())
+}
+
+#[tauri::command]
+pub async fn save_output_pipeline(
+    config: crate::voice::output_pipeline::OutputPipelineConfig,
+) -> Result<(), String> {
+    for step in &config.default_steps {
+        crate::voice::output_pipeline::OutputPipelineConfig::validate_step_safety(step)?;
+    }
+    for steps in config.app_overrides.values() {
+        for step in steps {
+            crate::voice::output_pipeline::OutputPipelineConfig::validate_step_safety(step)?;
+        }
+    }
+    crate::voice::output_pipeline::save_config(&config)
+}
+
+#[tauri::command]
 pub async fn paste_last_dictation(
     voice: State<'_, VoicePipelineHandle>,
 ) -> Result<String, String> {

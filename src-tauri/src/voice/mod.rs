@@ -13,6 +13,7 @@ pub mod formatter;
 pub mod history;
 pub mod injector;
 pub mod metrics;
+pub mod output_pipeline;
 pub mod pipeline;
 pub mod profile;
 pub mod router;

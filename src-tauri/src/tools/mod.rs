@@ -7,6 +7,7 @@ pub mod computer;
 pub mod computer_use;
 pub mod files;
 pub mod git;
+pub mod hex_tools;
 pub mod memory;
 pub mod orchestrator;
 pub mod registry;
@@ -102,6 +103,11 @@ pub fn create_default_tool_registry() -> ToolRegistry {
     // Executable Skills & Self-Engineering
     reg.register(Arc::new(skills::ExecuteSkillTool));
     reg.register(Arc::new(skills::SelfEngineerSkillTool));
+
+    // Hex Parity Tools (read-only, fenced <untrusted_data>)
+    reg.register(Arc::new(hex_tools::OcrScreenshotTool));
+    reg.register(Arc::new(hex_tools::SearchMeetingsTool));
+    reg.register(Arc::new(hex_tools::GetMeetingNotesTool));
 
     reg
 }

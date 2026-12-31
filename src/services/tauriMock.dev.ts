@@ -817,6 +817,93 @@ export async function mockInvoke<T>(cmd: string, args: Record<string, unknown> =
         models_root_dir: '',
       } as unknown as T;
 
+    case 'list_speech_models':
+      return [
+        {
+          id: 'parakeet_unified_en',
+          display_name: 'Parakeet Unified EN (0.6B Q8_0)',
+          family: 'Parakeet',
+          languages: 'English',
+          approx_size_mb: 697,
+          license: 'CC-BY-4.0',
+          supports_streaming: false,
+          installed: false,
+        },
+      ] as unknown as T;
+
+    case 'import_custom_asr_model':
+      return {
+        id: 'custom_mock',
+        display_name: 'Custom Mock Model',
+        family: 'Custom',
+        languages: 'Custom',
+        approx_size_mb: 1,
+        license: 'User-supplied',
+        supports_streaming: false,
+        installed: true,
+      } as unknown as T;
+
+    case 'switch_speech_model':
+      return String(args.modelId ?? 'parakeet_unified_en') as unknown as T;
+
+    case 'get_output_pipeline':
+      return {
+        default_steps: [
+          { kind: 'replacements', enabled: true, approved: true },
+          { kind: 'builtin_cleanup', enabled: true, approved: true },
+          { kind: 'user_script', enabled: false, approved: false },
+          { kind: 'holo_polish', enabled: false, approved: true },
+        ],
+        app_overrides: {},
+      } as unknown as T;
+
+    case 'save_output_pipeline':
+    case 'clear_screenshot_history':
+      return undefined as unknown as T;
+
+    case 'get_screenshot_history':
+      return { enabled: false, items: [] } as unknown as T;
+
+    case 'set_screenshot_history_enabled':
+      return Boolean(args.enabled) as unknown as T;
+
+    case 'delete_screenshot_history_item':
+    case 'delete_meeting':
+      return true as unknown as T;
+
+    case 'get_screen_recording_status':
+      return { recording: false, note_count: 0 } as unknown as T;
+
+    case 'start_screen_recording':
+      return { recording: true, kind: String(args.kind ?? 'screen'), session_id: 'rec_mock', note_count: 0 } as unknown as T;
+
+    case 'stop_screen_recording':
+      return { recording: false, note_count: 0 } as unknown as T;
+
+    case 'get_meeting_status':
+      return { recording: false, consent_confirmed: false } as unknown as T;
+
+    case 'list_meetings':
+      return [] as unknown as T;
+
+    case 'capture_screenshot':
+    case 'save_edited_screenshot':
+      return { id: 'cap_mock', path: '', mode: String(args.mode ?? 'edited'), width: 640, height: 360, created_at_ms: Date.now() } as unknown as T;
+
+    case 'ocr_screen_region':
+      return 'OCR mock result (DEV ONLY)' as unknown as T;
+
+    case 'save_annotation_package':
+      return { id: 'ann_mock', created_at_ms: Date.now(), transcript: '', frame_paths: [], strokes_json: '[]', manifest_path: 'mock.dexannotation' } as unknown as T;
+
+    case 'start_meeting_recording':
+      return { recording: true, meeting_id: 'mtg_mock', title: String(args.title ?? 'Meeting'), started_at_ms: Date.now(), consent_confirmed: true } as unknown as T;
+
+    case 'stop_meeting_recording':
+    case 'transcribe_media_file':
+    case 'update_meeting_notes':
+      return { id: 'mtg_mock', title: 'Mock Meeting', created_at_ms: Date.now(), duration_ms: 0, segments: [], notes: '' } as unknown as T;
+
     case 'download_parakeet_model':
       if (!args.confirmed) throw new Error('Download requires confirmation');
       return {

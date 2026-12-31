@@ -5,6 +5,7 @@ import {
   Activity,
   Bot,
   CalendarClock,
+  Camera,
   Cat,
   ChevronDown,
   ChevronRight,
@@ -21,6 +22,7 @@ import {
   Plus,
   Settings,
   Sparkles,
+  Users,
   Zap,
 } from 'lucide-react';
 import { TabType } from './tabUtils';
@@ -53,6 +55,8 @@ const PRIMARY_NAV: NavItemDef[] = [
 ];
 
 const CAPABILITY_NAV: NavItemDef[] = [
+  { id: 'capture', label: 'Capture & Annotate', icon: <Camera className="w-4 h-4 shrink-0" /> },
+  { id: 'meetings', label: 'Meetings', icon: <Users className="w-4 h-4 shrink-0" /> },
   { id: 'skills', label: 'Skills', icon: <Zap className="w-4 h-4 shrink-0" /> },
   { id: 'activity', label: 'Activity', icon: <Activity className="w-4 h-4 shrink-0" /> },
 ];
