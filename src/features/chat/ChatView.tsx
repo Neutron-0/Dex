@@ -13,6 +13,7 @@ import { MarkdownRenderer } from '../../components/MarkdownRenderer';
 import { MessageComposer } from './MessageComposer';
 import { TaskDetailsDrawer, getExecutionProgressText } from './TaskDetailsDrawer';
 import { Button } from '../../components/ui';
+import { resolveErrorFix } from '../../components/ActivityLine';
 import { ttsService } from '../../services/ttsService';
 import { webSpeechService } from '../../services/webSpeechService';
 import { isTauri } from '../../services/tauriBridge';
@@ -162,12 +163,31 @@ export const ChatView: React.FC = () => {
             <div className="space-y-4">
               {messages.map((msg, index) => {
                 if (msg.role === 'system') {
+                  const looksLikeError = /could not|failed|error|unreachable|offline|stopped/i.test(msg.content);
+                  const fix = looksLikeError ? resolveErrorFix(msg.content) : null;
                   return (
                     <div
                       key={msg.id}
-                      className="text-[12px] text-[var(--text-muted)] border-l-2 border-[var(--border-strong)] pl-2.5 py-0.5"
+                      className={`flex flex-wrap items-center justify-between gap-2 text-[12px] border-l-2 pl-2.5 py-1 ${
+                        looksLikeError
+                          ? 'border-[var(--state-error)] text-[var(--text-primary)]'
+                          : 'border-[var(--border-strong)] text-[var(--text-muted)]'
+                      }`}
                     >
-                      {msg.content}
+                      <span className="min-w-0 flex-1">{msg.content}</span>
+                      {fix && (
+                        <Button
+                          size="sm"
+                          variant="secondary"
+                          onClick={() =>
+                            window.dispatchEvent(
+                              new CustomEvent('dex:navigate-tab', { detail: fix.tab })
+                            )
+                          }
+                        >
+                          {fix.label}
+                        </Button>
+                      )}
                     </div>
                   );
                 }

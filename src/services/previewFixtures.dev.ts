@@ -137,8 +137,10 @@ export function applyDevPreviewState(preview: string): void {
     return;
   }
 
-  if (preview === 'setup') {
+  if (preview === 'setup' || preview.startsWith('setup-')) {
+    const stepNum = preview.startsWith('setup-') ? Number(preview.slice(6)) || 1 : 6;
     useOnboardingStore.setState({
+      currentStep: stepNum,
       status: {
         ...useOnboardingStore.getState().status,
         is_completed: false,

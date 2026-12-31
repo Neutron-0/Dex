@@ -30,7 +30,7 @@ export const StepCard: React.FC<StepCardProps> = ({
       >
         <div className="flex items-center gap-2 overflow-hidden">
           {status === 'executing' ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400 shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0" />
           ) : status === 'success' ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           ) : status === 'failed' ? (
@@ -45,7 +45,7 @@ export const StepCard: React.FC<StepCardProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           {toolName && (
-            <span className="flex items-center gap-1 text-[10px] text-violet-300 bg-violet-950/50 px-2 py-0.5 rounded-md border border-violet-800/40">
+            <span className="flex items-center gap-1 text-[10px] text-[var(--accent)] bg-[var(--accent-soft)] px-2 py-0.5 rounded-md border border-[var(--accent-border)]">
               <Terminal className="w-2.5 h-2.5" />
               {toolName}
             </span>

@@ -1,6 +1,7 @@
 // Signature Activity Line
-// Renders identically across the Summon bar, Main window header, and Overlay strip:
-// state dot, what Dex is doing, current step/transcript, Stop, and inline Allow/Deny.
+// Hidden when idle so it adds zero noise.
+// In Chat, approvals use the inline card only (suppressApproval=true).
+// Every error includes a button that opens the screen that fixes it.
 
 import React from 'react';
 import { Square, X } from 'lucide-react';
@@ -11,18 +12,42 @@ import { safeInvoke } from '../services/tauriBridge';
 
 export type ActivitySurface = 'header' | 'summon' | 'overlay';
 
+export interface ErrorFixTarget {
+  label: string;
+  tab: 'settings';
+  section: 'assistant' | 'voice' | 'privacy' | 'general';
+}
+
+export function resolveErrorFix(message: string): ErrorFixTarget {
+  const m = message.toLowerCase();
+  if (m.includes('llama') || m.includes('model') || m.includes('gguf') || m.includes('offline') || m.includes('8080')) {
+    return { label: 'Open Model settings', tab: 'settings', section: 'assistant' };
+  }
+  if (m.includes('mic') || m.includes('audio') || m.includes('voice') || m.includes('parakeet') || m.includes('dictat')) {
+    return { label: 'Open Voice settings', tab: 'settings', section: 'voice' };
+  }
+  if (m.includes('privacy') || m.includes('permission') || m.includes('consent')) {
+    return { label: 'Open Privacy settings', tab: 'settings', section: 'privacy' };
+  }
+  return { label: 'Open Settings', tab: 'settings', section: 'general' };
+}
+
 interface ActivityLineProps {
   surface?: ActivitySurface;
   className?: string;
+  suppressApproval?: boolean;
   onDismiss?: () => void;
   onOpenApproval?: () => void;
+  onFixError?: (target: ErrorFixTarget) => void;
 }
 
 export const ActivityLine: React.FC<ActivityLineProps> = ({
   surface = 'header',
   className = '',
+  suppressApproval = false,
   onDismiss,
   onOpenApproval,
+  onFixError,
 }) => {
   const execStatus = useExecutionStore((s) => s.status);
   const currentExecution = useExecutionStore((s) => s.currentExecution);
@@ -52,8 +77,17 @@ export const ActivityLine: React.FC<ActivityLineProps> = ({
     execStatus === 'observing' ||
     execStatus === 'recovering' ||
     execStatus === 'verifying';
-  const needsApproval = execStatus === 'waiting_approval' && Boolean(waitingStep && currentExecution);
+  const rawNeedsApproval = execStatus === 'waiting_approval' && Boolean(waitingStep && currentExecution);
+  const needsApproval = rawNeedsApproval && !suppressApproval;
   const errorMessage = voiceError || execError;
+
+  const hasActivity = Boolean(
+    needsApproval || errorMessage || isListening || isVoiceBusy || isExecActive || assistantFeedback
+  );
+
+  if (!hasActivity) {
+    return null;
+  }
 
   let tone: Tone = 'neutral';
   let pulse = false;
@@ -104,12 +138,7 @@ export const ActivityLine: React.FC<ActivityLineProps> = ({
   }
 
   const showStop = isListening || isVoiceBusy || isExecActive;
-  const hasActivity = Boolean(needsApproval || errorMessage || isListening || isVoiceBusy || isExecActive || assistantFeedback);
-
-  // Show the activity line only when something is happening or needs approval.
-  if (!hasActivity) {
-    return null;
-  }
+  const fixTarget = errorMessage && !needsApproval ? resolveErrorFix(errorMessage) : null;
 
   const handleStop = () => {
     if (isListening || isVoiceBusy) {
@@ -126,14 +155,14 @@ export const ActivityLine: React.FC<ActivityLineProps> = ({
       ? 'bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[8px] shadow-[var(--shadow-floating)] px-3 py-2'
       : surface === 'summon'
         ? 'bg-[var(--bg-elevated)] border-t border-b border-[var(--border-subtle)] px-3 py-2'
-        : 'bg-transparent px-0 py-0';
+        : 'bg-[var(--bg-surface)] border-b border-[var(--border-subtle)] px-3 py-1.5';
 
   return (
     <div
       role="status"
       aria-live="polite"
       data-activity-surface={surface}
-      className={`flex items-center gap-2 min-w-0 w-full h-8 text-[12px] text-[var(--text-primary)] ${surfaceClasses} ${className}`}
+      className={`flex items-center gap-2 min-w-0 w-full min-h-[36px] text-[12px] text-[var(--text-primary)] ${surfaceClasses} ${className}`}
     >
       <StatusDot tone={tone} pulse={pulse} />
       <span className="font-semibold shrink-0">{label}</span>
@@ -155,6 +184,12 @@ export const ActivityLine: React.FC<ActivityLineProps> = ({
             style={{ width: `${Math.max(4, Math.min(100, audioLevel * 100))}%` }}
           />
         </div>
+      )}
+
+      {fixTarget && onFixError && (
+        <Button size="sm" variant="secondary" onClick={() => onFixError(fixTarget)}>
+          {fixTarget.label}
+        </Button>
       )}
 
       {needsApproval && waitingStep && currentExecution && (

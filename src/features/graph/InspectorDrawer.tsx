@@ -65,7 +65,7 @@ export const InspectorDrawer: React.FC = () => {
       {/* Header */}
       <div className="p-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
         <div className="flex items-center gap-2">
-          <div className="p-1.5 rounded-lg bg-violet-950/60 border border-violet-500/30 text-violet-400">
+          <div className="p-1.5 rounded-lg bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)]">
             <Zap className="w-4 h-4" />
           </div>
           <div>
@@ -87,7 +87,7 @@ export const InspectorDrawer: React.FC = () => {
         <div className="bg-[var(--bg-surface)] rounded-xl p-3 border border-[var(--border-subtle)]">
           <div className="flex items-center justify-between">
             <span className="text-gray-400">Status</span>
-            <span className="capitalize font-medium text-violet-300">{data.status}</span>
+            <span className="capitalize font-medium text-[var(--accent)]">{data.status}</span>
           </div>
           {data.durationMs && (
             <div className="flex items-center justify-between mt-2 pt-2 border-t border-[var(--border-subtle)] text-gray-400">
@@ -113,7 +113,7 @@ export const InspectorDrawer: React.FC = () => {
             <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wider block mb-1">
               Agent Thought
             </label>
-            <div className="p-3 rounded-xl bg-violet-950/20 border border-violet-900/40 text-violet-200 leading-relaxed italic">
+            <div className="p-3 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] text-[var(--accent)] leading-relaxed italic">
               "{data.thought}"
             </div>
           </div>
@@ -126,8 +126,8 @@ export const InspectorDrawer: React.FC = () => {
               Tool Action
             </label>
             <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center gap-2">
-              <Terminal className="w-4 h-4 text-violet-400" />
-              <span className="font-mono font-medium text-violet-300">{data.toolName}</span>
+              <Terminal className="w-4 h-4 text-[var(--accent)]" />
+              <span className="font-mono font-medium text-[var(--accent)]">{data.toolName}</span>
             </div>
           </div>
         )}
@@ -163,7 +163,7 @@ export const InspectorDrawer: React.FC = () => {
                     Load
                   </button>
                 )}
-                {payloadState === 'loading' && <Loader2 className="w-4 h-4 animate-spin text-violet-300" />}
+                {payloadState === 'loading' && <Loader2 className="w-4 h-4 animate-spin text-[var(--accent)]" />}
               </div>
 
               {payloadState === 'missing' && (

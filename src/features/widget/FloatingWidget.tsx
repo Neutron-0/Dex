@@ -601,7 +601,7 @@ export const FloatingWidget: React.FC = () => {
             }}
           />
         ) : (
-          <div className="absolute w-28 h-28 rounded-full bg-violet-600/25 blur-xl pointer-events-none group-hover:bg-violet-600/40 transition-colors" />
+          <div className="absolute w-28 h-28 rounded-full bg-[var(--accent-soft)] blur-xl pointer-events-none group-hover:bg-[var(--accent-soft)] transition-colors" />
         )}
 
         {/* Mascot Canvas */}
@@ -638,7 +638,7 @@ export const FloatingWidget: React.FC = () => {
                 }}
                 title="Toggle mini variant for live state"
                 className={`px-1.5 py-0.5 rounded-md text-[9px] font-medium ${
-                  miniCat ? 'bg-violet-600/50 text-violet-100' : 'bg-[var(--bg-hover)] text-gray-400'
+                  miniCat ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--bg-hover)] text-gray-400'
                 }`}
               >
                 Mini

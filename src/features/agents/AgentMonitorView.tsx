@@ -79,7 +79,7 @@ export const AgentMonitorView: React.FC = () => {
   const getAgentIcon = (type: AgentType) => {
     switch (type) {
       case 'cursor':
-        return <Code2 className="w-4 h-4 text-violet-400" />;
+        return <Code2 className="w-4 h-4 text-[var(--accent)]" />;
       case 'claude_code':
         return <Terminal className="w-4 h-4 text-amber-400" />;
     }
@@ -99,7 +99,7 @@ export const AgentMonitorView: React.FC = () => {
       {/* Header */}
       <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-elevated)]">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-violet-500/10 border border-violet-500/30 flex items-center justify-center text-violet-400">
+          <div className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
             <Bot className="w-4 h-4" />
           </div>
           <div>
@@ -220,13 +220,13 @@ export const AgentMonitorView: React.FC = () => {
                     <div className="space-y-1">
                       <div className="flex items-center justify-between text-[10px]">
                         <span className="text-gray-400">Observation Confidence</span>
-                        <span className="font-mono text-violet-300">
+                        <span className="font-mono text-[var(--accent)]">
                           {Math.round(session.status.confidence * 100)}%
                         </span>
                       </div>
                       <div className="w-full bg-[var(--bg-elevated)] rounded-full h-1.5 overflow-hidden">
                         <div
-                          className="h-full bg-gradient-to-r from-violet-500 to-cyan-400 transition-all duration-300"
+                          className="h-full bg-gradient-to-r from-[var(--accent)] to-cyan-400 transition-all duration-300"
                           style={{ width: `${Math.max(5, session.status.confidence * 100)}%` }}
                         />
                       </div>
@@ -251,10 +251,10 @@ export const AgentMonitorView: React.FC = () => {
         </div>
 
         {/* Data Contract & Privacy Assurance */}
-        <div className="p-4 rounded-2xl bg-violet-500/5 border border-violet-500/20 flex items-start gap-3 text-xs">
-          <ShieldCheck className="w-5 h-5 text-violet-400 shrink-0 mt-0.5" />
+        <div className="p-4 rounded-2xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-start gap-3 text-xs">
+          <ShieldCheck className="w-5 h-5 text-[var(--accent)] shrink-0 mt-0.5" />
           <div className="space-y-1">
-            <h3 className="font-semibold text-violet-200">Minimal Observation Privacy Guarantee</h3>
+            <h3 className="font-semibold text-[var(--accent)]">Minimal Observation Privacy Guarantee</h3>
             <p className="text-gray-400 leading-relaxed text-[11px]">
               Dex adheres to a strict zero-scraping data contract. Dex never captures full prompts,
               file diffs, clipboard content, source code, or screenshots from external coding agents.

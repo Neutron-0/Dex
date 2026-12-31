@@ -32,7 +32,7 @@ export const AttentionDiagnostics: React.FC = () => {
     {
       id: 'focused',
       label: 'Focused',
-      icon: <Zap className="w-4 h-4 text-violet-400" />,
+      icon: <Zap className="w-4 h-4 text-[var(--accent)]" />,
       desc: 'Surfaces only errors, approvals, and subtle pet gestures',
     },
     {
@@ -54,7 +54,7 @@ export const AttentionDiagnostics: React.FC = () => {
       {/* Header */}
       <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-elevated)]">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-violet-500/10 border border-violet-500/30 flex items-center justify-center text-violet-400">
+          <div className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
             <Activity className="w-4 h-4" />
           </div>
           <div>
@@ -99,7 +99,7 @@ export const AttentionDiagnostics: React.FC = () => {
                   }}
                   className={`flex items-start gap-3 p-3.5 rounded-2xl border text-left transition-all ${
                     active
-                      ? 'bg-violet-500/15 border-violet-500/40 shadow-lg shadow-violet-900/20'
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] shadow-lg shadow-[var(--accent)]'
                       : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                   }`}
                 >
@@ -109,7 +109,7 @@ export const AttentionDiagnostics: React.FC = () => {
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-gray-200">{m.label}</span>
-                      {active && <Check className="w-3.5 h-3.5 text-violet-400" />}
+                      {active && <Check className="w-3.5 h-3.5 text-[var(--accent)]" />}
                     </div>
                     <p className="text-[11px] text-gray-400 mt-0.5">{m.desc}</p>
                   </div>
@@ -137,7 +137,7 @@ export const AttentionDiagnostics: React.FC = () => {
             <span className="text-[11px] text-gray-400 font-medium">
               Notifications Suppressed
             </span>
-            <div className="text-2xl font-bold font-mono text-violet-400 mt-1">
+            <div className="text-2xl font-bold font-mono text-[var(--accent)] mt-1">
               {diagnostics?.total_notifications_suppressed ?? 0}
             </div>
             <p className="text-[10px] text-gray-500 mt-1">

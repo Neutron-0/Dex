@@ -11,13 +11,13 @@ export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ dat
   const getIcon = () => {
     switch (data.kind) {
       case 'input':
-        return <Zap className="w-3.5 h-3.5 text-violet-400" />;
+        return <Zap className="w-3.5 h-3.5 text-[var(--accent)]" />;
       case 'tool':
         if (data.toolName?.includes('screen')) return <Eye className="w-3.5 h-3.5 text-amber-400" />;
         if (data.toolName?.includes('file') || data.toolName?.includes('dir')) return <HardDrive className="w-3.5 h-3.5 text-blue-400" />;
         if (data.toolName?.includes('web') || data.toolName?.includes('url')) return <Globe className="w-3.5 h-3.5 text-cyan-400" />;
         if (data.toolName?.includes('mem')) return <Database className="w-3.5 h-3.5 text-emerald-400" />;
-        return <Terminal className="w-3.5 h-3.5 text-purple-400" />;
+        return <Terminal className="w-3.5 h-3.5 text-[var(--accent)]" />;
       case 'result':
         return <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />;
       case 'error':
@@ -31,8 +31,8 @@ export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ dat
     switch (data.status) {
       case 'executing':
         return (
-          <span className="flex items-center gap-1 text-[10px] text-violet-300 bg-violet-950/70 px-1.5 py-0.5 rounded-full border border-violet-500/50 animate-pulse">
-            <Loader2 className="w-2.5 h-2.5 animate-spin text-violet-400" />
+          <span className="flex items-center gap-1 text-[10px] text-[var(--accent)] bg-[var(--accent-soft)] px-1.5 py-0.5 rounded-full border border-[var(--accent-border)] animate-pulse">
+            <Loader2 className="w-2.5 h-2.5 animate-spin text-[var(--accent)]" />
             running
           </span>
         );
@@ -85,13 +85,13 @@ export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ dat
       onClick={() => selectNode(data.id)}
       className={`relative min-w-[240px] max-w-[280px] rounded-xl p-3 bg-[var(--bg-elevated)] border transition-all duration-200 cursor-pointer shadow-xl ${
         isExecuting
-          ? 'border-violet-500 shadow-violet-500/20 ring-1 ring-violet-500/50'
+          ? 'border-[var(--accent-border)] shadow-[var(--accent)] ring-1 ring-[var(--accent)]'
           : isSelected
-          ? 'border-violet-400 ring-2 ring-violet-400/40'
+          ? 'border-[var(--accent-border)] ring-2 ring-[var(--accent)]'
           : 'border-[var(--border-subtle)] hover:border-[var(--border-subtle)]'
       }`}
     >
-      <Handle type="target" position={Position.Top} className="!w-2 !h-2 !bg-violet-400 !border-[var(--border-subtle)]" />
+      <Handle type="target" position={Position.Top} className="!w-2 !h-2 !bg-[var(--accent-soft)] !border-[var(--border-subtle)]" />
 
       {/* Header */}
       <div className="flex items-center justify-between gap-2 mb-1.5">
@@ -115,7 +115,7 @@ export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ dat
         </div>
       )}
 
-      <Handle type="source" position={Position.Bottom} className="!w-2 !h-2 !bg-violet-400 !border-[var(--border-subtle)]" />
+      <Handle type="source" position={Position.Bottom} className="!w-2 !h-2 !bg-[var(--accent-soft)] !border-[var(--border-subtle)]" />
     </div>
   );
 });

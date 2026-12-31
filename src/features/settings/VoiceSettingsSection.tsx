@@ -144,7 +144,7 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
               onChange={(e) => {
                 void onUpdateProfile({ remove_fillers: e.target.checked }).catch(() => undefined);
               }}
-              className="rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
+              className="rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)] focus:ring-0"
             />
             <span>Auto-Remove Fillers (um, uh, like)</span>
           </label>
@@ -156,7 +156,7 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
               onChange={(e) => {
                 void onUpdateProfile({ spoken_punctuation: e.target.checked }).catch(() => undefined);
               }}
-              className="rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
+              className="rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)] focus:ring-0"
             />
             <span>Spoken Punctuation (comma, period)</span>
           </label>
@@ -168,7 +168,7 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
               onChange={(e) => {
                 void onUpdateProfile({ auto_capitalize: e.target.checked }).catch(() => undefined);
               }}
-              className="rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
+              className="rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)] focus:ring-0"
             />
             <span>Sentence Capitalization</span>
           </label>
@@ -186,7 +186,7 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
                 }}
                 className={`py-2 rounded-xl font-mono text-center border transition-colors ${
                   profile.dev_case_mode === mode
-                    ? 'bg-violet-600/20 text-[var(--accent)] border-[var(--accent)]/40 font-semibold'
+                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]/40 font-semibold'
                     : 'bg-[var(--bg-input)] text-[var(--text-secondary)] border-[var(--border-subtle)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -341,7 +341,7 @@ export const VoiceSettingsSection: React.FC<VoiceSettingsSectionProps> = ({
             value={newTerm}
             onChange={(e) => setNewTerm(e.target.value)}
             placeholder="e.g. TypeScript, Zustand, Tauri, GraphQL"
-            className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
+            className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-input)] border border-[var(--border-subtle)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] text-xs font-mono focus:outline-none focus:border-[var(--accent-border)]"
           />
           <button
             type="submit"

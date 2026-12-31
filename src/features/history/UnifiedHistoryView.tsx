@@ -370,7 +370,7 @@ export const UnifiedHistoryView: React.FC<UnifiedHistoryViewProps> = ({
                               if (e.key === 'Escape') setEditingChatId(null);
                             }}
                             aria-label="Rename chat"
-                            className="flex-1 h-7 px-2 rounded-[4px] bg-[var(--bg-input)] border border-[var(--accent)] text-[14px] text-[var(--text-primary)] outline-none"
+                            className="flex-1 h-7 px-2 rounded-[4px] bg-[var(--bg-input)] border border-[var(--accent-border)] text-[14px] text-[var(--text-primary)] outline-none"
                           />
                           <IconButton
                             size="sm"

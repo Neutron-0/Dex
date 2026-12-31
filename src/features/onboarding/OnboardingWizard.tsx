@@ -276,7 +276,7 @@ export const OnboardingWizard: React.FC = () => {
           {/* STEP 1: Welcome */}
           {currentStep === 1 && (
             <div className="space-y-4 text-center py-4">
-              <div className="w-16 h-16 rounded-3xl bg-violet-600/10 border border-[var(--accent)]/20 flex items-center justify-center text-[var(--accent)] mx-auto">
+              <div className="w-16 h-16 rounded-3xl bg-[var(--accent-soft)] border border-[var(--accent-border)]/20 flex items-center justify-center text-[var(--accent)] mx-auto">
                 <ShieldCheck className="w-8 h-8" />
               </div>
               <div className="space-y-2">
@@ -326,7 +326,7 @@ export const OnboardingWizard: React.FC = () => {
                         setSaveError(`Privacy setting not saved: ${String(err)}`)
                       );
                     }}
-                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
+                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)] focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
                     <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
@@ -346,7 +346,7 @@ export const OnboardingWizard: React.FC = () => {
                     onChange={(e) => {
                       void updatePolicy({ allow_window_inspection: e.target.checked }).catch((err: unknown) => setSaveError(`Privacy setting not saved: ${String(err)}`));
                     }}
-                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
+                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)] focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
                     <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
@@ -366,7 +366,7 @@ export const OnboardingWizard: React.FC = () => {
                     onChange={(e) => {
                       void updatePolicy({ allow_agent_observation: e.target.checked }).catch((err: unknown) => setSaveError(`Privacy setting not saved: ${String(err)}`));
                     }}
-                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
+                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)] focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
                     <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
@@ -386,7 +386,7 @@ export const OnboardingWizard: React.FC = () => {
                     onChange={(e) => {
                       void updatePolicy({ allow_screen_capture: e.target.checked }).catch((err: unknown) => setSaveError(`Privacy setting not saved: ${String(err)}`));
                     }}
-                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500 focus:ring-0"
+                    className="mt-1 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)] focus:ring-0"
                   />
                   <div className="flex-1 text-xs">
                     <div className="font-semibold text-[var(--text-primary)]">
@@ -423,7 +423,7 @@ export const OnboardingWizard: React.FC = () => {
                     onClick={() => handleSelectProvider(prov.id)}
                     className={`w-full text-left p-3.5 rounded-2xl border cursor-pointer transition-colors ${
                       selectedProvider === prov.id
-                        ? 'bg-violet-600/15 border-[var(--accent)]/40 text-[var(--text-primary)]'
+                        ? 'bg-[var(--accent-soft)] border-[var(--accent-border)]/40 text-[var(--text-primary)]'
                         : 'bg-[var(--bg-elevated)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
                     }`}
                   >
@@ -463,7 +463,7 @@ export const OnboardingWizard: React.FC = () => {
                         invalidateTest();
                       }}
                       placeholder="C:\Models\Holo3.1-4B-Q8_0.gguf"
-                      className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
+                      className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-mono focus:outline-none focus:border-[var(--accent-border)]"
                     />
                   </div>
                   <div>
@@ -477,7 +477,7 @@ export const OnboardingWizard: React.FC = () => {
                         invalidateTest();
                       }}
                       placeholder="C:\Models\mmproj-Holo3.1-4B-F16.gguf"
-                      className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-mono focus:outline-none focus:border-[var(--accent)]"
+                      className="w-full px-3 py-1.5 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] text-[var(--text-primary)] text-xs font-mono focus:outline-none focus:border-[var(--accent-border)]"
                     />
                   </div>
                 </div>
@@ -487,7 +487,7 @@ export const OnboardingWizard: React.FC = () => {
                     type="button"
                     disabled={testingKey}
                     onClick={() => void handleTestLocalServer()}
-                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-violet-600/30 text-[var(--text-secondary)] text-xs font-medium border border-[var(--border-subtle)] transition-colors disabled:opacity-40 cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--accent-soft)] text-[var(--text-secondary)] text-xs font-medium border border-[var(--border-subtle)] transition-colors disabled:opacity-40 cursor-pointer"
                   >
                     {testingKey ? (
                       <>
@@ -590,7 +590,7 @@ export const OnboardingWizard: React.FC = () => {
                         type="button"
                         disabled={dlBusy !== null}
                         onClick={() => void handleWizardDownload('parakeet')}
-                        className="px-3 py-1 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-medium disabled:opacity-50 cursor-pointer"
+                        className="px-3 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-fg)] text-[11px] font-medium disabled:opacity-50 cursor-pointer"
                       >
                         Download
                       </button>
@@ -622,7 +622,7 @@ export const OnboardingWizard: React.FC = () => {
                         type="button"
                         disabled={dlBusy !== null}
                         onClick={() => void handleWizardDownload('cleanup')}
-                        className="px-3 py-1 rounded-lg bg-[var(--accent)] text-[var(--accent-fg)] text-[11px] font-medium disabled:opacity-50 cursor-pointer"
+                        className="px-3 py-1 rounded-lg bg-[var(--accent-soft)] text-[var(--accent-fg)] text-[11px] font-medium disabled:opacity-50 cursor-pointer"
                       >
                         Download
                       </button>
@@ -698,7 +698,7 @@ export const OnboardingWizard: React.FC = () => {
                 </div>
 
                 <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2 text-center">
-                  <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] font-mono text-sm font-bold text-cyan-300 inline-block">
+                  <div className="px-3 py-1.5 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] font-mono text-[14px] font-semibold text-[var(--accent)] inline-block">
                     F9
                   </div>
                   <div className="font-semibold text-xs text-[var(--text-primary)]">Voice Assistant</div>
@@ -726,7 +726,12 @@ export const OnboardingWizard: React.FC = () => {
               {preflight && (
                 <div className="max-w-md mx-auto text-left p-3 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
                   <div className="text-[12px] uppercase tracking-wide text-[var(--text-muted)] font-semibold">
-                    Preflight — {preflight.status}
+                    Preflight —{' '}
+                    {preflight.checks.some(
+                      (c) => c.status !== 'ok' || /unknown|unavailable/i.test(c.detail)
+                    )
+                      ? 'INCOMPLETE'
+                      : preflight.status}
                   </div>
                   {preflight.checks.map((check) => (
                     <div key={check.id} className="flex items-start gap-2 text-[12px]">

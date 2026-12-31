@@ -32,7 +32,7 @@ export const ExecutionGraph: React.FC = () => {
     <div className="relative w-full h-full bg-[var(--bg-elevated)] select-none overflow-hidden">
       {nodes.length === 0 ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center text-center p-6 text-gray-500 pointer-events-none">
-          <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] mb-3 text-violet-400/60 shadow-xl">
+          <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] mb-3 text-[var(--accent)] shadow-xl">
             <Network className="w-8 h-8" />
           </div>
           <h3 className="text-sm font-semibold text-gray-400">Execution Graph Awaiting Intent</h3>

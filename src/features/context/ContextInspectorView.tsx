@@ -146,11 +146,11 @@ export const ContextInspectorView: React.FC = () => {
         <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
-              <FolderGit2 className="w-4 h-4 text-violet-400" />
+              <FolderGit2 className="w-4 h-4 text-[var(--accent)]" />
               <span>Project & Workspace Context</span>
             </div>
             {snapshot?.workspace?.is_git_repo && (
-              <span className="text-[10px] px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/30">
+              <span className="text-[10px] px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]">
                 Git Repository
               </span>
             )}
@@ -166,7 +166,7 @@ export const ContextInspectorView: React.FC = () => {
 
             <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
               <div className="text-[11px] text-gray-400">Active Git Branch</div>
-              <div className="font-mono font-semibold text-violet-300">
+              <div className="font-mono font-semibold text-[var(--accent)]">
                 {snapshot?.workspace?.git_branch || 'main / detached'}
               </div>
             </div>
@@ -195,13 +195,13 @@ export const ContextInspectorView: React.FC = () => {
             value={newProcess}
             onChange={(e) => setNewProcess(e.target.value)}
             placeholder="Process name (e.g. idea64.exe, nvim.exe)"
-            className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-gray-200 font-mono focus:outline-none focus:border-violet-500"
+            className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-gray-200 font-mono focus:outline-none focus:border-[var(--accent-border)]"
           />
           <select
             disabled={!profileLoaded}
             value={newCasing}
             onChange={(e) => setNewCasing(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-gray-200 font-mono focus:outline-none focus:border-violet-500"
+            className="px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-gray-200 font-mono focus:outline-none focus:border-[var(--accent-border)]"
           >
             <option value="camel_case">camelCase</option>
             <option value="snake_case">snake_case</option>
@@ -212,7 +212,7 @@ export const ContextInspectorView: React.FC = () => {
           <button
             type="submit"
             disabled={!profileLoaded}
-            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--accent-soft)] text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add</span>
@@ -228,7 +228,7 @@ export const ContextInspectorView: React.FC = () => {
             >
               <div className="truncate pr-2">
                 <span className="text-gray-200 font-semibold">{mapping.process_name}</span>
-                <span className="text-violet-400 block text-[10px]">{mapping.dev_case_mode}</span>
+                <span className="text-[var(--accent)] block text-[10px]">{mapping.dev_case_mode}</span>
               </div>
               <button
                 type="button"

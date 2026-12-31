@@ -1,14 +1,18 @@
 // Main Window Sidebar — strictly 4 primary items: Chat, Automations, History, Settings.
-// No sparkle/robot icons, no companion pet inside working screens.
+// Listening status and Actions (Ctrl+K) live in the sidebar footer so there is
+// no empty top header row when idle.
 
 import React from 'react';
 import {
   CalendarClock,
   History,
   MessageSquare,
+  Mic,
+  MicOff,
   PanelLeftClose,
   PanelLeftOpen,
   Plus,
+  Search,
   Settings,
 } from 'lucide-react';
 import { TabType } from './tabUtils';
@@ -21,6 +25,10 @@ import { StatusDot } from '../components/ui';
 interface SidebarProps {
   activeTab: TabType;
   setActiveTab: (tab: TabType) => void;
+  onOpenPalette: () => void;
+  wakeEnabled: boolean;
+  wakeMuted: boolean;
+  onToggleWakeMute: () => void;
   onOpenSettingsSection?: (section: string) => void;
 }
 
@@ -35,7 +43,7 @@ const NAV_ITEMS: NavItemDef[] = [
   {
     id: 'assistant',
     label: 'Chat',
-    matchTabs: ['assistant', 'conversations'],
+    matchTabs: ['assistant'],
     icon: <MessageSquare className="w-4 h-4 shrink-0" />,
   },
   {
@@ -47,13 +55,14 @@ const NAV_ITEMS: NavItemDef[] = [
   {
     id: 'activity',
     label: 'History',
-    matchTabs: ['activity', 'capture', 'meetings', 'voice'],
+    matchTabs: ['activity', 'conversations', 'capture', 'meetings'],
     icon: <History className="w-4 h-4 shrink-0" />,
   },
 ];
 
 const SETTINGS_MATCH: TabType[] = [
   'settings',
+  'voice',
   'memory',
   'skills',
   'graph',
@@ -62,7 +71,14 @@ const SETTINGS_MATCH: TabType[] = [
   'diagnostics',
 ];
 
-export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => {
+export const Sidebar: React.FC<SidebarProps> = ({
+  activeTab,
+  setActiveTab,
+  onOpenPalette,
+  wakeEnabled,
+  wakeMuted,
+  onToggleWakeMute,
+}) => {
   const collapsed = useThemeStore((s) => s.sidebarCollapsed);
   const toggleSidebar = useThemeStore((s) => s.toggleSidebar);
   const startNewChat = useChatStore((s) => s.startNewChat);
@@ -70,6 +86,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
   const voiceError = useVoiceStore((s) => s.error);
 
   const hasAttention = Boolean(execError || voiceError);
+  const wakeLabel = !wakeEnabled ? 'Mic off' : wakeMuted ? 'Muted' : 'Listening ready';
 
   const handleNewChat = () => {
     startNewChat();
@@ -82,13 +99,13 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
     icon: React.ReactNode,
     active: boolean,
     onClick: () => void,
-    dot?: boolean
+    options?: { dot?: boolean; rightText?: string; title?: string }
   ) => (
     <button
       key={key}
       type="button"
       onClick={onClick}
-      title={collapsed ? label : undefined}
+      title={options?.title ?? (collapsed ? label : undefined)}
       aria-label={label}
       aria-current={active ? 'page' : undefined}
       className={`flex items-center ${
@@ -101,7 +118,12 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
     >
       {icon}
       {!collapsed && <span className="truncate flex-1 text-left">{label}</span>}
-      {!collapsed && dot && <StatusDot tone="error" />}
+      {!collapsed && options?.rightText && (
+        <span className="text-[12px] font-mono text-[var(--text-muted)] shrink-0">
+          {options.rightText}
+        </span>
+      )}
+      {!collapsed && options?.dot && <StatusDot tone="error" />}
     </button>
   );
 
@@ -109,7 +131,7 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
     <aside
       aria-label="Primary navigation"
       className={`${
-        collapsed ? 'w-[52px]' : 'w-[196px]'
+        collapsed ? 'w-[52px]' : 'w-[208px]'
       } shrink-0 bg-[var(--bg-sidebar)] border-r border-[var(--border-subtle)] flex flex-col justify-between transition-[width] duration-[var(--duration-normal)] ease-[var(--ease-standard)] select-none h-full overflow-hidden`}
     >
       <div className="p-2 space-y-1 flex-1 overflow-y-auto overflow-x-hidden">
@@ -165,15 +187,35 @@ export const Sidebar: React.FC<SidebarProps> = ({ activeTab, setActiveTab }) => 
         </nav>
       </div>
 
-      {/* Bottom: 4th item (Settings) */}
-      <div className="p-2 border-t border-[var(--border-subtle)]">
+      {/* Footer: listening status, Actions (Ctrl+K), and 4th item (Settings) */}
+      <div className="p-2 border-t border-[var(--border-subtle)] space-y-0.5">
+        {renderItem(
+          'actions',
+          'Actions',
+          <Search className="w-4 h-4 shrink-0" />,
+          false,
+          onOpenPalette,
+          { rightText: 'Ctrl+K', title: 'Actions (Ctrl+K)' }
+        )}
+        {renderItem(
+          'wake-mute',
+          wakeLabel,
+          wakeMuted || !wakeEnabled ? (
+            <MicOff className="w-4 h-4 shrink-0 text-[var(--text-muted)]" />
+          ) : (
+            <Mic className="w-4 h-4 shrink-0 text-[var(--state-ok)]" />
+          ),
+          false,
+          onToggleWakeMute,
+          { title: `${wakeLabel} (Ctrl+Shift+M)` }
+        )}
         {renderItem(
           'settings',
           'Settings',
           <Settings className="w-4 h-4 shrink-0" />,
           SETTINGS_MATCH.includes(activeTab),
           () => setActiveTab('settings'),
-          hasAttention
+          { dot: hasAttention }
         )}
       </div>
     </aside>

@@ -14,7 +14,7 @@ import { useOnboardingStore } from '../stores/onboardingStore';
 import { useThemeStore } from '../stores/themeStore';
 import { ApprovalModal } from '../features/chat/ApprovalModal';
 import { isDevMockMode, safeListen, safeInvoke } from '../services/tauriBridge';
-import { Loader2, Mic, MicOff, Search } from 'lucide-react';
+import { Loader2 } from 'lucide-react';
 
 const ExecutionGraph = lazy(() =>
   import('../features/graph/ExecutionGraph').then((m) => ({ default: m.ExecutionGraph }))
@@ -214,12 +214,6 @@ export const AppLayout: React.FC = () => {
     setActiveTab(tab);
   }, []);
 
-  const wakeLabel = !wakeStatus.enabled
-    ? 'Mic off'
-    : wakeStatus.muted
-      ? 'Muted'
-      : 'Listening ready';
-
   return (
     <div className="flex h-screen w-screen bg-[var(--bg-app)] text-[var(--text-primary)] overflow-hidden relative">
       {!onboardingStatus.is_completed && (
@@ -243,6 +237,14 @@ export const AppLayout: React.FC = () => {
       <Sidebar
         activeTab={activeTab}
         setActiveTab={setActiveTab}
+        onOpenPalette={() => setPaletteOpen(true)}
+        wakeEnabled={wakeStatus.enabled}
+        wakeMuted={wakeStatus.muted}
+        onToggleWakeMute={() => {
+          void safeInvoke<boolean>('toggle_wake_word_mute')
+            .then((m) => setWakeStatus((prev) => ({ ...prev, muted: Boolean(m) })))
+            .catch(() => {});
+        }}
         onOpenSettingsSection={setSettingsSection}
       />
 
@@ -256,48 +258,13 @@ export const AppLayout: React.FC = () => {
           </div>
         )}
 
-        {/* Header with shared signature ActivityLine */}
-        <header className="h-10 border-b border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 flex items-center justify-between gap-3 select-none shrink-0">
-          <div className="flex-1 min-w-0">
-            <ActivityLine
-              surface="header"
-              onOpenApproval={() => setActiveTab('assistant')}
-            />
-          </div>
-
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onClick={() => {
-                void safeInvoke<boolean>('toggle_wake_word_mute')
-                  .then((m) => setWakeStatus((prev) => ({ ...prev, muted: Boolean(m) })))
-                  .catch(() => {});
-              }}
-              title={`${wakeLabel} (Ctrl+Shift+M)`}
-              aria-label={wakeLabel}
-              className="flex items-center gap-1.5 h-7 px-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[12px] text-[var(--text-secondary)] cursor-pointer transition-colors duration-[var(--duration-fast)]"
-            >
-              {wakeStatus.muted || !wakeStatus.enabled ? (
-                <MicOff className="w-3.5 h-3.5" />
-              ) : (
-                <Mic className="w-3.5 h-3.5 text-[var(--state-ok)]" />
-              )}
-              <span className="hidden md:inline">{wakeLabel}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              title="Summon Dex (Ctrl+K)"
-              aria-label="Summon Dex"
-              className="flex items-center gap-1.5 h-7 px-2 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-[12px] text-[var(--text-secondary)] cursor-pointer transition-colors duration-[var(--duration-fast)]"
-            >
-              <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />
-              <span className="hidden sm:inline">Actions</span>
-              <span className="text-[12px] font-mono text-[var(--text-muted)] pl-1">Ctrl+K</span>
-            </button>
-          </div>
-        </header>
+        {/* ActivityLine renders ONLY when active, failing, or needing approval (suppressed in Chat for approvals) */}
+        <ActivityLine
+          surface="header"
+          suppressApproval={activeTab === 'assistant'}
+          onOpenApproval={() => setActiveTab('assistant')}
+          onFixError={(target) => handleNavigate(target.tab, target.section)}
+        />
 
         <main className="flex-1 overflow-hidden relative bg-[var(--bg-app)]">
           <ErrorBoundary fallbackTitle="View error">
