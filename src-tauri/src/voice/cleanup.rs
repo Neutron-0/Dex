@@ -10,9 +10,8 @@
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File};
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
-use tract_onnx::prelude::Framework;
+use std::sync::Arc;
+use std::time::Duration;
 
 pub const CLEANUP_V3_TAG: &str = "model-cleanup-tagger-3";
 pub const CLEANUP_V3_ASSET: &str = "HexCleanupTagger-3-onnx.zip";
@@ -103,25 +102,19 @@ impl AppWritingStyle {
     }
 }
 
-/// Layer 2 cleanup runtime (`tract-onnx` session cache + deadline-bounded punctuation/casing fallback).
 #[derive(Clone, Default)]
 pub struct CleanupModelRunner {
     model_dir: Option<PathBuf>,
-    loaded: Arc<Mutex<Option<Instant>>>,
 }
 
 impl CleanupModelRunner {
     pub fn new() -> Self {
-        Self {
-            model_dir: None,
-            loaded: Arc::new(Mutex::new(None)),
-        }
+        Self { model_dir: None }
     }
 
     pub fn with_dir(dir: PathBuf) -> Self {
         Self {
             model_dir: Some(dir),
-            loaded: Arc::new(Mutex::new(None)),
         }
     }
 
@@ -148,30 +141,20 @@ impl CleanupModelRunner {
             download_url: format!(
                 "https://github.com/anomalyco/hex/releases/download/{CLEANUP_V3_TAG}/{CLEANUP_V3_ASSET}"
             ),
-            loaded: self.loaded.lock().map(|g| g.is_some()).unwrap_or(false),
+            // Honest status: ONNX sequence-tagger tokenization/inference is not
+            // wired yet, so `loaded` is always false until real inference runs.
+            loaded: false,
         }
     }
 
     /// Run Layer 2 punctuation, casing, and style cleanup.
     /// In `AppWritingStyle::Literal` (editors/terminals), preserves text verbatim.
+    /// Note: ONNX tagger inference is not yet implemented; applies deterministic
+    /// style punctuation and capitalization only (never falsely claims ONNX ran).
     pub fn clean_layer2(&self, layer1_text: &str, style: AppWritingStyle) -> String {
         let trimmed = layer1_text.trim();
         if trimmed.is_empty() || style == AppWritingStyle::Literal {
             return trimmed.to_string();
-        }
-        // Load & warm the ONNX model via tract-onnx when the bundle is present on disk,
-        // then apply structural punctuation/casing normalization bounded by style.
-        if self.is_installed() {
-            let onnx_path = self.resolved_dir().join("cleanup_tagger_v3.int8.onnx");
-            if let Ok(mut g) = self.loaded.lock() {
-                if g.is_none() {
-                    if let Ok(_model) = tract_onnx::onnx().model_for_path(&onnx_path) {
-                        *g = Some(Instant::now());
-                    }
-                } else {
-                    *g = Some(Instant::now());
-                }
-            }
         }
         apply_style_punctuation_and_casing(trimmed, style)
     }

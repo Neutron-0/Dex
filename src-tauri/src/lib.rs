@@ -492,15 +492,29 @@ pub fn run() {
                             ShortcutState::Released => {
                                 if is_hold {
                                     tauri::async_runtime::spawn(async move {
+                                        use futures_util::FutureExt;
                                         let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
                                         let ctx_opt = {
                                             let mut pipeline = voice_state.0.lock().await;
                                             pipeline.begin_stop().ok().flatten()
                                         };
                                         if let Some(mut ctx) = ctx_opt {
-                                            let _ = ctx.process().await;
-                                            let mut pipeline = voice_state.0.lock().await;
-                                            pipeline.finish_stop(ctx);
+                                            let sid = ctx.session_id().to_string();
+                                            match std::panic::AssertUnwindSafe(ctx.process()).catch_unwind().await {
+                                                Ok(_) => {
+                                                    let mut pipeline = voice_state.0.lock().await;
+                                                    pipeline.finish_stop(ctx);
+                                                }
+                                                Err(panic) => {
+                                                    let msg = panic
+                                                        .downcast_ref::<&str>()
+                                                        .map(|s| s.to_string())
+                                                        .or_else(|| panic.downcast_ref::<String>().cloned())
+                                                        .unwrap_or_else(|| "unknown panic".to_string());
+                                                    let mut pipeline = voice_state.0.lock().await;
+                                                    pipeline.fail_stop_panic(&sid, format!("Dictation panicked: {msg}"));
+                                                }
+                                            }
                                         }
                                     });
                                 }
@@ -521,16 +535,20 @@ pub fn run() {
             };
             if let Ok(sc) = paste_last_key.parse::<Shortcut>() {
                 let handle = app.handle().clone();
-                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                if let Err(e) = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
                         let h = handle.clone();
                         tauri::async_runtime::spawn(async move {
                             let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
                             let pipeline = voice_state.0.lock().await;
-                            let _ = pipeline.paste_last_dictation();
+                            if let Err(err) = pipeline.paste_last_dictation() {
+                                log::warn!(target: "voice", "paste_last_dictation hotkey failed: {err}");
+                            }
                         });
                     }
-                });
+                }) {
+                    log::warn!(target: "hotkeys", "failed to register paste-last hotkey {paste_last_key}: {e}");
+                }
             }
 
             // Command mode shortcut (default Ctrl+Alt+C): hold -> select & speak -> replace
@@ -541,55 +559,99 @@ pub fn run() {
             };
             if let Ok(sc) = cmd_key.parse::<Shortcut>() {
                 let handle = app.handle().clone();
-                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                if let Err(e) = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
                     let h = handle.clone();
                     match event.state {
                         ShortcutState::Pressed => {
                             tauri::async_runtime::spawn(async move {
                                 let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
                                 let mut pipeline = voice_state.0.lock().await;
-                                let _ = pipeline.start_session(
+                                if let Err(err) = pipeline.start_session(
                                     crate::voice::events::DictationMode::PushToTalk,
                                     crate::voice::events::VoiceSessionType::Command,
-                                );
+                                ) {
+                                    log::warn!(target: "voice", "command mode start failed: {err}");
+                                }
                             });
                         }
                         ShortcutState::Released => {
                             tauri::async_runtime::spawn(async move {
+                                use futures_util::FutureExt;
                                 let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
                                 let ctx_opt = {
                                     let mut pipeline = voice_state.0.lock().await;
                                     pipeline.begin_stop().ok().flatten()
                                 };
                                 if let Some(mut ctx) = ctx_opt {
-                                    let _ = ctx.process().await;
-                                    let mut pipeline = voice_state.0.lock().await;
-                                    pipeline.finish_stop(ctx);
+                                    let sid = ctx.session_id().to_string();
+                                    match std::panic::AssertUnwindSafe(ctx.process()).catch_unwind().await {
+                                        Ok(_) => {
+                                            let mut pipeline = voice_state.0.lock().await;
+                                            pipeline.finish_stop(ctx);
+                                        }
+                                        Err(panic) => {
+                                            let msg = panic
+                                                .downcast_ref::<&str>()
+                                                .map(|s| s.to_string())
+                                                .or_else(|| panic.downcast_ref::<String>().cloned())
+                                                .unwrap_or_else(|| "unknown panic".to_string());
+                                            let mut pipeline = voice_state.0.lock().await;
+                                            pipeline.fail_stop_panic(&sid, format!("Command mode panicked: {msg}"));
+                                        }
+                                    }
                                 }
                             });
                         }
                     }
-                });
+                }) {
+                    log::warn!(target: "hotkeys", "failed to register command-mode hotkey {cmd_key}: {e}");
+                }
             }
 
-            // Escape cancels an active dictation/listening session
-            if let Ok(sc) = "Escape".parse::<Shortcut>() {
-                let handle = app.handle().clone();
-                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
-                    if event.state == ShortcutState::Pressed {
-                        let h = handle.clone();
-                        let voice_state = h.state::<commands::voice::VoicePipelineHandle>().inner().clone();
-                        if let Ok(st) = voice_state.2.lock() {
-                            if *st != crate::voice::events::VoiceState::Listening {
-                                return;
+            // Dynamic Escape capture: registered ONLY while a voice session is active
+            // (Listening / Transcribing / Routing) so Escape is never stolen from other apps.
+            {
+                let esc_app = app.handle().clone();
+                let esc_state = voice_state_arc.clone();
+                tauri::async_runtime::spawn(async move {
+                    let Ok(esc_sc) = "Escape".parse::<Shortcut>() else {
+                        return;
+                    };
+                    let mut registered = false;
+                    loop {
+                        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+                        let active = esc_state
+                            .lock()
+                            .map(|s| {
+                                matches!(
+                                    *s,
+                                    crate::voice::events::VoiceState::Listening
+                                        | crate::voice::events::VoiceState::Transcribing
+                                        | crate::voice::events::VoiceState::Routing
+                                )
+                            })
+                            .unwrap_or(false);
+                        if active && !registered {
+                            let h = esc_app.clone();
+                            match esc_app.global_shortcut().on_shortcut(esc_sc, move |_app, _shortcut, event| {
+                                if event.state == ShortcutState::Pressed {
+                                    let hh = h.clone();
+                                    let voice_state = hh.state::<commands::voice::VoicePipelineHandle>().inner().clone();
+                                    voice_state.1.store(true, std::sync::atomic::Ordering::SeqCst);
+                                    tauri::async_runtime::spawn(async move {
+                                        if let Ok(mut pipeline) = voice_state.0.try_lock() {
+                                            pipeline.cancel_session();
+                                        }
+                                    });
+                                }
+                            }) {
+                                Ok(()) => registered = true,
+                                Err(e) => log::warn!(target: "hotkeys", "failed to register dynamic Escape: {e}"),
                             }
+                        } else if !active && registered {
+                            let _ = esc_app.global_shortcut().unregister(esc_sc);
+                            registered = false;
                         }
-                        voice_state.1.store(true, std::sync::atomic::Ordering::SeqCst);
-                        tauri::async_runtime::spawn(async move {
-                            if let Ok(mut pipeline) = voice_state.0.try_lock() {
-                                pipeline.cancel_session();
-                            }
-                        });
                     }
                 });
             }
@@ -752,14 +814,21 @@ pub fn run() {
             {
                 let wake_app = app.handle().clone();
                 tauri::async_runtime::spawn(async move {
+                    let mut mic_fail_streak: u32 = 0;
                     loop {
-                        tokio::time::sleep(std::time::Duration::from_millis(120)).await;
+                        let sleep_ms = if mic_fail_streak == 0 {
+                            120
+                        } else {
+                            (500u64 << mic_fail_streak.min(5)).min(10_000)
+                        };
+                        tokio::time::sleep(std::time::Duration::from_millis(sleep_ms)).await;
                         let settings = crate::state::settings::load_settings();
                         let voice_state = wake_app.state::<commands::voice::VoicePipelineHandle>().inner().clone();
                         let tts_state = wake_app.state::<commands::voice::NativeTtsHandle>().inner().clone();
                         let rt_state = wake_app.state::<ExecutionRuntime>().inner().clone();
 
                         if !settings.wake_word_enabled || settings.wake_word_muted {
+                            mic_fail_streak = 0;
                             let mut guard = voice_state.0.lock().await;
                             guard.stop_wake_listener();
                             guard.parakeet.set_idle_unload_secs(
@@ -774,10 +843,16 @@ pub fn run() {
                             let mut guard = voice_state.0.lock().await;
                             if guard.get_state() == crate::voice::events::VoiceState::Listening {
                                 guard.stop_wake_listener();
+                                mic_fail_streak = 0;
                                 None
-                            } else if guard.ensure_wake_listener_started().is_err() {
+                            } else if let Err(e) = guard.ensure_wake_listener_started() {
+                                mic_fail_streak = mic_fail_streak.saturating_add(1);
+                                if mic_fail_streak == 1 || mic_fail_streak.is_multiple_of(10) {
+                                    log::warn!(target: "voice", "wake listener start failed (streak {mic_fail_streak}): {e}");
+                                }
                                 None
                             } else {
+                                mic_fail_streak = 0;
                                 guard.poll_wake_listener()
                             }
                         };
@@ -800,10 +875,19 @@ pub fn run() {
                             let _ = wake_app.emit("assistant:state", "Listening");
                             let _ = tts_state.0.speak("Yes?", None, None, None).await;
                             let mut guard = voice_state.0.lock().await;
-                            let _ = guard.start_session(
+                            if let Err(err) = guard.start_session(
                                 crate::voice::events::DictationMode::Toggle,
                                 crate::voice::events::VoiceSessionType::Assistant,
-                            );
+                            ) {
+                                log::warn!(target: "voice", "wake-word session start failed: {err}");
+                                let _ = wake_app.emit(
+                                    "voice:event",
+                                    crate::voice::events::VoiceEvent::Error {
+                                        session_id: None,
+                                        error: err,
+                                    },
+                                );
+                            }
                         }
                     }
                 });
@@ -812,7 +896,7 @@ pub fn run() {
             // 7. Global kill switch hotkey (Ctrl+Shift+K) stops everything immediately
             if let Ok(sc) = "Ctrl+Shift+K".parse::<Shortcut>() {
                 let kill_app = app.handle().clone();
-                let _ = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                if let Err(e) = app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
                     if event.state == ShortcutState::Pressed {
                         let h = kill_app.clone();
                         tauri::async_runtime::spawn(async move {
@@ -827,7 +911,9 @@ pub fn run() {
                             let _ = h.emit("assistant:state", "Idle");
                         });
                     }
-                });
+                }) {
+                    log::error!(target: "hotkeys", "failed to register kill switch Ctrl+Shift+K: {e}");
+                }
             }
 
             Ok(())
