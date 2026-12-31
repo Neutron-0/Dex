@@ -146,7 +146,7 @@ export const SomOverlay: React.FC = () => {
     <div className="fixed inset-0 pointer-events-none z-[9999] select-none overflow-hidden">
       {/* Set-of-Mark active indicator */}
       {somBadges && somBadges.length > 0 && (
-        <div className="absolute top-4 right-4 pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-xl bg-neutral-900/90 border border-amber-500/40 shadow-xl backdrop-blur-md">
+        <div className="absolute top-4 right-4 pointer-events-auto flex items-center gap-2 px-3 py-1.5 rounded-xl bg-neutral-900/90 border border-amber-500/40 shadow-xl">
           <span className="w-2 h-2 rounded-full bg-amber-400 animate-ping" />
           <span className="text-xs font-semibold text-amber-300">
             Set-of-Mark Grid Active ({somBadges.length} targets)

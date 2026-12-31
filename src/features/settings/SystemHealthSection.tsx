@@ -314,7 +314,7 @@ export const SystemHealthSection: React.FC = () => {
                 setDataMessage(String(err));
               }
             }}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#241a1f] hover:bg-[#2e2027] border border-[#40262f] text-[11px] text-rose-300"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-rose-300"
           >
             <Trash2 className="w-3.5 h-3.5" />
             Delete history
@@ -336,7 +336,7 @@ export const SystemHealthSection: React.FC = () => {
                 setDataMessage(String(err));
               }
             }}
-            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#2a1620] hover:bg-[#361a27] border border-[#4a2030] text-[11px] text-rose-300"
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-rose-300"
           >
             <AlertTriangle className="w-3.5 h-3.5" />
             Delete everything

@@ -3,7 +3,7 @@
 import React, { memo } from 'react';
 import { Handle, Position, NodeProps } from '@xyflow/react';
 import { ExecutionNodeItem, useGraphStore } from '../../../stores/graphStore';
-import { CheckCircle2, Clock, AlertCircle, Loader2, Sparkles, Terminal, Globe, HardDrive, Eye, Database } from 'lucide-react';
+import { CheckCircle2, Clock, AlertCircle, Loader2, Zap, Terminal, Globe, HardDrive, Eye, Database } from 'lucide-react';
 
 export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ data, selected }) => {
   const selectNode = useGraphStore((s) => s.selectNode);
@@ -11,7 +11,7 @@ export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ dat
   const getIcon = () => {
     switch (data.kind) {
       case 'input':
-        return <Sparkles className="w-3.5 h-3.5 text-violet-400" />;
+        return <Zap className="w-3.5 h-3.5 text-violet-400" />;
       case 'tool':
         if (data.toolName?.includes('screen')) return <Eye className="w-3.5 h-3.5 text-amber-400" />;
         if (data.toolName?.includes('file') || data.toolName?.includes('dir')) return <HardDrive className="w-3.5 h-3.5 text-blue-400" />;
@@ -83,20 +83,20 @@ export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ dat
   return (
     <div
       onClick={() => selectNode(data.id)}
-      className={`relative min-w-[240px] max-w-[280px] rounded-xl p-3 bg-[#13141c]/90 backdrop-blur-md border transition-all duration-200 cursor-pointer shadow-xl ${
+      className={`relative min-w-[240px] max-w-[280px] rounded-xl p-3 bg-[var(--bg-elevated)] border transition-all duration-200 cursor-pointer shadow-xl ${
         isExecuting
           ? 'border-violet-500 shadow-violet-500/20 ring-1 ring-violet-500/50'
           : isSelected
           ? 'border-violet-400 ring-2 ring-violet-400/40'
-          : 'border-[#262838] hover:border-[#3d405b]'
+          : 'border-[var(--border-subtle)] hover:border-[var(--border-subtle)]'
       }`}
     >
-      <Handle type="target" position={Position.Top} className="!w-2 !h-2 !bg-violet-400 !border-[#13141c]" />
+      <Handle type="target" position={Position.Top} className="!w-2 !h-2 !bg-violet-400 !border-[var(--border-subtle)]" />
 
       {/* Header */}
       <div className="flex items-center justify-between gap-2 mb-1.5">
         <div className="flex items-center gap-1.5 overflow-hidden">
-          <div className="p-1 rounded-md bg-[#1c1e2d] border border-[#2b2e44]">{getIcon()}</div>
+          <div className="p-1 rounded-md bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">{getIcon()}</div>
           <span className="text-xs font-semibold text-gray-200 truncate">
             {data.toolName ? data.toolName : data.kind.toUpperCase()}
           </span>
@@ -109,13 +109,13 @@ export const ExecutionNode: React.FC<NodeProps<ExecutionNodeItem>> = memo(({ dat
 
       {/* Footer / Duration */}
       {data.durationMs && (
-        <div className="mt-2 pt-1.5 border-t border-[#262838] flex items-center justify-between text-[10px] text-gray-400">
+        <div className="mt-2 pt-1.5 border-t border-[var(--border-subtle)] flex items-center justify-between text-[10px] text-gray-400">
           <span>Duration</span>
           <span className="font-mono">{data.durationMs}ms</span>
         </div>
       )}
 
-      <Handle type="source" position={Position.Bottom} className="!w-2 !h-2 !bg-violet-400 !border-[#13141c]" />
+      <Handle type="source" position={Position.Bottom} className="!w-2 !h-2 !bg-violet-400 !border-[var(--border-subtle)]" />
     </div>
   );
 });

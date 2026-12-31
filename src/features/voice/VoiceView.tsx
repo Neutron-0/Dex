@@ -17,7 +17,7 @@ import {
   MicOff,
   Plus,
   ShieldCheck,
-  Sparkles,
+  Zap,
   Square,
   Trash2,
   Volume2,
@@ -835,7 +835,7 @@ export const VoiceView: React.FC = () => {
         {/* Writing Profile, Polish, Trigger & Microphone */}
         <section className="space-y-3">
           <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+            <Zap className="w-4 h-4 text-[var(--accent)]" />
             Dictation Formatting, Polish & Behavior
           </h3>
           <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">

@@ -1,12 +1,12 @@
 // Theme & UI Preference Store
-// Manages Dark/Light/System theme, accent preset, UI density, reduced motion,
-// and sidebar collapse state. Stores only non-sensitive UI preferences.
+// Manages System/Dark/Light theme, restrained accent preset, density,
+// reduced motion, and sidebar collapse state.
 
 import { create } from 'zustand';
 
 export type ThemeMode = 'system' | 'dark' | 'light';
 export type ResolvedTheme = 'dark' | 'light';
-export type AccentPreset = 'indigo' | 'blue' | 'emerald' | 'amber';
+export type AccentPreset = 'blue' | 'teal' | 'slate';
 export type UiDensity = 'comfortable' | 'compact';
 
 const STORAGE_KEY = 'dex_ui_preferences_v1';
@@ -21,8 +21,8 @@ interface PersistedPreferences {
 
 const DEFAULT_PREFS: PersistedPreferences = {
   themeMode: 'system',
-  accent: 'indigo',
-  density: 'comfortable',
+  accent: 'blue',
+  density: 'compact',
   reducedMotion: false,
   sidebarCollapsed: false,
 };
@@ -38,6 +38,11 @@ export function computeResolvedTheme(mode: ThemeMode): ResolvedTheme {
   return mode === 'system' ? resolveSystemTheme() : mode;
 }
 
+function normalizeAccent(raw: unknown): AccentPreset {
+  if (raw === 'blue' || raw === 'teal' || raw === 'slate') return raw;
+  return DEFAULT_PREFS.accent;
+}
+
 function loadPreferences(): PersistedPreferences {
   if (typeof window === 'undefined' || !window.localStorage) {
     return { ...DEFAULT_PREFS };
@@ -51,16 +56,11 @@ function loadPreferences(): PersistedPreferences {
         parsed.themeMode === 'dark' || parsed.themeMode === 'light' || parsed.themeMode === 'system'
           ? parsed.themeMode
           : DEFAULT_PREFS.themeMode,
-      accent:
-        parsed.accent === 'indigo' ||
-        parsed.accent === 'blue' ||
-        parsed.accent === 'emerald' ||
-        parsed.accent === 'amber'
-          ? parsed.accent
-          : DEFAULT_PREFS.accent,
-      density: parsed.density === 'compact' || parsed.density === 'comfortable'
-        ? parsed.density
-        : DEFAULT_PREFS.density,
+      accent: normalizeAccent(parsed.accent),
+      density:
+        parsed.density === 'compact' || parsed.density === 'comfortable'
+          ? parsed.density
+          : DEFAULT_PREFS.density,
       reducedMotion: Boolean(parsed.reducedMotion),
       sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
     };

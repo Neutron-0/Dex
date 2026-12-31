@@ -167,7 +167,7 @@ export const BridgeTokensSection: React.FC = () => {
                 readOnly
                 value={freshTokens[scope]}
                 onFocus={(e) => e.currentTarget.select()}
-                className="w-full px-2 py-1.5 rounded-lg bg-[#0d0e15] border border-[#232536] text-xs font-mono text-emerald-100 outline-none"
+                className="w-full px-2 py-1.5 rounded-lg bg-[var(--bg-app)] border border-[var(--border-subtle)] text-xs font-mono text-emerald-100 outline-none"
               />
               <p className="text-[10px] text-[var(--text-secondary)]">
                 Send it as <span className="font-mono">X-Dex-Auth: &lt;token&gt;</span> or{' '}

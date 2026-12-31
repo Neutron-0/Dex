@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { useGraphStore } from '../../stores/graphStore';
 import { useExecutionStore } from '../../stores/executionStore';
 import { tauriService } from '../../services/tauri';
-import { X, Clock, Terminal, CheckCircle2, AlertCircle, Sparkles, Image as ImageIcon, Loader2 } from 'lucide-react';
+import { X, Clock, Terminal, CheckCircle2, AlertCircle, Zap, Image as ImageIcon, Loader2 } from 'lucide-react';
 import { describePayload, extractImageDataUrl, formatPayloadPreview } from './payloadUtils';
 
 export const InspectorDrawer: React.FC = () => {
@@ -61,12 +61,12 @@ export const InspectorDrawer: React.FC = () => {
   const imageUrl = payloadState === 'loaded' ? extractImageDataUrl(payload) : null;
 
   return (
-    <div className="absolute top-4 right-4 bottom-4 w-96 bg-[#11121a]/95 backdrop-blur-xl border border-[#26283b] rounded-2xl shadow-2xl z-30 flex flex-col overflow-hidden animate-in slide-in-from-right duration-200">
+    <div className="absolute top-4 right-4 bottom-4 w-96 bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-2xl shadow-2xl z-30 flex flex-col overflow-hidden animate-in slide-in-from-right duration-200">
       {/* Header */}
-      <div className="p-4 border-b border-[#26283b] flex items-center justify-between">
+      <div className="p-4 border-b border-[var(--border-subtle)] flex items-center justify-between">
         <div className="flex items-center gap-2">
           <div className="p-1.5 rounded-lg bg-violet-950/60 border border-violet-500/30 text-violet-400">
-            <Sparkles className="w-4 h-4" />
+            <Zap className="w-4 h-4" />
           </div>
           <div>
             <h3 className="text-sm font-semibold text-gray-100">Step Inspector</h3>
@@ -75,7 +75,7 @@ export const InspectorDrawer: React.FC = () => {
         </div>
         <button
           onClick={() => setInspectorOpen(false)}
-          className="p-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-[#1f2130] transition-colors"
+          className="p-1.5 rounded-lg text-gray-400 hover:text-gray-200 hover:bg-[var(--bg-elevated)] transition-colors"
         >
           <X className="w-4 h-4" />
         </button>
@@ -84,13 +84,13 @@ export const InspectorDrawer: React.FC = () => {
       {/* Content */}
       <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
         {/* Status */}
-        <div className="bg-[#171824] rounded-xl p-3 border border-[#2b2d42]">
+        <div className="bg-[var(--bg-surface)] rounded-xl p-3 border border-[var(--border-subtle)]">
           <div className="flex items-center justify-between">
             <span className="text-gray-400">Status</span>
             <span className="capitalize font-medium text-violet-300">{data.status}</span>
           </div>
           {data.durationMs && (
-            <div className="flex items-center justify-between mt-2 pt-2 border-t border-[#232536] text-gray-400">
+            <div className="flex items-center justify-between mt-2 pt-2 border-t border-[var(--border-subtle)] text-gray-400">
               <span>Duration</span>
               <span className="font-mono text-gray-200">{data.durationMs}ms</span>
             </div>
@@ -102,7 +102,7 @@ export const InspectorDrawer: React.FC = () => {
           <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wider block mb-1">
             Goal / Intent
           </label>
-          <div className="p-3 rounded-xl bg-[#171824] border border-[#2b2d42] text-gray-200 leading-relaxed">
+          <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-gray-200 leading-relaxed">
             {data.intent || data.label}
           </div>
         </div>
@@ -125,7 +125,7 @@ export const InspectorDrawer: React.FC = () => {
             <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wider block mb-1">
               Tool Action
             </label>
-            <div className="p-3 rounded-xl bg-[#171824] border border-[#2b2d42] flex items-center gap-2">
+            <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center gap-2">
               <Terminal className="w-4 h-4 text-violet-400" />
               <span className="font-mono font-medium text-violet-300">{data.toolName}</span>
             </div>
@@ -138,7 +138,7 @@ export const InspectorDrawer: React.FC = () => {
             <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wider block mb-1">
               Observation / Result
             </label>
-            <pre className="p-3 rounded-xl bg-[#0d0e15] border border-[#232536] text-emerald-300 font-mono text-[11px] whitespace-pre-wrap break-all max-h-60 overflow-y-auto leading-relaxed">
+            <pre className="p-3 rounded-xl bg-[var(--bg-app)] border border-[var(--border-subtle)] text-emerald-300 font-mono text-[11px] whitespace-pre-wrap break-all max-h-60 overflow-y-auto leading-relaxed">
               {data.observationSummary}
             </pre>
           </div>
@@ -150,14 +150,14 @@ export const InspectorDrawer: React.FC = () => {
             <label className="text-[11px] font-medium text-gray-400 uppercase tracking-wider block mb-1">
               Stored Payload
             </label>
-            <div className="p-3 rounded-xl bg-[#171824] border border-[#2b2d42] space-y-2">
+            <div className="p-3 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-[11px] text-gray-300 truncate">{data.payloadRef}</span>
                 {payloadState === 'idle' && (
                   <button
                     onClick={() => void loadPayload()}
                     disabled={!executionId}
-                    className="px-2 py-1 rounded-lg bg-[#23263b] hover:bg-[#2b2f48] border border-[#333752] text-[11px] text-gray-200 disabled:opacity-50 shrink-0"
+                    className="px-2 py-1 rounded-lg bg-[var(--bg-hover)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-[11px] text-gray-200 disabled:opacity-50 shrink-0"
                     title={executionId ? 'Fetch the stored payload for this step' : 'No execution loaded'}
                   >
                     Load
@@ -185,10 +185,10 @@ export const InspectorDrawer: React.FC = () => {
                     <img
                       src={imageUrl}
                       alt="Step payload"
-                      className="rounded-lg border border-[#232536] max-h-72 w-full object-contain bg-black"
+                      className="rounded-lg border border-[var(--border-subtle)] max-h-72 w-full object-contain bg-black"
                     />
                   ) : (
-                    <pre className="p-2 rounded-lg bg-[#0d0e15] border border-[#232536] text-gray-300 font-mono text-[10px] whitespace-pre-wrap break-all max-h-60 overflow-y-auto leading-relaxed">
+                    <pre className="p-2 rounded-lg bg-[var(--bg-app)] border border-[var(--border-subtle)] text-gray-300 font-mono text-[10px] whitespace-pre-wrap break-all max-h-60 overflow-y-auto leading-relaxed">
                       {formatPayloadPreview(payload)}
                     </pre>
                   )}

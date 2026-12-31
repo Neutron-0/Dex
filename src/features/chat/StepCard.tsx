@@ -21,12 +21,12 @@ export const StepCard: React.FC<StepCardProps> = ({
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <div className="rounded-xl bg-[#141522]/80 border border-[#26283b] overflow-hidden my-1.5 transition-all text-xs">
+    <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden my-1.5 transition-all text-xs">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex w-full items-center justify-between p-2.5 cursor-pointer hover:bg-[#1c1d2e] transition-colors text-left"
+        className="flex w-full items-center justify-between p-2.5 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors text-left"
       >
         <div className="flex items-center gap-2 overflow-hidden">
           {status === 'executing' ? (
@@ -55,7 +55,7 @@ export const StepCard: React.FC<StepCardProps> = ({
       </button>
 
       {expanded && observation && (
-        <div className="p-3 bg-[#0d0e17] border-t border-[#26283b] font-mono text-[11px] text-emerald-300/90 whitespace-pre-wrap break-all max-h-48 overflow-y-auto">
+        <div className="p-3 bg-[var(--bg-app)] border-t border-[var(--border-subtle)] font-mono text-[11px] text-emerald-300/90 whitespace-pre-wrap break-all max-h-48 overflow-y-auto">
           {observation}
         </div>
       )}

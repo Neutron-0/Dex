@@ -95,9 +95,9 @@ export const AgentMonitorView: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#0e0f17] text-gray-200">
+    <div className="flex flex-col h-full bg-[var(--bg-app)] text-gray-200">
       {/* Header */}
-      <div className="px-6 py-4 border-b border-[#1e2030] flex items-center justify-between bg-[#11121c]">
+      <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-elevated)]">
         <div className="flex items-center gap-2.5">
           <div className="w-8 h-8 rounded-xl bg-violet-500/10 border border-violet-500/30 flex items-center justify-center text-violet-400">
             <Bot className="w-4 h-4" />
@@ -116,7 +116,7 @@ export const AgentMonitorView: React.FC = () => {
             void fetchInstallations();
           }}
           disabled={isLoading}
-          className="p-2 rounded-xl bg-[#181928] hover:bg-[#23263b] text-gray-400 hover:text-gray-200 border border-[#2c2f48] text-xs transition-colors"
+          className="p-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-gray-400 hover:text-gray-200 border border-[var(--border-subtle)] text-xs transition-colors"
           title="Refresh Agent Sessions"
         >
           <RotateCcw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -145,9 +145,9 @@ export const AgentMonitorView: React.FC = () => {
             {installations.map((inst, idx) => (
               <div
                 key={idx}
-                className="flex items-start gap-3 p-3.5 rounded-2xl bg-[#151622] border border-[#24263a]"
+                className="flex items-start gap-3 p-3.5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
               >
-                <div className="p-2 rounded-xl bg-[#1c1e2d] border border-[#2c2f45] shrink-0">
+                <div className="p-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0">
                   {getAgentIcon(inst.agent_type)}
                 </div>
                 <div className="flex-1 min-w-0">
@@ -183,7 +183,7 @@ export const AgentMonitorView: React.FC = () => {
           </h2>
 
           {sessions.length === 0 ? (
-            <div className="p-6 rounded-2xl bg-[#151622] border border-[#24263a] text-center text-gray-500 text-xs">
+            <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center text-gray-500 text-xs">
               No active agent sessions detected. When you use Cursor or Claude Code, Dex will
               ambiently observe their milestones here.
             </div>
@@ -194,11 +194,11 @@ export const AgentMonitorView: React.FC = () => {
                 return (
                   <div
                     key={session.id}
-                    className="p-4 rounded-2xl bg-[#151622] border border-[#24263a] space-y-3"
+                    className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3"
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2.5">
-                        <div className="p-1.5 rounded-lg bg-[#1c1e2d] border border-[#2c2f45]">
+                        <div className="p-1.5 rounded-lg bg-[var(--bg-elevated)] border border-[var(--border-subtle)]">
                           {getAgentIcon(session.agent_type)}
                         </div>
                         <span className="text-xs font-semibold text-gray-200">
@@ -224,7 +224,7 @@ export const AgentMonitorView: React.FC = () => {
                           {Math.round(session.status.confidence * 100)}%
                         </span>
                       </div>
-                      <div className="w-full bg-[#1c1e2d] rounded-full h-1.5 overflow-hidden">
+                      <div className="w-full bg-[var(--bg-elevated)] rounded-full h-1.5 overflow-hidden">
                         <div
                           className="h-full bg-gradient-to-r from-violet-500 to-cyan-400 transition-all duration-300"
                           style={{ width: `${Math.max(5, session.status.confidence * 100)}%` }}
@@ -234,7 +234,7 @@ export const AgentMonitorView: React.FC = () => {
 
                     {/* Evidence Snippet */}
                     {session.status.last_evidence && (
-                      <div className="p-2.5 rounded-xl bg-[#181928] border border-[#2c2f48] text-xs">
+                      <div className="p-2.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs">
                         <span className="text-[10px] text-gray-400 font-medium uppercase tracking-wider block mb-0.5">
                           Latest Evidence ({session.status.last_evidence.source})
                         </span>

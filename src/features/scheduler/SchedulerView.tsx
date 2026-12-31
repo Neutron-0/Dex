@@ -2,7 +2,7 @@
 // User-friendly presentation of routines, voice triggers, and recurring tasks.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarClock, Pause, Play, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { CalendarClock, Pause, Play, Plus, Zap, Trash2 } from 'lucide-react';
 import { safeInvoke } from '../../services/tauriBridge';
 import {
   Badge,
@@ -290,14 +290,14 @@ export const SchedulerView: React.FC = () => {
         {/* Routines */}
         <section className="space-y-3">
           <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+            <Zap className="w-4 h-4 text-[var(--accent)]" />
             Routines ({routines.length})
           </h3>
           {loading ? (
             <p className="text-xs text-[var(--text-muted)]">Loading automations…</p>
           ) : routines.length === 0 ? (
             <EmptyState
-              icon={<Sparkles className="w-5 h-5" />}
+              icon={<Zap className="w-5 h-5" />}
               title="No routines yet"
               description="Save multi-step tasks as routines you can run with one click or a voice phrase."
               action={

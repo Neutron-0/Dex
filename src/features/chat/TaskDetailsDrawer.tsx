@@ -50,12 +50,12 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({ status, st
   const isBusy = status === 'running';
 
   return (
-    <div className="my-2 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface)]/70 overflow-hidden">
+    <div className="my-1.5 rounded-[4px] border border-[var(--border-subtle)] bg-[var(--bg-surface)] overflow-hidden">
       <button
         type="button"
         onClick={() => setExpanded((v) => !v)}
         aria-expanded={expanded}
-        className="w-full flex items-center justify-between gap-2 px-3 py-2 text-left text-xs hover:bg-[var(--bg-hover)]/50 transition-colors cursor-pointer"
+        className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-left text-[12px] hover:bg-[var(--bg-hover)] transition-colors duration-[var(--duration-fast)] cursor-pointer"
       >
         <span className="flex items-center gap-2 min-w-0">
           {isBusy ? (
@@ -107,7 +107,7 @@ export const TaskDetailsDrawer: React.FC<TaskDetailsDrawerProps> = ({ status, st
                 )}
               </div>
               {s.toolName && (
-                <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[var(--bg-elevated)] text-[var(--text-muted)] shrink-0">
+                <span className="text-[12px] font-mono px-1.5 py-0.5 rounded-[4px] bg-[var(--bg-elevated)] text-[var(--text-muted)] shrink-0">
                   {s.toolName}
                 </span>
               )}

@@ -154,13 +154,13 @@ export const CaptureView: React.FC = () => {
     startRef.current = pt;
     setDrawing(true);
     if (editorTool === 'pen') {
-      ctx.strokeStyle = '#7c6cf0';
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(pt.x, pt.y);
     } else if (editorTool === 'text') {
       const label = annotationText.trim() || 'Note';
-      ctx.fillStyle = '#f59e0b';
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--state-approval').trim();
       ctx.font = 'bold 16px sans-serif';
       ctx.fillText(label, pt.x, pt.y);
       setDrawing(false);
@@ -184,11 +184,11 @@ export const CaptureView: React.FC = () => {
     if (!ctx || !start) return;
     const pt = getCoords(e);
     if (editorTool === 'box') {
-      ctx.strokeStyle = '#ef4444';
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--state-error').trim();
       ctx.lineWidth = 3;
       ctx.strokeRect(start.x, start.y, pt.x - start.x, pt.y - start.y);
     } else if (editorTool === 'redact') {
-      ctx.fillStyle = '#000000';
+      ctx.fillStyle = 'black';
       ctx.fillRect(start.x, start.y, pt.x - start.x, pt.y - start.y);
     }
     startRef.current = null;

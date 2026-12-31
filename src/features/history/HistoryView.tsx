@@ -128,7 +128,7 @@ export const HistoryView: React.FC = () => {
               <button
                 onClick={() => void handleOpen(item.id)}
                 disabled={openingId === item.id || isExecuting}
-                className="flex-1 flex items-center gap-3 px-3 py-2.5 rounded-xl bg-[#151625] hover:bg-[#1b1c2e] border border-[#23243a] text-left transition-colors disabled:opacity-60"
+                className="flex-1 flex items-center gap-3 px-3 py-2.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-left transition-colors disabled:opacity-60"
                 title={
                   isExecuting
                     ? 'Finish or cancel the running execution before opening a past run'
@@ -164,7 +164,7 @@ export const HistoryView: React.FC = () => {
                     ? 'An execution is already running'
                     : 'Run this goal again as a new execution (approvals still apply)'
                 }
-                className="px-2.5 rounded-xl bg-[#181a2b] hover:bg-[var(--bg-hover)] border border-[#2a2d45] text-[var(--text-secondary)] hover:text-emerald-300 disabled:opacity-40 disabled:hover:text-[var(--text-secondary)] shrink-0"
+                className="px-2.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] border border-[var(--border-subtle)] text-[var(--text-secondary)] hover:text-emerald-300 disabled:opacity-40 disabled:hover:text-[var(--text-secondary)] shrink-0"
               >
                 {rerunningId === item.id ? (
                   <Loader2 className="w-4 h-4 animate-spin" />

@@ -19,7 +19,7 @@ import {
   AlertCircle,
   ArrowRight,
   ArrowLeft,
-  Sparkles,
+  Zap,
   Lock,
   Eye,
   Server,
@@ -239,13 +239,13 @@ export const OnboardingWizard: React.FC = () => {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#07080d]/90 backdrop-blur-md select-none">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-elevated)] select-none">
       <div className="w-full max-w-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header with Step Indicator */}
         <div className="px-8 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-sidebar)]">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-xl bg-violet-600/15 border border-[var(--accent)]/30 flex items-center justify-center text-[var(--accent)]">
-              <Sparkles className="w-4 h-4" />
+              <Zap className="w-4 h-4" />
             </div>
             <div>
               <h1 className="text-sm font-semibold text-[var(--text-primary)]">Dex Setup & Privacy</h1>
@@ -264,7 +264,7 @@ export const OnboardingWizard: React.FC = () => {
                     ? 'w-6 bg-violet-400'
                     : idx + 1 < currentStep
                     ? 'w-2 bg-violet-600'
-                    : 'w-2 bg-[#25283d]'
+                    : 'w-2 bg-[var(--bg-hover)]'
                 }`}
               />
             ))}
@@ -487,7 +487,7 @@ export const OnboardingWizard: React.FC = () => {
                     type="button"
                     disabled={testingKey}
                     onClick={() => void handleTestLocalServer()}
-                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[#222438] hover:bg-violet-600/30 text-[var(--text-secondary)] text-xs font-medium border border-[#343752] transition-colors disabled:opacity-40 cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-[var(--bg-elevated)] hover:bg-violet-600/30 text-[var(--text-secondary)] text-xs font-medium border border-[var(--border-subtle)] transition-colors disabled:opacity-40 cursor-pointer"
                   >
                     {testingKey ? (
                       <>
@@ -496,7 +496,7 @@ export const OnboardingWizard: React.FC = () => {
                       </>
                     ) : (
                       <>
-                        <Sparkles className="w-3 h-3 text-[var(--accent)]" />
+                        <Zap className="w-3 h-3 text-[var(--accent)]" />
                         <span>Test Local Server</span>
                       </>
                     )}
@@ -688,7 +688,7 @@ export const OnboardingWizard: React.FC = () => {
 
               <div className="grid grid-cols-2 gap-3">
                 <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2 text-center">
-                  <div className="px-3 py-1.5 rounded-xl bg-[#222438] border border-[#343752] font-mono text-sm font-bold text-[var(--accent)] inline-block">
+                  <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] font-mono text-sm font-bold text-[var(--accent)] inline-block">
                     F8
                   </div>
                   <div className="font-semibold text-xs text-[var(--text-primary)]">Smart Dictation</div>
@@ -698,7 +698,7 @@ export const OnboardingWizard: React.FC = () => {
                 </div>
 
                 <div className="p-4 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-2 text-center">
-                  <div className="px-3 py-1.5 rounded-xl bg-[#222438] border border-[#343752] font-mono text-sm font-bold text-cyan-300 inline-block">
+                  <div className="px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] font-mono text-sm font-bold text-cyan-300 inline-block">
                     F9
                   </div>
                   <div className="font-semibold text-xs text-[var(--text-primary)]">Voice Assistant</div>

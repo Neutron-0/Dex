@@ -3,9 +3,9 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Bot,
   Cat,
   Check,
+  Cpu,
   Mic,
   Palette,
   RotateCcw,
@@ -61,11 +61,11 @@ interface CategoryDef {
 const CATEGORIES: CategoryDef[] = [
   { id: 'general', label: 'General', keywords: 'startup language onboarding', icon: <Sliders className="w-4 h-4" /> },
   { id: 'appearance', label: 'Appearance', keywords: 'dark light system theme accent density motion sidebar', icon: <Palette className="w-4 h-4" /> },
-  { id: 'assistant', label: 'Assistant', keywords: 'model llama persona autonomy approval', icon: <Bot className="w-4 h-4" /> },
+  { id: 'assistant', label: 'Assistant', keywords: 'model llama persona autonomy approval memory skills', icon: <Cpu className="w-4 h-4" /> },
   { id: 'voice', label: 'Voice & Dictation', keywords: 'mic voice tts piper windows dictation hotkey wake word dictionary', icon: <Mic className="w-4 h-4" /> },
   { id: 'privacy', label: 'Privacy & Permissions', keywords: 'microphone screen network export delete', icon: <Shield className="w-4 h-4" /> },
   { id: 'companion', label: 'Companion', keywords: 'cyber cat widget animation', icon: <Cat className="w-4 h-4" /> },
-  { id: 'advanced', label: 'Advanced', keywords: 'health diagnostics bridge telegram mcp', icon: <Wrench className="w-4 h-4" /> },
+  { id: 'advanced', label: 'Developer', keywords: 'health diagnostics graph context agents bridge telegram mcp logs', icon: <Wrench className="w-4 h-4" /> },
 ];
 
 const DEFAULT_APP_SETTINGS: AppSettings = {
@@ -400,29 +400,28 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                     <label className="block text-[13px] font-medium text-[var(--text-primary)] mb-2">
                       Accent color
                     </label>
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+                    <div className="grid grid-cols-3 gap-2">
                       {(
                         [
-                          ['indigo', 'Indigo', '#7c6cf0'],
-                          ['blue', 'Windows Blue', '#0078d4'],
-                          ['emerald', 'Emerald', '#10b981'],
-                          ['amber', 'Amber', '#f59e0b'],
+                          ['blue', 'Steel blue', 'bg-[var(--state-listening)]'],
+                          ['teal', 'Slate teal', 'bg-[var(--state-working)]'],
+                          ['slate', 'Neutral slate', 'bg-[var(--text-muted)]'],
                         ] as Array<[AccentPreset, string, string]>
-                      ).map(([id, label, swatch]) => (
+                      ).map(([id, label, swatchClass]) => (
                         <button
                           key={id}
                           type="button"
                           onClick={() => setAccent(id)}
                           aria-pressed={accent === id}
-                          className={`flex items-center gap-2 px-3 h-10 rounded-[var(--radius-md)] border text-xs font-medium cursor-pointer transition-colors ${
+                          className={`flex items-center gap-2 px-3 h-9 rounded-[4px] border text-[12px] cursor-pointer transition-colors duration-[var(--duration-fast)] ${
                             accent === id
-                              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)]'
-                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)]'
+                              ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] text-[var(--text-primary)] font-semibold'
+                              : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)]'
                           }`}
                         >
                           <span
-                            className="w-3 h-3 rounded-full shrink-0"
-                            style={{ backgroundColor: swatch }}
+                            aria-hidden="true"
+                            className={`w-2.5 h-2.5 rounded-full shrink-0 ${swatchClass}`}
                           />
                           <span className="truncate">{label}</span>
                         </button>
@@ -582,11 +581,38 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
             )}
 
             {activeSection === 'advanced' && (
-              <section className="space-y-6">
+              <section className="space-y-4">
                 <SectionHeading
-                  title="Advanced"
-                  description="System health, local bridge tokens, and external integrations."
+                  title="Developer"
+                  description="Diagnostics, graph inspection, coding agents, and bridge tokens. Off by default."
                 />
+                <div className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
+                  {(
+                    [
+                      ['graph', 'Execution Graph', 'Inspect step-by-step DAG runs'],
+                      ['context', 'Context Inspector', 'Active foreground window and git context'],
+                      ['agents', 'Coding Agents', 'External delegated CLI runs'],
+                      ['diagnostics', 'Attention Diagnostics', 'Notification and focus policy log'],
+                      ['memory', 'Memory', 'Saved local facts and preferences'],
+                      ['skills', 'Skills', 'Registered local scripts and skills'],
+                    ] as const
+                  ).map(([tab, label, desc]) => (
+                    <button
+                      key={tab}
+                      type="button"
+                      onClick={() =>
+                        window.dispatchEvent(new CustomEvent('dex:navigate-tab', { detail: tab }))
+                      }
+                      className="w-full flex items-center justify-between gap-4 py-2.5 px-2 text-left hover:bg-[var(--bg-hover)] transition-colors duration-[var(--duration-fast)] cursor-pointer"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-[14px] text-[var(--text-primary)]">{label}</div>
+                        <div className="text-[12px] text-[var(--text-muted)]">{desc}</div>
+                      </div>
+                      <span className="text-[12px] text-[var(--accent)] shrink-0">Open</span>
+                    </button>
+                  ))}
+                </div>
                 <SystemHealthSection />
                 <BridgeTokensSection />
 

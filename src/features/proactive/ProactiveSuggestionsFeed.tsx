@@ -2,7 +2,7 @@
 // Compact, token-themed suggestion bar shown on Assistant Home.
 
 import React, { useEffect } from 'react';
-import { Bot, Check, ShieldAlert, Sparkles, Terminal, X } from 'lucide-react';
+import { Bot, Check, ShieldAlert, Zap, Terminal, X } from 'lucide-react';
 import { useProactiveStore } from '../../stores/proactiveStore';
 import { useExecutionStore } from '../../stores/executionStore';
 import type { SuggestionSource, SuggestionUrgency } from '../../types/proactive';
@@ -42,7 +42,7 @@ export const ProactiveSuggestionsFeed: React.FC = () => {
       case 'execution':
         return <Terminal className="w-4 h-4 text-[var(--accent)] shrink-0" />;
       default:
-        return <Sparkles className="w-4 h-4 text-[var(--accent)] shrink-0" />;
+        return <Zap className="w-4 h-4 text-[var(--accent)] shrink-0" />;
     }
   };
 

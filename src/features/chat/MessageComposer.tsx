@@ -59,7 +59,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
         e.preventDefault();
         onSubmit();
       }}
-      className="w-full rounded-[var(--radius-xl)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] focus-within:border-[var(--accent)] shadow-[var(--shadow-sm)] transition-colors"
+      className="w-full rounded-[4px] bg-[var(--bg-input)] border border-[var(--border-strong)] focus-within:border-[var(--accent)] transition-colors duration-[var(--duration-fast)]"
     >
       <label htmlFor="dex-composer-input" className="sr-only">
         Message Dex
@@ -81,7 +81,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           }
         }}
         placeholder={effectivePlaceholder}
-        className="w-full resize-none bg-transparent px-4 pt-3.5 pb-2 text-[15px] leading-relaxed text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus-visible:shadow-none disabled:opacity-55 max-h-[180px]"
+        className="w-full resize-none bg-transparent px-3 pt-2.5 pb-1.5 text-[14px] leading-snug text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none focus-visible:shadow-none disabled:opacity-50 max-h-[160px]"
       />
 
       <div className="flex items-center justify-between px-3 pb-2.5 pt-1 gap-2">
@@ -146,7 +146,7 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           disabled={!value.trim() || isExecuting}
           aria-label="Send message"
           title="Send message (Enter)"
-          className="w-8 h-8 rounded-[var(--radius-md)] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] flex items-center justify-center transition-colors disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
+          className="w-7 h-7 rounded-[4px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] flex items-center justify-center transition-colors duration-[var(--duration-fast)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
         >
           <ArrowUp className="w-4 h-4" />
         </button>

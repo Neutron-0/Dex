@@ -10,35 +10,44 @@
 ## 0. Redesign Resume Point
 
 - **Baseline tag:** `pre-redesign` (`5f933e1`). All older `pre-*` tags deleted locally and remotely. Only `pre-redesign` and `v0.3.0` retained.
-- **Part B (Repo hygiene):** In progress on `chore/repo-hygiene` — removed `scripts/doc-builder.cjs`, `docs/BUGS.md`, `docs/UX_REDESIGN.md`, merged `docs/SECURITY.md` into root `SECURITY.md`, removed local `dist/` build output, added Cargo/vcpkg caching in `windows-ci.yml`.
-- **Part C (Design study):** Next — write `docs/DESIGN.md` with comparative product study, three ASCII wireframe directions, chosen direction, visual tokens, and screen contracts.
-- **Remaining phases:** Tokens & component library → Activity line / overlay / summon bar → Chat → Settings & setup → History / automations / remaining screens → Polish loop (3+ rounds) → Frontend code quality → Rust code quality → Unfinished features → CI, docs, final review & one-page report.
+- **PR #10 (`chore/repo-hygiene`):** Open, waiting on GitHub Actions (`52916447589`). `main` (`5f933e1`) CI run `52915626635` in progress.
+  - Removed `scripts/doc-builder.cjs`, `docs/BUGS.md`, `docs/UX_REDESIGN.md`, local `dist/`.
+  - Merged `docs/SECURITY.md` into root `SECURITY.md` and deleted `docs/SECURITY.md`.
+  - Updated `README.md` and `docs/STATUS.md`.
+  - Added Cargo (`Swatinem/rust-cache@v2`) and vcpkg (`spirv-headers`) caching in `.github/workflows/windows-ci.yml`.
+- **Working tree (ready for PR #11 after PR #10 merges) — `CODE COMPLETE, NOT TESTED LIVE`:**
+  - Wrote [DESIGN.md](DESIGN.md): product study (Claude/Codex desktop, Raycast, Hex, Wispr Flow, MiniCPM, Windows 11 Settings/PowerToys), 3 ASCII wireframe directions, chosen Direction C, binding visual tokens, banned list, screen contracts, copy rules.
+  - Rewrote `src/styles/global.css` & `src/stores/themeStore.ts`: Segoe UI Variable, 4 sizes (`12`/`14`/`18`/`24`), 2 weights (`400`/`600`), neutral greys, Windows steel-blue accent (`blue`/`teal`/`slate` — no indigo/violet), `4px` control / `8px` surface radii, `<=160ms` motion, no glass blur, `forced-colors` focus outline.
+  - Updated `src/components/ui/index.tsx`: added `Row`, `List`, `StatusDot`; removed pill buttons and blur.
+  - Built signature `src/components/ActivityLine.tsx` shared across Main header (`AppLayout.tsx`), Summon bar (`CommandPalette.tsx`), and Overlay strip (`DictationHUD.tsx`).
+  - Redesigned `Sidebar.tsx` (strictly 4 primary items: `Chat`, `Automations`, `History`, `Settings`), `AppLayout.tsx`, `ChatView.tsx` (no greeting hero, no suggestion cards, no pet orb, bottom-pinned composer even when empty, inline approval row with exact action/target), `MessageComposer.tsx`, `TaskDetailsDrawer.tsx`.
+  - Updated `SettingsView.tsx`: token-based `blue`/`teal`/`slate` swatches, `Cpu` icon, `Developer` group linking to Graph, Context Inspector, Coding Agents, Attention Diagnostics, Memory, and Skills.
+  - Eliminated **all 95 raw hex colors** in `src/**/*.{ts,tsx}` (0 remaining).
+  - Eliminated **all `Sparkles` icons, `backdrop-blur`, and banned strings** in `src/` (0 remaining).
+  - Verified locally: `npx tsc --noEmit` (0 errors), `npm run build` (clean, 0 dev mocks), `npm test` (24/24 passing).
+- **Remaining phases (after PR #10 merges and PR #11 lands):**
+  1. Visual polish loop (3+ screenshot rounds at 900×600, 1280×720, 1920×1080, light/dark, 100%/150% DPI).
+  2. Split oversized frontend files (`VoiceView.tsx`, `OnboardingWizard.tsx`, `FloatingWidget.tsx`, `SettingsView.tsx`).
+  3. Rust module decomposition & error/state-machine review.
+  4. Unfinished features audit/completion or explicit UI hiding (Cleanup ONNX inference, Windows OCR, screen recording encode, meeting loopback capture, audio/video decode, Parakeet streaming callbacks).
+  5. IPC contract test, frontend lint/a11y checks in CI, final critical diff review & one-page report.
 
 ---
 
 ## 1. Previous Master Run Summary (`5f933e1`, `CODE COMPLETE, NOT TESTED LIVE`)
 
-- **PR #3 (`ux/assistant-first-redesign`):** Merged (`655857f`). `Dialog` / `ApprovalModal` programmatic-close & unmount fix carried forward.
-- **Phase 0 (Code Audit):** Merged (`a337167`). 57 items registered (previously in `docs/BUGS.md`, now superseded by this redesign pass).
-- **Phase 1 (Setup and wiring):** Merged (`c861fa0`). Setup downloader, server hardening, IPC wiring, prod mock exclusion.
-- **Phase 2 (Core assistant):** Merged (`5ed2da6`). Scheduler panic fix, SSE streaming, full schema validation, FIFO approvals, CLI kill-on-timeout.
-- **Phase 3 (Voice and dictation):** Merged (`d14abb0`). Voice safety gate, honest cleanup status, dynamic Escape, panic guards, timeouts.
-- **Phase 4 (Hex parity):** Merged (`6c3c4cc`). M2–M5 catalog, output pipeline, Capture, Meetings, CLI, MCP server, bridge routes.
-- **Phase 5 (Simplify):** Merged (`5f933e1`). Assistant Home summary strip, removed dead nav/JSX and unused deps.
+- **PR #3 (`ux/assistant-first-redesign`):** Merged (`655857f`).
+- **Phase 0 (Code Audit):** Merged (`a337167`).
+- **Phase 1 (Setup and wiring):** Merged (`c861fa0`).
+- **Phase 2 (Core assistant):** Merged (`5ed2da6`).
+- **Phase 3 (Voice and dictation):** Merged (`d14abb0`).
+- **Phase 4 (Hex parity):** Merged (`6c3c4cc`).
+- **Phase 5 (Simplify):** Merged (`5f933e1`).
 
 ---
 
-## 2. Current Operational Capabilities
+## 2. Current Automated Verification
 
-- **Local Holo3.1-4B Engine (`127.0.0.1`):** Managed `llama-server` (Vulkan) with OpenAI `tools` + XML fallback, schema validation, `[0, 1000]` DPI-aware computer use, unified `ApprovalService` (Voice low-risk / On-Screen / Telegram), emergency kill switch (`Ctrl+Shift+K`), and secret-redacted `actions.log`.
-- **CLI Coding Delegation & Persistent MCP:** Delegates coding to `agy` / `claude` / `codex` in isolated `git worktree`s; persistent stdio `McpSessionManager` with 15s timeout and Tier-3 approvals.
-- **Voice & Dictation:** Vosk grammar wake loop (`"Hey Dex"` / `"stop"` / live voice approvals) with playback-gated echo suppression; local `ParakeetEngine` (`transcribe.cpp`, Vulkan + CPU fallback), 300 ms pre-roll, hold/toggle, `Escape` cancel, focus/password guards, sequence-safe clipboard restore, 3-layer cleanup (Layer 2 ONNX inference still incomplete), Command Mode, snippets, 7-day searchable history.
-- **Hex Parity (M1–M5):** See [HEX_PARITY.md](HEX_PARITY.md) for `CODE COMPLETE, NOT TESTED LIVE` vs `PARTIAL / CONTRACT ONLY`.
-
----
-
-## 3. Automated Verification Status
-
-- **Frontend:** `scripts/check-secrets.ps1`, `npx tsc --noEmit`, `npm run build` (0 dev mocks in production `dist/`), `npm test` (24/24 passing on `5f933e1`).
-- **Rust:** `cargo clippy --all-targets -- -D warnings`, `cargo test --lib -j 2` + integration suites (passing on `5f933e1`; CI run `52915626635` in progress).
+- **Frontend (local):** `npx tsc --noEmit` (pass), `npm run build` (pass, 0 dev mocks), `npm test` (24/24 pass).
+- **Rust / Windows CI:** Run `52915626635` on `main` (`5f933e1`) in progress; PR #10 run `52916447589` queued.
 - **Hardware-Dependent (`UNVERIFIED`):** Live WASAPI microphone capture, live Parakeet Vulkan/CPU latency on RX 6800, live `SendInput` across desktop apps, and live `Holo3.1-4B` GPU inference.
