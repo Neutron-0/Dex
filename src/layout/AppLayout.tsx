@@ -445,7 +445,9 @@ export const AppLayout: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  void safeInvoke('kill_switch_stop').catch(() => {});
+                  void safeInvoke('kill_switch_stop').catch((e) => {
+                    useExecutionStore.setState({ error: `Emergency stop failed: ${String(e)}` });
+                  });
                 }}
                 title="Emergency Stop Everything (Ctrl+Shift+K)"
                 aria-label="Emergency Stop"

@@ -14,8 +14,9 @@
 - **Phase 1 (Setup and wiring):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #5 (`c861fa0`, pre-merge tag `pre-phase1-merge`).
 - **Phase 2 (Core assistant):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #6 (`5ed2da6`, pre-merge tag `pre-phase2-merge`).
 - **Phase 3 (Voice and dictation):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #7 (`d14abb0`, pre-merge tag `pre-phase3-merge`).
-- **Phase 4 (Hex parity):** `CODE COMPLETE, NOT TESTED LIVE` — Added M2 speech model catalog + custom `.gguf` header validator (`catalog.rs`), ordered output pipeline with approval-gated user scripts (`output_pipeline.rs`), live partial transcript rendering in `DictationHUD`, M3 `CaptureView` + `capture/mod.rs` (opt-in 7-day history, canvas editor, OCR contract, consent-gated recording & `.dexannotation` packages), M4 `MeetingsView` + `meetings/mod.rs` (consent-gated recorder, speaker transcript/notes/search, PCM16 WAV fixture decoder), M5 `dex` control CLI (`cli.rs`), authenticated loopback endpoints (`/api/dictation/history`, `/api/meetings`, `/api/capture/history`), read-only `dex mcp` stdio server (`mcp_server.rs`), and fenced assistant tools (`hex_tools.rs`). `docs/HEX_PARITY.md` updated honestly.
-- **Next:** Phase 5 (Simplify UI and remove dead code).
+- **Phase 4 (Hex parity):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #8 (`6c3c4cc`, pre-merge tag `pre-phase4-merge`).
+- **Phase 5 (Simplify):** `CODE COMPLETE, NOT TESTED LIVE` — Added live **Dex is doing / Needs approval / What you can say** summary strip to Assistant Home, removed dead `settings-automations`/`settings-memory` Command Palette links and unreachable `SettingsView` JSX blocks, replaced stale 70B/repo-`skills/` copy and dark hex colors in `SkillsView` + `skills/mod.rs`, surfaced `kill_switch_stop` errors in `AppLayout`, and removed unused dependencies (`enigo`, `tract-onnx`, `tract-linalg`, `clsx`, `tailwind-merge`).
+- **Next:** Final verification & one-page report.
 
 ---
 
@@ -26,16 +27,16 @@
 - **Voice & Wispr-Flow-Style Dictation:**
   - Vosk grammar wake loop (`"Hey Dex"` / `"stop"` / live voice approvals) with playback-gated echo suppression and late-completion speech output.
   - Local `ParakeetEngine` (`transcribe.cpp`, Vulkan + CPU fallback), 300 ms pre-roll buffer, hold/toggle modes, `Escape` cancel, focus & password-field guards, sequence-safe non-text clipboard restore, 3-layer cleanup (deterministic + `CleanupTaggerV3.1` + optional Holo Polish), Command Mode, snippets, and 7-day searchable dictation history.
-- **Assistant-First UI & SQLite Conversation Persistence:** Collapsible assistant-first sidebar, Assistant Home, Markdown responses, `Ctrl+K` Command Palette, System/Dark/Light design tokens, categorized Settings, and SQLite-backed conversation history (`conversations` / `conversation_messages`). See [UX_REDESIGN.md](UX_REDESIGN.md).
-- **M1 UI Gap:** Model download/settings/history screens are tracked in [HEX_PARITY.md](HEX_PARITY.md) under M1.
+- **Assistant-First UI & SQLite Conversation Persistence:** Collapsible assistant-first sidebar, Assistant Home (with live **Dex is doing / Needs approval / What you can say** summary strip), Markdown responses, `Ctrl+K` Command Palette, System/Dark/Light design tokens, categorized Settings, and SQLite-backed conversation history (`conversations` / `conversation_messages`). See [UX_REDESIGN.md](UX_REDESIGN.md).
+- **Hex Parity (M1–M5):** Model download/settings/history/capture/meetings UI and CLI/bridge/MCP surfaces are wired; see [HEX_PARITY.md](HEX_PARITY.md) for which rows are `CODE COMPLETE, NOT TESTED LIVE` vs `PARTIAL / CONTRACT ONLY`.
 
 ---
 
 ## 2. Automated Verification Status
 
 Run locally with MSVC + Vulkan SDK (`npm run verify` / `Windows Verification CI`):
-- **Frontend:** `scripts/check-secrets.ps1`, `npx tsc --noEmit`, `npm run build`, and `npm test` (21/21 passing).
-- **Rust:** `cargo clippy --all-targets -- -D warnings` and `cargo test --jobs 2`:
-  - `src/lib.rs` unit tests: 176 passed.
+- **Frontend:** `scripts/check-secrets.ps1`, `npx tsc --noEmit`, `npm run build` (0 dev mocks in production `dist/`), and `npm test` (24/24 passing).
+- **Rust:** `cargo clippy --all-targets -- -D warnings` and `cargo test --lib -j 2`:
+  - `src/lib.rs` unit tests: 197 passed.
   - Integration suites: `activity_tests`, `agent_tests`, `approval_safety_m3_tests`, `browser_bridge_tests`, `computer_use_e2e_tests`, `conpty_terminal_tests`, `context_tests`, `developer_tools_tests`, `dictation_flow_tests` (7 passed), `e2e_integration_tests`, `engine_tests`, `model_tests`, `pet_window_tests`, `privacy_tests`, `proactive_tests`, `security_and_regression_tests`, `smart_dictation_tests` (11 passed), `storage_tests` (3 passed), `uia_som_tests`, `uia_som_tools_tests`, `vlm_perception_tests`, `voice_assistant_tests` (14 passed), `voice_loop_m1_tests` (5 passed), `voice_tests` (7 passed, 1 `#[ignore]` live WASAPI mic test), `wakeword_aec_tests` (2 passed).
 - **Hardware-Dependent (`UNVERIFIED` without physical mic/display/live GPU):** Live WASAPI microphone capture, live Parakeet Vulkan/CPU latency on RX 6800, live `SendInput` across desktop apps, and live `Holo3.1-4B` GPU inference.

@@ -68,6 +68,7 @@ export const ChatView: React.FC = () => {
   const inputValue = useChatStore((s) => s.inputValue);
   const setInputValue = useChatStore((s) => s.setInputValue);
   const addMessage = useChatStore((s) => s.addMessage);
+  const approvalDialog = useChatStore((s) => s.approvalDialog);
   const ensureActiveConversation = useConversationStore((s) => s.ensureActiveConversation);
 
   const startExecution = useExecutionStore((s) => s.startExecution);
@@ -203,6 +204,51 @@ export const ChatView: React.FC = () => {
         <div className="flex-1 overflow-y-auto flex flex-col items-center justify-center px-6 py-8">
           <div className="w-full max-w-2xl space-y-6">
             <ProactiveSuggestionsFeed />
+
+            {/* Live summary: what Dex is doing, what needs approval, and what you can say */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-xs">
+              <div className="p-3 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--text-muted)]">
+                  Dex is doing
+                </div>
+                <div className="font-medium text-[var(--text-primary)]">
+                  {isExecuting
+                    ? getExecutionProgressText(
+                        execStatus === 'waiting_approval' ||
+                          execStatus === 'paused' ||
+                          execStatus === 'failed' ||
+                          execStatus === 'cancelled' ||
+                          execStatus === 'completed'
+                          ? execStatus
+                          : 'running'
+                      )
+                    : isAssistantActive
+                      ? 'Listening to you'
+                      : isDictationActive
+                        ? 'Dictating into active app'
+                        : 'Ready & standing by'}
+                </div>
+              </div>
+              <div className="p-3 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--text-muted)]">
+                  Needs approval
+                </div>
+                <div className={`font-medium ${approvalDialog?.isOpen ? 'text-[var(--warning)]' : 'text-[var(--text-primary)]'}`}>
+                  {approvalDialog?.isOpen
+                    ? `${approvalDialog.toolName} waiting`
+                    : 'Nothing waiting'}
+                </div>
+              </div>
+              <div className="p-3 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-1">
+                <div className="text-[10px] uppercase tracking-wider font-semibold text-[var(--text-muted)]">
+                  What you can say
+                </div>
+                <div className="text-[var(--text-secondary)]">
+                  “Hey Dex”, “Stop”, <span className="font-mono">F8</span> dictate, <span className="font-mono">F9</span> talk
+                </div>
+              </div>
+            </div>
+
             <div className="flex flex-col items-center text-center space-y-3">
               <div className="w-16 h-16 rounded-full bg-[var(--bg-surface)] border border-[var(--border-subtle)] flex items-center justify-center shadow-[var(--shadow-sm)] overflow-hidden">
                 <span className="scale-150 flex items-center justify-center">

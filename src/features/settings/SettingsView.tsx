@@ -4,10 +4,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Bot,
-  CalendarClock,
   Cat,
   Check,
-  Database,
   Mic,
   Palette,
   RotateCcw,
@@ -259,10 +257,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
     } finally {
       setSaving(false);
     }
-  };
-
-  const navigateToTab = (tab: string) => {
-    window.dispatchEvent(new CustomEvent('dex:navigate-tab', { detail: tab }));
   };
 
   return (
@@ -553,53 +547,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                   onAddDictionaryTerm={addDictionaryTerm}
                   onRemoveDictionaryTerm={removeDictionaryTerm}
                 />
-              </section>
-            )}
-
-            {activeSection === 'automations' && (
-              <section className="space-y-6">
-                <SectionHeading
-                  title="Automations"
-                  description="Manage routines, voice triggers, and recurring scheduled tasks."
-                  action={
-                    <Button variant="secondary" size="sm" onClick={() => navigateToTab('automations')}>
-                      Open Automations
-                    </Button>
-                  }
-                />
-                <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
-                  Routines can run manually, on a recurring schedule, or when you speak a trigger phrase. All scheduled tasks respect your active autonomy and approval rules.
-                </p>
-              </section>
-            )}
-
-            {activeSection === 'memory' && (
-              <section className="space-y-6">
-                <SectionHeading
-                  title="Memory"
-                  description="Control how Dex stores personal facts and preferences locally."
-                  action={
-                    <Button variant="secondary" size="sm" onClick={() => navigateToTab('memory')}>
-                      Browse Memory
-                    </Button>
-                  }
-                />
-                <p className="text-[13px] text-[var(--text-secondary)] leading-relaxed">
-                  Memories are stored locally in Dex's SQLite database. Secret keys, passwords, and tokens are automatically blocked from long-term memory.
-                </p>
-                <div className="pt-2">
-                  <Button
-                    variant="danger"
-                    size="sm"
-                    onClick={() => {
-                      void safeInvoke<number>('clear_memories')
-                        .then((count) => pushToast(`Cleared ${count} stored memories`, 'info'))
-                        .catch((e) => setSaveError(String(e)));
-                    }}
-                  >
-                    Clear All Memories
-                  </Button>
-                </div>
               </section>
             )}
 
