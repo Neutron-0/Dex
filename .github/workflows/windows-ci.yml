@@ -27,17 +27,32 @@ jobs:
           toolchain: "1.97.1"
           components: clippy
 
+      - name: Cache Cargo registry and build output
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "src-tauri -> target"
+          key: "vulkan-1.4.309.0"
+
       - name: Install the Vulkan SDK
         uses: humbletim/install-vulkan-sdk@v1.2
         with:
           version: 1.4.309.0
           cache: true
 
+      - name: Cache vcpkg packages
+        id: cache-vcpkg
+        uses: actions/cache@v4
+        with:
+          path: C:\vcpkg\installed\x64-windows
+          key: ${{ runner.os }}-vcpkg-spirv-headers-x64-windows-v1
+
       - name: Install SPIRV-Headers for the Vulkan backend
         shell: pwsh
         run: |
-          vcpkg install spirv-headers:x64-windows
-          if ($LASTEXITCODE -ne 0) { throw "vcpkg install spirv-headers failed" }
+          if ('${{ steps.cache-vcpkg.outputs.cache-hit }}' -ne 'true') {
+            vcpkg install spirv-headers:x64-windows
+            if ($LASTEXITCODE -ne 0) { throw "vcpkg install spirv-headers failed" }
+          }
           $prefix = "$env:VCPKG_INSTALLATION_ROOT/installed/x64-windows" -replace '\\','/'
           $combined = if ($env:CMAKE_PREFIX_PATH) { "$prefix;$env:CMAKE_PREFIX_PATH" } else { $prefix }
           Add-Content $env:GITHUB_ENV "CMAKE_PREFIX_PATH=$combined"
