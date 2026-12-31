@@ -1,42 +1,44 @@
 # DEX — System Capabilities & Verification Status
 
-> See [README.md](../README.md) for setup and commands, [BUGS.md](BUGS.md) for the Phase 0 audit register, [HEX_PARITY.md](HEX_PARITY.md) for the Hex integration roadmap (M0–M5), [ARCHITECTURE.md](ARCHITECTURE.md) for system topology, [SECURITY.md](SECURITY.md) for security boundaries, and [PRIVACY.md](PRIVACY.md) for privacy policy enforcement.
+> See [README.md](../README.md) for setup and commands, [DESIGN.md](DESIGN.md) for the redesign specification, [HEX_PARITY.md](HEX_PARITY.md) for the Hex integration roadmap (M0–M5), [ARCHITECTURE.md](ARCHITECTURE.md) for system topology, [SECURITY.md](../SECURITY.md) for security boundaries, and [PRIVACY.md](PRIVACY.md) for privacy policy enforcement.
 
-**Branch Policy:** One short branch and PR per phase. Merge when gate passes and `Windows Verification CI` is green, tag `main` before each merge, then delete the branch.
-**Verification Label Policy:** Code checked only with builds, mocks, fixtures, and CI is labeled **CODE COMPLETE, NOT TESTED LIVE**. Live mic, screen, desktop, and model runs are excluded from this master run.
-
----
-
-## 0. Master Run Resume Point
-
-- **PR #3 (`ux/assistant-first-redesign`):** Reviewed, screenshot rounds & scorecards removed, merged to `main` (`655857f`, pre-merge tag `pre-pr3-merge`). `Dialog` / `ApprovalModal` programmatic-close & unmount fix carried onto `phase0/code-audit`.
-- **Phase 0 (Code Audit):** `CODE COMPLETE, NOT TESTED LIVE` — Full trace and register written to [docs/BUGS.md](BUGS.md) (57 items, every item with severity and phase). Merged PR #4 (`a337167`, pre-merge tag `pre-phase0-merge`).
-- **Phase 1 (Setup and wiring):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #5 (`c861fa0`, pre-merge tag `pre-phase1-merge`).
-- **Phase 2 (Core assistant):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #6 (`5ed2da6`, pre-merge tag `pre-phase2-merge`).
-- **Phase 3 (Voice and dictation):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #7 (`d14abb0`, pre-merge tag `pre-phase3-merge`).
-- **Phase 4 (Hex parity):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #8 (`6c3c4cc`, pre-merge tag `pre-phase4-merge`).
-- **Phase 5 (Simplify):** `CODE COMPLETE, NOT TESTED LIVE` — Added live **Dex is doing / Needs approval / What you can say** summary strip to Assistant Home, removed dead `settings-automations`/`settings-memory` Command Palette links and unreachable `SettingsView` JSX blocks, replaced stale 70B/repo-`skills/` copy and dark hex colors in `SkillsView` + `skills/mod.rs`, surfaced `kill_switch_stop` errors in `AppLayout`, and removed unused dependencies (`enigo`, `tract-onnx`, `tract-linalg`, `clsx`, `tailwind-merge`).
-- **Next:** Final verification & one-page report.
+**Branch Policy:** One branch and one PR per phase. Merge when `Windows Verification CI` is green, then delete the branch locally and remotely. Never have more than one open PR.
+**Verification Label Policy:** Code checked only with builds, mocks, fixtures, and CI is labeled **CODE COMPLETE, NOT TESTED LIVE**. Live mic, screen, desktop, and model runs are excluded.
 
 ---
 
-## 1. Current Operational Capabilities
+## 0. Redesign Resume Point
+
+- **Baseline tag:** `pre-redesign` (`5f933e1`). All older `pre-*` tags deleted locally and remotely. Only `pre-redesign` and `v0.3.0` retained.
+- **Part B (Repo hygiene):** In progress on `chore/repo-hygiene` — removed `scripts/doc-builder.cjs`, `docs/BUGS.md`, `docs/UX_REDESIGN.md`, merged `docs/SECURITY.md` into root `SECURITY.md`, removed local `dist/` build output, added Cargo/vcpkg caching in `windows-ci.yml`.
+- **Part C (Design study):** Next — write `docs/DESIGN.md` with comparative product study, three ASCII wireframe directions, chosen direction, visual tokens, and screen contracts.
+- **Remaining phases:** Tokens & component library → Activity line / overlay / summon bar → Chat → Settings & setup → History / automations / remaining screens → Polish loop (3+ rounds) → Frontend code quality → Rust code quality → Unfinished features → CI, docs, final review & one-page report.
+
+---
+
+## 1. Previous Master Run Summary (`5f933e1`, `CODE COMPLETE, NOT TESTED LIVE`)
+
+- **PR #3 (`ux/assistant-first-redesign`):** Merged (`655857f`). `Dialog` / `ApprovalModal` programmatic-close & unmount fix carried forward.
+- **Phase 0 (Code Audit):** Merged (`a337167`). 57 items registered (previously in `docs/BUGS.md`, now superseded by this redesign pass).
+- **Phase 1 (Setup and wiring):** Merged (`c861fa0`). Setup downloader, server hardening, IPC wiring, prod mock exclusion.
+- **Phase 2 (Core assistant):** Merged (`5ed2da6`). Scheduler panic fix, SSE streaming, full schema validation, FIFO approvals, CLI kill-on-timeout.
+- **Phase 3 (Voice and dictation):** Merged (`d14abb0`). Voice safety gate, honest cleanup status, dynamic Escape, panic guards, timeouts.
+- **Phase 4 (Hex parity):** Merged (`6c3c4cc`). M2–M5 catalog, output pipeline, Capture, Meetings, CLI, MCP server, bridge routes.
+- **Phase 5 (Simplify):** Merged (`5f933e1`). Assistant Home summary strip, removed dead nav/JSX and unused deps.
+
+---
+
+## 2. Current Operational Capabilities
 
 - **Local Holo3.1-4B Engine (`127.0.0.1`):** Managed `llama-server` (Vulkan) with OpenAI `tools` + XML fallback, schema validation, `[0, 1000]` DPI-aware computer use, unified `ApprovalService` (Voice low-risk / On-Screen / Telegram), emergency kill switch (`Ctrl+Shift+K`), and secret-redacted `actions.log`.
 - **CLI Coding Delegation & Persistent MCP:** Delegates coding to `agy` / `claude` / `codex` in isolated `git worktree`s; persistent stdio `McpSessionManager` with 15s timeout and Tier-3 approvals.
-- **Voice & Wispr-Flow-Style Dictation:**
-  - Vosk grammar wake loop (`"Hey Dex"` / `"stop"` / live voice approvals) with playback-gated echo suppression and late-completion speech output.
-  - Local `ParakeetEngine` (`transcribe.cpp`, Vulkan + CPU fallback), 300 ms pre-roll buffer, hold/toggle modes, `Escape` cancel, focus & password-field guards, sequence-safe non-text clipboard restore, 3-layer cleanup (deterministic + `CleanupTaggerV3.1` + optional Holo Polish), Command Mode, snippets, and 7-day searchable dictation history.
-- **Assistant-First UI & SQLite Conversation Persistence:** Collapsible assistant-first sidebar, Assistant Home (with live **Dex is doing / Needs approval / What you can say** summary strip), Markdown responses, `Ctrl+K` Command Palette, System/Dark/Light design tokens, categorized Settings, and SQLite-backed conversation history (`conversations` / `conversation_messages`). See [UX_REDESIGN.md](UX_REDESIGN.md).
-- **Hex Parity (M1–M5):** Model download/settings/history/capture/meetings UI and CLI/bridge/MCP surfaces are wired; see [HEX_PARITY.md](HEX_PARITY.md) for which rows are `CODE COMPLETE, NOT TESTED LIVE` vs `PARTIAL / CONTRACT ONLY`.
+- **Voice & Dictation:** Vosk grammar wake loop (`"Hey Dex"` / `"stop"` / live voice approvals) with playback-gated echo suppression; local `ParakeetEngine` (`transcribe.cpp`, Vulkan + CPU fallback), 300 ms pre-roll, hold/toggle, `Escape` cancel, focus/password guards, sequence-safe clipboard restore, 3-layer cleanup (Layer 2 ONNX inference still incomplete), Command Mode, snippets, 7-day searchable history.
+- **Hex Parity (M1–M5):** See [HEX_PARITY.md](HEX_PARITY.md) for `CODE COMPLETE, NOT TESTED LIVE` vs `PARTIAL / CONTRACT ONLY`.
 
 ---
 
-## 2. Automated Verification Status
+## 3. Automated Verification Status
 
-Run locally with MSVC + Vulkan SDK (`npm run verify` / `Windows Verification CI`):
-- **Frontend:** `scripts/check-secrets.ps1`, `npx tsc --noEmit`, `npm run build` (0 dev mocks in production `dist/`), and `npm test` (24/24 passing).
-- **Rust:** `cargo clippy --all-targets -- -D warnings` and `cargo test --lib -j 2`:
-  - `src/lib.rs` unit tests: 197 passed.
-  - Integration suites: `activity_tests`, `agent_tests`, `approval_safety_m3_tests`, `browser_bridge_tests`, `computer_use_e2e_tests`, `conpty_terminal_tests`, `context_tests`, `developer_tools_tests`, `dictation_flow_tests` (7 passed), `e2e_integration_tests`, `engine_tests`, `model_tests`, `pet_window_tests`, `privacy_tests`, `proactive_tests`, `security_and_regression_tests`, `smart_dictation_tests` (11 passed), `storage_tests` (3 passed), `uia_som_tests`, `uia_som_tools_tests`, `vlm_perception_tests`, `voice_assistant_tests` (14 passed), `voice_loop_m1_tests` (5 passed), `voice_tests` (7 passed, 1 `#[ignore]` live WASAPI mic test), `wakeword_aec_tests` (2 passed).
-- **Hardware-Dependent (`UNVERIFIED` without physical mic/display/live GPU):** Live WASAPI microphone capture, live Parakeet Vulkan/CPU latency on RX 6800, live `SendInput` across desktop apps, and live `Holo3.1-4B` GPU inference.
+- **Frontend:** `scripts/check-secrets.ps1`, `npx tsc --noEmit`, `npm run build` (0 dev mocks in production `dist/`), `npm test` (24/24 passing on `5f933e1`).
+- **Rust:** `cargo clippy --all-targets -- -D warnings`, `cargo test --lib -j 2` + integration suites (passing on `5f933e1`; CI run `52915626635` in progress).
+- **Hardware-Dependent (`UNVERIFIED`):** Live WASAPI microphone capture, live Parakeet Vulkan/CPU latency on RX 6800, live `SendInput` across desktop apps, and live `Holo3.1-4B` GPU inference.

@@ -54,8 +54,8 @@ npm run tauri build
 ## Documentation
 
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — System topology and subsystems
-- [docs/UX_REDESIGN.md](docs/UX_REDESIGN.md) — Assistant-first UI/UX architecture, design tokens, and navigation
-- [docs/SECURITY.md](docs/SECURITY.md) — `SecretRedactor`, local bridge auth, and workspace containment
+- [docs/DESIGN.md](docs/DESIGN.md) — Design study, three-surface architecture, tokens, and screen contracts
+- [SECURITY.md](SECURITY.md) — Security policy, `SecretRedactor`, local bridge auth, and workspace containment
 - [docs/PRIVACY.md](docs/PRIVACY.md) — `PrivacyGate` permission matrix
 - [docs/HEX_PARITY.md](docs/HEX_PARITY.md) — Hex Windows parity matrix (M0–M5)
 - [docs/STATUS.md](docs/STATUS.md) — Current capabilities and verification status
