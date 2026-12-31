@@ -79,7 +79,7 @@ export const SkillsView: React.FC = () => {
     if (!intentInput.trim() || !instructionInput.trim()) return;
 
     setIsEngineering(true);
-    setEngineeringStatus('Synthesizing robust PowerShell script using Heavy Reasoning Model (70B)...');
+    setEngineeringStatus('Synthesizing PowerShell script using local Holo3.1-4B model...');
 
     try {
       setEngineeringStatus('Executing test run & auto-debugging in sandbox...');
@@ -112,7 +112,7 @@ export const SkillsView: React.FC = () => {
   });
 
   return (
-    <div className="flex-1 flex flex-col h-full bg-[#0b0c10] text-[#c5c6c7] overflow-y-auto p-6 space-y-6">
+    <div className="flex-1 flex flex-col h-full bg-[var(--bg-app)] text-[var(--text-primary)] overflow-y-auto p-6 space-y-6">
       {/* Top Banner */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] shadow-lg">
         <div>
@@ -330,7 +330,7 @@ export const SkillsView: React.FC = () => {
       {/* Teaching Modal */}
       {isTeachingOpen && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="w-full max-w-lg rounded-2xl bg-[#141524] border border-[var(--border-subtle)] p-6 shadow-2xl space-y-4">
+          <div className="w-full max-w-lg rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <Brain className="w-5 h-5 text-[var(--accent)]" />
@@ -345,7 +345,7 @@ export const SkillsView: React.FC = () => {
             </div>
 
             <p className="text-xs text-[var(--text-secondary)]">
-              Tell Dex what you want it to accomplish and how. Dex's Self-Engineering engine (powered by the heavy reasoning model) will synthesize the PowerShell code, test-execute it, auto-debug any errors, and register it permanently.
+              Tell Dex what you want it to accomplish and how. Dex uses the local Holo3.1-4B model to draft a PowerShell script for your review before it can run.
             </p>
 
             <form onSubmit={handleStartSelfEngineering} className="space-y-3">
@@ -413,7 +413,7 @@ export const SkillsView: React.FC = () => {
       {/* Code Inspector Drawer */}
       {inspectingSkillId && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="w-full max-w-2xl rounded-2xl bg-[#141524] border border-[var(--border-subtle)] p-6 shadow-2xl space-y-4">
+          <div className="w-full max-w-2xl rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2">
                 <FileCode className="w-5 h-5 text-cyan-400" />
@@ -429,7 +429,7 @@ export const SkillsView: React.FC = () => {
               </button>
             </div>
 
-            <div className="p-4 rounded-xl bg-[#0d0e17] border border-[#1f2133] font-mono text-xs text-[var(--text-primary)] overflow-x-auto max-h-96">
+            <div className="p-4 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] font-mono text-xs text-[var(--text-primary)] overflow-x-auto max-h-96">
               {inspectError ? (
                 <span className="text-rose-300">Could not read the script: {inspectError}</span>
               ) : (

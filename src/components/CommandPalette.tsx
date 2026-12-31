@@ -233,8 +233,6 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         ['appearance', 'Appearance & Theme Settings'],
         ['assistant', 'Assistant & Model Settings'],
         ['voice', 'Voice & Dictation Settings'],
-        ['automations', 'Automations Settings'],
-        ['memory', 'Memory Settings'],
         ['privacy', 'Privacy & Permissions'],
         ['companion', 'Cyber Cat Companion Settings'],
         ['advanced', 'Advanced & Diagnostics Settings'],

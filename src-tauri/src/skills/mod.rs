@@ -470,14 +470,9 @@ impl SkillManager {
         Ok(())
     }
 
-    /// Ingest standard automation catalog markdown skills from native Dex skills directories
+    /// Ingest user-installed markdown skills from Dex's runtime data directories.
     pub fn ingest_catalog_skills(&mut self) {
-        let mut candidate_dirs = vec![
-            PathBuf::from("skills"),
-            PathBuf::from("../skills"),
-            PathBuf::from("../../skills"),
-            self.skills_dir.clone(),
-        ];
+        let mut candidate_dirs = vec![self.skills_dir.clone()];
         if let Some(app_data) = dirs::data_dir() {
             candidate_dirs.push(app_data.join("Dex").join("skills"));
         }
