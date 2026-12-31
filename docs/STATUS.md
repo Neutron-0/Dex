@@ -12,8 +12,9 @@
 - **PR #3 (`ux/assistant-first-redesign`):** Reviewed, screenshot rounds & scorecards removed, merged to `main` (`655857f`, pre-merge tag `pre-pr3-merge`). `Dialog` / `ApprovalModal` programmatic-close & unmount fix carried onto `phase0/code-audit`.
 - **Phase 0 (Code Audit):** `CODE COMPLETE, NOT TESTED LIVE` — Full trace and register written to [docs/BUGS.md](BUGS.md) (57 items, every item with severity and phase). Merged PR #4 (`a337167`, pre-merge tag `pre-phase0-merge`).
 - **Phase 1 (Setup and wiring):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #5 (`c861fa0`, pre-merge tag `pre-phase1-merge`).
-- **Phase 2 (Core assistant):** `CODE COMPLETE, NOT TESTED LIVE` — Fixed scheduler ticker `state::<ExecutionRuntime>()` panic (`BUG-001`), added SSE streaming + cancel (`stream_chat_with_callback`), strengthened JSON schema validation (`enum`, `minimum`/`maximum`, `minLength`/`maxLength`, `items`, nested `properties`), aborted leaked Telegram approval poll tasks via `AbortHandle`, made `ApprovalService` voice order FIFO with timeout = no, killed timed-out delegated CLI processes in `coding_agent.rs`, and added real-call-path fake model server tests in `llm.rs`, `agent_loop.rs`, and `approval/mod.rs`.
-- **Next:** Phase 3 (Voice and dictation).
+- **Phase 2 (Core assistant):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #6 (`5ed2da6`, pre-merge tag `pre-phase2-merge`).
+- **Phase 3 (Voice and dictation):** `CODE COMPLETE, NOT TESTED LIVE` — Blocked destructive/high-impact voice skill bypass (`empty_recycle`, `sleep_pc`, `self_engineered`), removed fake ONNX `_model` load stub in `cleanup.rs` (honest `loaded: false`), switched `Escape` capture in `lib.rs` to dynamic registration only during active sessions (`Listening`/`Transcribing`/`Routing`), wrapped hold-to-talk dictation and Command Mode release handlers in `catch_unwind`, added 15s timeout + post-`await` cancel checks to Command Mode and Voice Assistant queries, added exponential backoff on mic failures in wake-word loop, logged hotkey/wake-start errors, and ran audio fixture + state machine tests.
+- **Next:** Phase 4 (Hex parity).
 
 ---
 

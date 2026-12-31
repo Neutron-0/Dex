@@ -946,10 +946,25 @@ impl StopContext {
                  Instruction: {instruction}\n\n\
                  <selected_text>\n{selected}\n</selected_text>"
             );
-            let rewritten = llm
-                .answer_conversational_query(&prompt, "")
-                .await
-                .map_err(|e| self.fail_session(&session_id, format!("Command Mode failed: {e}")))?;
+            let rewritten = match tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                llm.answer_conversational_query(&prompt, ""),
+            )
+            .await
+            {
+                Ok(res) => res
+                    .map_err(|e| self.fail_session(&session_id, format!("Command Mode failed: {e}")))?,
+                Err(_) => {
+                    return Err(self.fail_session(
+                        &session_id,
+                        "Command Mode timed out after 15s; original text was not modified".to_string(),
+                    ));
+                }
+            };
+            if self.cancel_requested.load(Ordering::SeqCst) {
+                self.handle_cancelled(&session_id, "Cancelled during Command Mode");
+                return Ok(None);
+            }
             let replacement = rewritten.trim().to_string();
             if replacement.is_empty() {
                 return Err(self.fail_session(
@@ -1174,6 +1189,10 @@ impl StopContext {
                     if llm.is_configured() {
                         match llm.answer_conversational_query(&prompt, &context_info).await {
                             Ok(answer) => {
+                                if self.cancel_requested.load(Ordering::SeqCst) {
+                                    self.handle_cancelled(&session_id, "User requested cancellation");
+                                    return Ok(None);
+                                }
                                 let duration_ms = route_start.elapsed().as_millis() as u64;
                                 let clean_answer = answer.trim().to_string();
 
@@ -1627,18 +1646,25 @@ impl StopContext {
                 Ok(res.summary)
             }
             DeterministicAction::ExecuteSkill { skill_id, skill_name } => {
+                // Destructive or high-impact skills NEVER execute directly by voice
+                // without explicit on-screen approval.
+                if matches!(skill_id.as_str(), "empty_recycle" | "sleep_pc") {
+                    return Ok(format!(
+                        "For safety, '{skill_name}' requires on-screen approval and won't run from voice alone. Confirm it in Dex."
+                    ));
+                }
                 let mgr = crate::skills::SkillManager::shared();
                 // Voice-path trust gate: spoken commands must not execute
                 // downloaded catalog packs (created_by="system", ingested
-                // from disk SKILL.md folders). Built-in presets, user-taught,
-                // and self-engineered (previously safety-checked) skills OK.
+                // from disk SKILL.md folders). Built-in presets and user-taught
+                // skills OK; self-engineered scripts require on-screen review.
                 let trusted = mgr
                     .get_skill(&skill_id)
-                    .map(|s| matches!(s.created_by.as_str(), "preset" | "user" | "self_engineered"))
+                    .map(|s| matches!(s.created_by.as_str(), "preset" | "user"))
                     .unwrap_or(false);
                 if !trusted {
                     return Ok(format!(
-                        "Skill '{skill_name}' comes from a downloaded catalog pack and can't run by voice. Run it from the Skills panel instead."
+                        "Skill '{skill_name}' requires on-screen review/approval before running. Open Dex to run it."
                     ));
                 }
                 match mgr.execute_skill(&skill_id, None).await {
@@ -1790,4 +1816,80 @@ fn spawn_late_execution_watcher(
             }
         }
     });
+}
+
+#[cfg(test)]
+mod phase3_tests {
+    use super::*;
+    use crate::voice::asr::{AsrCapabilities, AsrEngine, AsrOptions, Transcript};
+
+    struct FixtureAsr(&'static str);
+
+    impl AsrEngine for FixtureAsr {
+        fn name(&self) -> &'static str {
+            "fixture"
+        }
+        fn capabilities(&self) -> AsrCapabilities {
+            AsrCapabilities {
+                supports_streaming: false,
+                supports_vocabulary_bias: false,
+                supports_language_detection: false,
+                supports_gpu: false,
+                supports_cancellation: true,
+            }
+        }
+        fn transcribe(&self, _audio: &[f32], _options: &AsrOptions) -> Result<Transcript, String> {
+            Ok(Transcript {
+                text: self.0.to_string(),
+                confidence: None,
+                duration: std::time::Duration::from_millis(10),
+                language: Some("en".to_string()),
+            })
+        }
+        fn cancel(&self) {}
+        fn warmup(&self) -> Result<(), String> {
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn voice_blocks_destructive_skills_and_reports_honest_cleanup_status() {
+        let (mut pipeline, _rx) = VoicePipeline::new(Arc::new(FixtureAsr("hello")), -45.0, 600);
+
+        for (id, name) in [("empty_recycle", "Empty Recycle Bin"), ("sleep_pc", "Sleep PC")] {
+            let res = pipeline
+                .execute_deterministic_action(DeterministicAction::ExecuteSkill {
+                    skill_id: id.to_string(),
+                    skill_name: name.to_string(),
+                })
+                .await
+                .unwrap();
+            assert!(
+                res.contains("requires on-screen approval"),
+                "skill {id} must require on-screen approval, got: {res}"
+            );
+        }
+
+        assert!(!pipeline.cleanup.status().loaded);
+        assert_eq!(
+            pipeline.cleanup.clean_layer2("git status", AppWritingStyle::Literal),
+            "git status"
+        );
+        assert_eq!(
+            pipeline.cleanup.clean_layer2("hello world", AppWritingStyle::Formal),
+            "Hello world."
+        );
+    }
+
+    #[tokio::test]
+    async fn polish_timeout_falls_back_cleanly_to_layer2() {
+        let (out, used) = polish_with_holo("Keep literal text", &[], AppWritingStyle::Literal, 300).await;
+        assert_eq!(out, "Keep literal text");
+        assert!(!used);
+
+        // Even with non-literal style, unreachable or unconfigured server returns layer2 unchanged.
+        let (out2, used2) = polish_with_holo("hello world", &[], AppWritingStyle::Normal, 300).await;
+        assert!(!used2);
+        assert!(!out2.is_empty());
+    }
 }
