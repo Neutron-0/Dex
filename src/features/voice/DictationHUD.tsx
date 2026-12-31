@@ -158,7 +158,7 @@ export const DictationHUD: React.FC = () => {
               {assistantFeedback}
             </p>
           )}
-          {!assistantFeedback && !actionStatus && lastTranscript && (isTranscribing || isRouting) && (
+          {!assistantFeedback && !actionStatus && lastTranscript && (isListening || isTranscribing || isRouting) && (
             <p className="text-xs text-[var(--text-secondary)] truncate mt-1 italic">
               "{lastTranscript}"
             </p>

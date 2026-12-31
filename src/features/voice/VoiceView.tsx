@@ -95,6 +95,13 @@ export const VoiceView: React.FC = () => {
   const [snippets, setSnippets] = useState<Record<string, string>>({});
   const [replacements, setReplacements] = useState<Record<string, string>>({});
   const [history, setHistory] = useState<DictationHistoryEntry[]>([]);
+  const [speechModels, setSpeechModels] = useState<
+    Array<{ id: string; display_name: string; family: string; languages: string; approx_size_mb: number; license: string; supports_streaming: boolean; installed: boolean }>
+  >([]);
+  const [customGgufPath, setCustomGgufPath] = useState('');
+  const [pipelineSteps, setPipelineSteps] = useState<
+    Array<{ kind: string; enabled: boolean; script_name?: string | null; approved: boolean }>
+  >([]);
   const [historyQuery, setHistoryQuery] = useState('');
   const [expandedHistoryId, setExpandedHistoryId] = useState<string | null>(null);
   const [newTerm, setNewTerm] = useState('');
@@ -113,7 +120,7 @@ export const VoiceView: React.FC = () => {
         return fallback;
       });
 
-    const [wake, snips, reps, hist, para, clean, devs, appSettings] = await Promise.all([
+    const [wake, snips, reps, hist, para, clean, devs, appSettings, catalog, outPipe] = await Promise.all([
       capture('Wake word status', safeInvoke<{ enabled?: boolean; muted?: boolean }>('get_wake_word_status'), {
         enabled: false,
         muted: false,
@@ -141,6 +148,16 @@ export const VoiceView: React.FC = () => {
         []
       ),
       capture<AppSettings | null>('Settings', tauriService.getAppSettings(), null),
+      capture<Array<{ id: string; display_name: string; family: string; languages: string; approx_size_mb: number; license: string; supports_streaming: boolean; installed: boolean }>>(
+        'Speech model catalog',
+        safeInvoke('list_speech_models'),
+        []
+      ),
+      capture<{ default_steps?: Array<{ kind: string; enabled: boolean; script_name?: string | null; approved: boolean }> }>(
+        'Output pipeline',
+        safeInvoke('get_output_pipeline'),
+        {}
+      ),
     ]);
 
     setWakeStatus({ enabled: Boolean(wake?.enabled), muted: Boolean(wake?.muted) });
@@ -150,6 +167,8 @@ export const VoiceView: React.FC = () => {
     if (para) setParakeetStatus(para);
     if (clean) setCleanupStatus(clean);
     setDevices(Array.isArray(devs) ? devs : []);
+    setSpeechModels(Array.isArray(catalog) ? catalog : []);
+    setPipelineSteps(Array.isArray(outPipe?.default_steps) ? outPipe.default_steps : []);
     if (Array.isArray(devs) && devs.length > 0 && !selectedDevice) {
       const def = devs.find((d) => d.is_default) ?? devs[0];
       setSelectedDevice(def.name);
@@ -703,6 +722,113 @@ export const VoiceView: React.FC = () => {
                 )}
               </div>
             </div>
+          </div>
+        </section>
+
+        {/* Full Speech Model Picker & Custom .gguf Import (M2) */}
+        <section className="space-y-3">
+          <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+            Speech Model Catalog & Custom .gguf Import
+          </h3>
+          <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {speechModels.map((m) => (
+                <div
+                  key={m.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-[var(--radius-md)] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs"
+                >
+                  <div className="min-w-0 truncate">
+                    <div className="font-medium text-[var(--text-primary)] truncate">{m.display_name}</div>
+                    <div className="text-[11px] text-[var(--text-muted)]">
+                      {m.languages} · {m.approx_size_mb} MB · {m.license}
+                    </div>
+                  </div>
+                  <Button
+                    size="sm"
+                    variant={settings?.parakeet_model === m.id ? 'primary' : 'secondary'}
+                    onClick={() =>
+                      void safeInvoke('switch_speech_model', { modelId: m.id })
+                        .then(() => {
+                          setStatusNotice(`Selected speech model: ${m.display_name}`);
+                          return loadExtras();
+                        })
+                        .catch((err) => setLocalError(String(err)))
+                    }
+                  >
+                    {settings?.parakeet_model === m.id ? 'Active' : 'Select'}
+                  </Button>
+                </div>
+              ))}
+            </div>
+            <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-[var(--border-subtle)]">
+              <Input
+                placeholder="Path to local custom ASR .gguf model…"
+                value={customGgufPath}
+                onChange={(e) => setCustomGgufPath(e.target.value)}
+              />
+              <Button
+                size="sm"
+                variant="secondary"
+                onClick={() => {
+                  if (!customGgufPath.trim()) return;
+                  void safeInvoke('import_custom_asr_model', { path: customGgufPath.trim() })
+                    .then(() => {
+                      setCustomGgufPath('');
+                      setStatusNotice('Imported custom GGUF speech model.');
+                      return loadExtras();
+                    })
+                    .catch((err) => setLocalError(String(err)));
+                }}
+              >
+                Import .gguf
+              </Button>
+            </div>
+          </div>
+        </section>
+
+        {/* Ordered Output Pipeline (M2) */}
+        <section className="space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
+              Ordered Output Pipeline
+            </h3>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() =>
+                void safeInvoke('save_output_pipeline', {
+                  config: { default_steps: pipelineSteps, app_overrides: {} },
+                })
+                  .then(() => setStatusNotice('Saved output pipeline order.'))
+                  .catch((err) => setLocalError(String(err)))
+              }
+            >
+              Save Pipeline
+            </Button>
+          </div>
+          <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
+            {pipelineSteps.map((step, idx) => (
+              <div key={`${step.kind}-${idx}`} className="flex items-center justify-between gap-3 py-2 text-xs">
+                <div className="flex items-center gap-2">
+                  <span className="font-mono text-[var(--text-muted)]">{idx + 1}.</span>
+                  <span className="font-medium text-[var(--text-primary)]">{step.kind}</span>
+                  {step.kind === 'user_script' && !step.approved && (
+                    <Badge tone="warning">Approval required</Badge>
+                  )}
+                </div>
+                <input
+                  type="checkbox"
+                  checked={step.enabled}
+                  aria-label={`Enable pipeline step ${step.kind}`}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setPipelineSteps((prev) =>
+                      prev.map((s, i) => (i === idx ? { ...s, enabled: checked } : s))
+                    );
+                  }}
+                />
+              </div>
+            ))}
           </div>
         </section>
 

@@ -54,6 +54,7 @@ pub trait AsrEngine: Send + Sync {
 
 pub mod vosk;
 pub mod parakeet;
+pub mod catalog;
 pub mod benchmark;
 
 pub use vosk::VoskEngine;

@@ -157,7 +157,10 @@ impl BridgeScope {
 /// are direct actuation outside the autonomy policy.
 fn required_scope(method: &str, path: &str) -> BridgeScope {
     match (method, path) {
-        ("GET", "/api/status") => BridgeScope::Read,
+        ("GET", "/api/status")
+        | ("GET", "/api/dictation/history")
+        | ("GET", "/api/meetings")
+        | ("GET", "/api/capture/history") => BridgeScope::Read,
         ("POST", "/api/goal") => BridgeScope::Goal,
         _ => BridgeScope::Full,
     }
@@ -888,6 +891,21 @@ async fn handle_request(
                     "cpu_temp_c": stats.cpu_temp_c,
                 }).to_string(),
             )
+        }
+
+        ("GET", "/api/dictation/history") => {
+            let entries = crate::voice::history::DictationHistory::new().search("", 100);
+            ("200 OK", json!({ "entries": entries }).to_string())
+        }
+
+        ("GET", "/api/meetings") => {
+            let items = crate::meetings::MeetingsManager::shared().list();
+            ("200 OK", json!({ "meetings": items }).to_string())
+        }
+
+        ("GET", "/api/capture/history") => {
+            let (enabled, items) = crate::capture::CaptureManager::shared().list_history();
+            ("200 OK", json!({ "enabled": enabled, "items": items }).to_string())
         }
 
         ("GET", "/api/screenshot") => {

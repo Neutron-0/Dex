@@ -13,8 +13,9 @@
 - **Phase 0 (Code Audit):** `CODE COMPLETE, NOT TESTED LIVE` — Full trace and register written to [docs/BUGS.md](BUGS.md) (57 items, every item with severity and phase). Merged PR #4 (`a337167`, pre-merge tag `pre-phase0-merge`).
 - **Phase 1 (Setup and wiring):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #5 (`c861fa0`, pre-merge tag `pre-phase1-merge`).
 - **Phase 2 (Core assistant):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #6 (`5ed2da6`, pre-merge tag `pre-phase2-merge`).
-- **Phase 3 (Voice and dictation):** `CODE COMPLETE, NOT TESTED LIVE` — Blocked destructive/high-impact voice skill bypass (`empty_recycle`, `sleep_pc`, `self_engineered`), removed fake ONNX `_model` load stub in `cleanup.rs` (honest `loaded: false`), switched `Escape` capture in `lib.rs` to dynamic registration only during active sessions (`Listening`/`Transcribing`/`Routing`), wrapped hold-to-talk dictation and Command Mode release handlers in `catch_unwind`, added 15s timeout + post-`await` cancel checks to Command Mode and Voice Assistant queries, added exponential backoff on mic failures in wake-word loop, logged hotkey/wake-start errors, and ran audio fixture + state machine tests.
-- **Next:** Phase 4 (Hex parity).
+- **Phase 3 (Voice and dictation):** `CODE COMPLETE, NOT TESTED LIVE` — Merged PR #7 (`d14abb0`, pre-merge tag `pre-phase3-merge`).
+- **Phase 4 (Hex parity):** `CODE COMPLETE, NOT TESTED LIVE` — Added M2 speech model catalog + custom `.gguf` header validator (`catalog.rs`), ordered output pipeline with approval-gated user scripts (`output_pipeline.rs`), live partial transcript rendering in `DictationHUD`, M3 `CaptureView` + `capture/mod.rs` (opt-in 7-day history, canvas editor, OCR contract, consent-gated recording & `.dexannotation` packages), M4 `MeetingsView` + `meetings/mod.rs` (consent-gated recorder, speaker transcript/notes/search, PCM16 WAV fixture decoder), M5 `dex` control CLI (`cli.rs`), authenticated loopback endpoints (`/api/dictation/history`, `/api/meetings`, `/api/capture/history`), read-only `dex mcp` stdio server (`mcp_server.rs`), and fenced assistant tools (`hex_tools.rs`). `docs/HEX_PARITY.md` updated honestly.
+- **Next:** Phase 5 (Simplify UI and remove dead code).
 
 ---
 

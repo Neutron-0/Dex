@@ -4,6 +4,8 @@ export type TabType =
   | 'automations'
   | 'memory'
   | 'voice'
+  | 'capture'
+  | 'meetings'
   | 'skills'
   | 'activity'
   | 'settings'
@@ -25,6 +27,8 @@ const VALID_TABS: ReadonlySet<string> = new Set<TabType>([
   'automations',
   'memory',
   'voice',
+  'capture',
+  'meetings',
   'skills',
   'activity',
   'settings',
@@ -72,6 +76,10 @@ export function getTabLabel(tab: TabType): string {
       return 'Memory';
     case 'voice':
       return 'Voice & Dictation';
+    case 'capture':
+      return 'Capture & Annotate';
+    case 'meetings':
+      return 'Meetings';
     case 'skills':
       return 'Skills';
     case 'activity':

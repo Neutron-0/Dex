@@ -5,6 +5,8 @@ pub mod agents;
 pub mod approval;
 pub mod attention;
 pub mod cancel;
+pub mod capture;
+pub mod cli;
 pub mod collaboration;
 pub mod commands;
 pub mod computer_use;
@@ -14,6 +16,8 @@ pub mod engine;
 pub mod llama_server;
 pub mod logging;
 pub mod mcp;
+pub mod mcp_server;
+pub mod meetings;
 pub mod native;
 pub mod onboarding;
 pub mod personalization;
@@ -1035,6 +1039,29 @@ pub fn run() {
             commands::voice::add_dictation_replacement,
             commands::voice::remove_dictation_replacement,
             commands::voice::list_audio_input_devices,
+            commands::voice::list_speech_models,
+            commands::voice::import_custom_asr_model,
+            commands::voice::switch_speech_model,
+            commands::voice::get_output_pipeline,
+            commands::voice::save_output_pipeline,
+            commands::capture::get_screenshot_history,
+            commands::capture::set_screenshot_history_enabled,
+            commands::capture::delete_screenshot_history_item,
+            commands::capture::clear_screenshot_history,
+            commands::capture::capture_screenshot,
+            commands::capture::save_edited_screenshot,
+            commands::capture::ocr_screen_region,
+            commands::capture::get_screen_recording_status,
+            commands::capture::start_screen_recording,
+            commands::capture::stop_screen_recording,
+            commands::capture::save_annotation_package,
+            commands::meetings::get_meeting_status,
+            commands::meetings::start_meeting_recording,
+            commands::meetings::stop_meeting_recording,
+            commands::meetings::list_meetings,
+            commands::meetings::delete_meeting,
+            commands::meetings::update_meeting_notes,
+            commands::meetings::transcribe_media_file,
             commands::activity::get_timeline_snapshot,
             commands::activity::clear_timeline,
             commands::attention::get_attention_diagnostics,
