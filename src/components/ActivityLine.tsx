@@ -104,6 +104,12 @@ export const ActivityLine: React.FC<ActivityLineProps> = ({
   }
 
   const showStop = isListening || isVoiceBusy || isExecActive;
+  const hasActivity = Boolean(needsApproval || errorMessage || isListening || isVoiceBusy || isExecActive || assistantFeedback);
+
+  // Show the activity line only when something is happening or needs approval.
+  if (!hasActivity) {
+    return null;
+  }
 
   const handleStop = () => {
     if (isListening || isVoiceBusy) {

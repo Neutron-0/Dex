@@ -15,7 +15,7 @@
   - Merged `docs/SECURITY.md` into root `SECURITY.md` and deleted `docs/SECURITY.md`.
   - Updated `README.md` and `docs/STATUS.md`.
   - Added Cargo (`Swatinem/rust-cache@v2`) and vcpkg (`spirv-headers`) caching in `.github/workflows/windows-ci.yml`.
-- **Working tree (ready for PR #11 after PR #10 merges) — `CODE COMPLETE, NOT TESTED LIVE`:**
+- **PR #11 (`feat/redesign-tokens-and-shell`):** Updated with unified searchable History (chats, dictations, task runs, meetings + rename/pin/archive/delete), navigation reachability test (`scripts/check-nav-reachability.mjs`), `ActivityLine` hidden when idle, Automations merged into one list with one empty state, and 16 re-captured light/dark state screenshots in `docs/review/` (fixed overlapping `DictationHUD`, violet dots/`"Dex is Ready!"`/low-contrast amber in `OnboardingWizard`, and `Bot` icon in `VoiceView`). **Holding open for user approval before merging; `docs/review/` kept on branch until approved.**
   - Wrote [DESIGN.md](DESIGN.md): product study (Claude/Codex desktop, Raycast, Hex, Wispr Flow, MiniCPM, Windows 11 Settings/PowerToys), 3 ASCII wireframe directions, chosen Direction C, binding visual tokens, banned list, screen contracts, copy rules.
   - Rewrote `src/styles/global.css` & `src/stores/themeStore.ts`: Segoe UI Variable, 4 sizes (`12`/`14`/`18`/`24`), 2 weights (`400`/`600`), neutral greys, Windows steel-blue accent (`blue`/`teal`/`slate` — no indigo/violet), `4px` control / `8px` surface radii, `<=160ms` motion, no glass blur, `forced-colors` focus outline.
   - Updated `src/components/ui/index.tsx`: added `Row`, `List`, `StatusDot`; removed pill buttons and blur.

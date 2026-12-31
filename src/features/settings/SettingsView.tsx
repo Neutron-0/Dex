@@ -479,10 +479,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
             )}
 
             {activeSection === 'voice' && (
-              <section className="space-y-6">
+              <section className="space-y-4">
                 <SectionHeading
                   title="Voice & Dictation"
-                  description="Configure speech recognition, neural voices, wake-word mute, hotkeys, and dictionary."
+                  action={
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      onClick={() =>
+                        window.dispatchEvent(new CustomEvent('dex:navigate-tab', { detail: 'voice' }))
+                      }
+                    >
+                      Open models &amp; snippets
+                    </Button>
+                  }
                 />
 
                 <div inert={!loaded} className={`space-y-4 ${!loaded ? 'opacity-60' : ''}`}>

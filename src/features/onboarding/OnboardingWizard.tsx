@@ -240,16 +240,16 @@ export const OnboardingWizard: React.FC = () => {
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-[var(--bg-elevated)] select-none">
-      <div className="w-full max-w-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-3xl shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] rounded-[8px] shadow-[var(--shadow-floating)] overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header with Step Indicator */}
-        <div className="px-8 py-5 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-sidebar)]">
+        <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-sidebar)]">
           <div className="flex items-center gap-3">
-            <div className="w-8 h-8 rounded-xl bg-violet-600/15 border border-[var(--accent)]/30 flex items-center justify-center text-[var(--accent)]">
+            <div className="w-8 h-8 rounded-[4px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
               <Zap className="w-4 h-4" />
             </div>
             <div>
-              <h1 className="text-sm font-semibold text-[var(--text-primary)]">Dex Setup & Privacy</h1>
-              <p className="text-[11px] text-[var(--text-secondary)]">
+              <h1 className="text-[14px] font-semibold text-[var(--text-primary)]">Dex setup</h1>
+              <p className="text-[12px] text-[var(--text-muted)]">
                 Step {currentStep} of {totalSteps}
               </p>
             </div>
@@ -259,12 +259,12 @@ export const OnboardingWizard: React.FC = () => {
             {Array.from({ length: totalSteps }).map((_, idx) => (
               <div
                 key={idx}
-                className={`h-1.5 rounded-full transition-all duration-300 ${
+                className={`h-1.5 rounded-full transition-all duration-[var(--duration-fast)] ${
                   idx + 1 === currentStep
-                    ? 'w-6 bg-violet-400'
+                    ? 'w-6 bg-[var(--accent)]'
                     : idx + 1 < currentStep
-                    ? 'w-2 bg-violet-600'
-                    : 'w-2 bg-[var(--bg-hover)]'
+                    ? 'w-2 bg-[var(--accent)] opacity-50'
+                    : 'w-2 bg-[var(--border-strong)]'
                 }`}
               />
             ))}
@@ -713,39 +713,38 @@ export const OnboardingWizard: React.FC = () => {
           {/* STEP 6: Complete & Ready */}
           {currentStep === 6 && (
             <div className="space-y-4 text-center py-4">
-              <div className="w-16 h-16 rounded-3xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 mx-auto">
-                <CheckCircle2 className="w-8 h-8" />
+              <div className="w-12 h-12 rounded-[8px] bg-[var(--success-soft)] border border-[var(--success-border)] flex items-center justify-center text-[var(--state-ok)] mx-auto">
+                <CheckCircle2 className="w-6 h-6" />
               </div>
-              <div className="space-y-2">
-                <h2 className="text-lg font-bold text-[var(--text-primary)]">Dex is Ready!</h2>
-                <p className="text-xs text-[var(--text-secondary)] leading-relaxed max-w-md mx-auto">
-                  Your environment and privacy preferences are configured. You can reconfigure any
-                  setting at any time in the Settings tab.
+              <div className="space-y-1">
+                <h2 className="text-[18px] font-semibold text-[var(--text-primary)]">Setup complete</h2>
+                <p className="text-[14px] text-[var(--text-secondary)] leading-snug max-w-md mx-auto">
+                  You can change any option later in Settings.
                 </p>
               </div>
 
               {preflight && (
-                <div className="max-w-md mx-auto text-left p-3 rounded-2xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
-                  <div className="text-[10px] uppercase tracking-wide text-[var(--text-muted)] font-semibold">
-                    Machine preflight — {preflight.status}
+                <div className="max-w-md mx-auto text-left p-3 rounded-[4px] bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
+                  <div className="text-[12px] uppercase tracking-wide text-[var(--text-muted)] font-semibold">
+                    Preflight — {preflight.status}
                   </div>
                   {preflight.checks.map((check) => (
-                    <div key={check.id} className="flex items-start gap-2 text-[11px]">
+                    <div key={check.id} className="flex items-start gap-2 text-[12px]">
                       <span
                         className={
                           check.status === 'ok'
-                            ? 'text-emerald-400 mt-0.5'
+                            ? 'text-[var(--state-ok)] mt-0.5'
                             : check.status === 'warn'
-                              ? 'text-amber-400 mt-0.5'
-                              : 'text-rose-400 mt-0.5'
+                              ? 'text-[var(--state-approval)] mt-0.5'
+                              : 'text-[var(--state-error)] mt-0.5'
                         }
                       >
                         {check.status === 'ok' ? '✓' : check.status === 'warn' ? '!' : '×'}
                       </span>
                       <span className="text-[var(--text-secondary)]">
-                        <span className="text-[var(--text-secondary)]">{check.label}</span> — {check.detail}
+                        <span className="text-[var(--text-primary)]">{check.label}</span> — {check.detail}
                         {check.advice && (
-                          <span className="block text-amber-300/80">{check.advice}</span>
+                          <span className="block text-[var(--state-approval)]">{check.advice}</span>
                         )}
                       </span>
                     </div>
@@ -798,7 +797,7 @@ export const OnboardingWizard: React.FC = () => {
                   }
                   setStep(currentStep + 1);
                 }}
-                className="flex items-center gap-1.5 px-5 py-2 rounded-xl bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-white text-xs font-semibold shadow-lg shadow-violet-600/25 transition-all cursor-pointer"
+                className="flex items-center gap-1.5 px-4 h-8 rounded-[4px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[12px] font-semibold transition-colors cursor-pointer"
               >
                 <span>Continue</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -815,9 +814,9 @@ export const OnboardingWizard: React.FC = () => {
                   setSaveError(`Could not finish setup: ${String(err)}`);
                 }
               }}
-              className="flex items-center gap-1.5 px-6 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow-lg shadow-emerald-600/25 transition-all cursor-pointer"
+              className="flex items-center gap-1.5 px-4 h-8 rounded-[4px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] text-[12px] font-semibold transition-colors cursor-pointer"
             >
-              <span>Get Started</span>
+              <span>Done</span>
               <CheckCircle2 className="w-3.5 h-3.5" />
             </button>
           )}

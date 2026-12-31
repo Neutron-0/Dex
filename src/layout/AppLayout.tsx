@@ -19,8 +19,10 @@ import { Loader2, Mic, MicOff, Search } from 'lucide-react';
 const ExecutionGraph = lazy(() =>
   import('../features/graph/ExecutionGraph').then((m) => ({ default: m.ExecutionGraph }))
 );
-const ActivityTimeline = lazy(() =>
-  import('../features/timeline/ActivityTimeline').then((m) => ({ default: m.ActivityTimeline }))
+const UnifiedHistoryView = lazy(() =>
+  import('../features/history/UnifiedHistoryView').then((m) => ({
+    default: m.UnifiedHistoryView,
+  }))
 );
 const ConversationsView = lazy(() =>
   import('../features/conversations/ConversationsView').then((m) => ({
@@ -317,7 +319,10 @@ export const AppLayout: React.FC = () => {
               ) : activeTab === 'skills' ? (
                 <SkillsView />
               ) : activeTab === 'activity' ? (
-                <ActivityTimeline />
+                <UnifiedHistoryView
+                  onOpenChat={() => setActiveTab('assistant')}
+                  onOpenMeetings={() => setActiveTab('meetings')}
+                />
               ) : activeTab === 'graph' ? (
                 <ExecutionGraph />
               ) : activeTab === 'context' ? (

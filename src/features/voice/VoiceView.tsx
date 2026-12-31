@@ -400,11 +400,10 @@ export const VoiceView: React.FC = () => {
   };
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-6">
-      <div className="max-w-4xl mx-auto space-y-8">
+    <div className="h-full overflow-y-auto px-6 py-4">
+      <div className="max-w-4xl mx-auto space-y-6">
         <SectionHeading
           title="Voice & Dictation"
-          description="Use Voice Assistant (F9) to talk directly with Dex, or Smart Dictation (F8) to speak text into any Windows application."
           action={
             voiceState !== 'idle' ? (
               <Button
@@ -476,8 +475,8 @@ export const VoiceView: React.FC = () => {
           <section className="p-5 rounded-[var(--radius-xl)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-[var(--radius-md)] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
-                  <Bot className="w-4 h-4" />
+                <span className="w-8 h-8 rounded-[4px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
+                  <Mic className="w-4 h-4" />
                 </span>
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--text-primary)]">Voice Assistant</h3>

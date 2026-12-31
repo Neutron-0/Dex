@@ -91,18 +91,23 @@ export const App: React.FC = () => {
   useEffect(() => {
     const initializeApp = async () => {
       try {
-        // Fetch all initial data in parallel
         await Promise.all([
-          fetchStatus(),      // Onboarding status
-          fetchPetState(),    // Pet presence state
+          fetchStatus(),
+          fetchPetState(),
         ]);
       } catch (error) {
         console.error('Failed to initialize app:', error);
-        // Don't fail app startup if individual fetches fail
+      }
+      if (import.meta.env.DEV && typeof window !== 'undefined') {
+        const preview = new URLSearchParams(window.location.search).get('preview');
+        if (preview) {
+          const { applyDevPreviewState } = await import('./services/previewFixtures.dev');
+          applyDevPreviewState(preview);
+        }
       }
     };
 
-    initializeApp();
+    void initializeApp();
   }, [fetchStatus, fetchPetState]);
 
   useEffect(() => {
@@ -294,13 +299,13 @@ export const App: React.FC = () => {
     );
   }
 
-  // SomOverlay mounts only in the dedicated overlay window (above): in
-  // main it rendered screen coordinates inside the dashboard viewport and
-  // its window sync could hide the main window itself.
+  // SomOverlay mounts only in the dedicated overlay window (above).
+  // DictationHUD must not mount inside `main` because AppLayout already
+  // renders the shared ActivityLine in its header, and a fixed bottom-right
+  // overlay covers the Chat composer Send button.
   return (
     <Suspense fallback={null}>
       <AppLayout />
-      <DictationHUD />
     </Suspense>
   );
 };
