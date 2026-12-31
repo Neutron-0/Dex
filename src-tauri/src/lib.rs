@@ -688,6 +688,26 @@ pub fn run() {
                     Err(e) => log::warn!(target: "hotkeys", "failed to register dashboard hotkey: {e}"),
                 }
             }
+
+            // Summon bar global shortcut (separate always-on-top window).
+            // Try Ctrl+Shift+Space first (avoids Windows Alt+Space window menu
+            // and PowerToys Run / Raycast conflicts), falling back to Alt+Space.
+            for summon_key in ["Ctrl+Shift+Space", "Alt+Space"] {
+                if let Ok(sc) = summon_key.parse::<Shortcut>() {
+                    let handle = app.handle().clone();
+                    match app.global_shortcut().on_shortcut(sc, move |_app, _shortcut, event| {
+                        if event.state == ShortcutState::Pressed {
+                            crate::native::app_windows::toggle_summon_window(&handle);
+                        }
+                    }) {
+                        Ok(()) => {
+                            log::info!(target: "hotkeys", "registered summon bar hotkey {summon_key}");
+                            break;
+                        }
+                        Err(e) => log::warn!(target: "hotkeys", "summon hotkey {summon_key} conflicted or failed: {e}"),
+                    }
+                }
+            }
             // Diagnostics must reflect the real registration outcome.
             crate::onboarding::diagnostics::record_hotkey_registration(
                 f8_ok && f9_ok && dashboard_ok,

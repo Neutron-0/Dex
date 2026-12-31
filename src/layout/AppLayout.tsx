@@ -8,7 +8,7 @@ import { ChatView } from '../features/chat/ChatView';
 import { ErrorBoundary } from '../components/ErrorBoundary';
 import { CommandPalette } from '../components/CommandPalette';
 import { ActivityLine } from '../components/ActivityLine';
-import { Button, Kbd, ToastContainer } from '../components/ui';
+import { Button, ToastContainer } from '../components/ui';
 import { useChatStore } from '../stores/chatStore';
 import { useOnboardingStore } from '../stores/onboardingStore';
 import { useThemeStore } from '../stores/themeStore';
@@ -292,7 +292,7 @@ export const AppLayout: React.FC = () => {
             >
               <Search className="w-3.5 h-3.5 text-[var(--text-muted)]" />
               <span className="hidden sm:inline">Actions</span>
-              <Kbd>Ctrl+K</Kbd>
+              <span className="text-[12px] font-mono text-[var(--text-muted)] pl-1">Ctrl+K</span>
             </button>
           </div>
         </header>

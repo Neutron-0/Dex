@@ -44,29 +44,43 @@ function normalizeAccent(raw: unknown): AccentPreset {
 }
 
 function loadPreferences(): PersistedPreferences {
-  if (typeof window === 'undefined' || !window.localStorage) {
-    return { ...DEFAULT_PREFS };
+  const base: PersistedPreferences = (() => {
+    if (typeof window === 'undefined' || !window.localStorage) {
+      return { ...DEFAULT_PREFS };
+    }
+    try {
+      const raw = window.localStorage.getItem(STORAGE_KEY);
+      if (!raw) return { ...DEFAULT_PREFS };
+      const parsed = JSON.parse(raw) as Partial<PersistedPreferences>;
+      return {
+        themeMode:
+          parsed.themeMode === 'dark' || parsed.themeMode === 'light' || parsed.themeMode === 'system'
+            ? parsed.themeMode
+            : DEFAULT_PREFS.themeMode,
+        accent: normalizeAccent(parsed.accent),
+        density:
+          parsed.density === 'compact' || parsed.density === 'comfortable'
+            ? parsed.density
+            : DEFAULT_PREFS.density,
+        reducedMotion: Boolean(parsed.reducedMotion),
+        sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
+      };
+    } catch {
+      return { ...DEFAULT_PREFS };
+    }
+  })();
+
+  if (typeof window !== 'undefined' && window.location?.search) {
+    try {
+      const themeParam = new URLSearchParams(window.location.search).get('theme');
+      if (themeParam === 'light' || themeParam === 'dark') {
+        return { ...base, themeMode: themeParam };
+      }
+    } catch {
+      // ignore invalid URL
+    }
   }
-  try {
-    const raw = window.localStorage.getItem(STORAGE_KEY);
-    if (!raw) return { ...DEFAULT_PREFS };
-    const parsed = JSON.parse(raw) as Partial<PersistedPreferences>;
-    return {
-      themeMode:
-        parsed.themeMode === 'dark' || parsed.themeMode === 'light' || parsed.themeMode === 'system'
-          ? parsed.themeMode
-          : DEFAULT_PREFS.themeMode,
-      accent: normalizeAccent(parsed.accent),
-      density:
-        parsed.density === 'compact' || parsed.density === 'comfortable'
-          ? parsed.density
-          : DEFAULT_PREFS.density,
-      reducedMotion: Boolean(parsed.reducedMotion),
-      sidebarCollapsed: Boolean(parsed.sidebarCollapsed),
-    };
-  } catch {
-    return { ...DEFAULT_PREFS };
-  }
+  return base;
 }
 
 function savePreferences(prefs: PersistedPreferences): void {

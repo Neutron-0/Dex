@@ -9,6 +9,8 @@
     "desktop": "tauri dev",
     "build": "tsc && vite build",
     "test": "node scripts/run-frontend-tests.mjs",
+    "test:ipc": "node scripts/check-ipc-contract.mjs",
+    "check:design": "node scripts/check-design-rules.mjs",
     "preview": "vite preview",
     "tauri": "tauri",
     "release": "tauri build --no-bundle",

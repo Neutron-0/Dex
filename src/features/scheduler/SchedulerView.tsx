@@ -169,7 +169,6 @@ export const SchedulerView: React.FC = () => {
       <div className="max-w-4xl mx-auto space-y-8">
         <SectionHeading
           title="Automations"
-          description="Create one-click routines, voice-triggered workflows, and recurring scheduled tasks."
           action={
             <div className="flex items-center gap-2">
               <Button
@@ -178,7 +177,7 @@ export const SchedulerView: React.FC = () => {
                 leftIcon={<Plus className="w-3.5 h-3.5" />}
                 onClick={() => setShowNewRoutine((v) => !v)}
               >
-                New Routine
+                New routine
               </Button>
               <Button
                 variant="secondary"
@@ -186,7 +185,7 @@ export const SchedulerView: React.FC = () => {
                 leftIcon={<Plus className="w-3.5 h-3.5" />}
                 onClick={() => setShowNewSchedule((v) => !v)}
               >
-                New Schedule
+                New schedule
               </Button>
             </div>
           }

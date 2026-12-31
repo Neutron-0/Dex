@@ -151,7 +151,7 @@ export const ChatView: React.FC = () => {
       <div className="flex-1 overflow-y-auto px-4 py-4">
         <div className="max-w-3xl mx-auto h-full">
           {messages.length === 0 ? (
-            <div className="h-full flex items-end pb-4">
+            <div className="h-full flex items-end pb-3 px-3">
               <p className="text-[12px] text-[var(--text-muted)]">
                 Type a task below, press <span className="font-mono">Ctrl+K</span> for actions,{' '}
                 <span className="font-mono">F8</span> to dictate, or{' '}

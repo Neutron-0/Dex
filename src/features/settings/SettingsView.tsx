@@ -283,10 +283,10 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
                 type="button"
                 onClick={() => setActiveSection(cat.id)}
                 aria-current={active ? 'page' : undefined}
-                className={`flex items-center gap-2.5 px-3 h-9 rounded-[var(--radius-md)] text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`flex items-center gap-2.5 px-2.5 h-8 rounded-[4px] text-[14px] whitespace-nowrap transition-colors duration-[var(--duration-fast)] cursor-pointer ${
                   active
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)] border border-transparent'
+                    ? 'bg-[var(--bg-hover)] text-[var(--text-primary)] font-semibold'
+                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                 }`}
               >
                 {cat.icon}
@@ -299,7 +299,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
 
       {/* Main Settings Content */}
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        <div className="flex-1 overflow-y-auto px-6 py-6">
+        <div className="flex-1 overflow-y-auto px-6 py-4">
           <div className="max-w-2xl space-y-6">
             {loadError && (
               <ErrorBanner message={`${loadError} Saving is disabled until settings load.`} />
@@ -309,11 +309,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({ initialSection = 'ge
             {voiceError && <ErrorBanner message={`Voice setting not applied: ${voiceError}`} />}
 
             {activeSection === 'general' && (
-              <section className="space-y-6">
-                <SectionHeading
-                  title="General"
-                  description="Startup behavior, language preferences, and first-run setup."
-                />
+              <section className="space-y-4">
+                <SectionHeading title="General" />
 
                 <div inert={!loaded} className={`space-y-4 ${!loaded ? 'opacity-60' : ''}`}>
                   <Switch

@@ -330,13 +330,17 @@ export const CaptureView: React.FC = () => {
               <ScanText className="w-4 h-4 text-[var(--accent)]" />
               Copy Text From Screen (OCR)
             </h3>
+            <p className="text-[12px] text-[var(--text-muted)]">
+              Disabled: Windows.Media.Ocr engine is not yet implemented live.
+            </p>
             <div className="flex gap-2">
               <Input
                 placeholder="Path to captured PNG…"
                 value={ocrPath}
+                disabled
                 onChange={(e) => setOcrPath(e.target.value)}
               />
-              <Button size="sm" variant="secondary" onClick={() => void handleOcr()}>
+              <Button size="sm" variant="secondary" disabled onClick={() => void handleOcr()}>
                 Extract
               </Button>
             </div>

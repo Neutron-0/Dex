@@ -347,8 +347,10 @@ export const Switch: React.FC<SwitchProps> = ({
         }`}
       >
         <span
-          className={`inline-block h-3.5 w-3.5 rounded-[2px] bg-[var(--bg-surface)] transition-transform duration-[var(--duration-fast)] ${
-            checked ? 'translate-x-[18px]' : 'translate-x-[2px]'
+          className={`inline-block h-3.5 w-3.5 rounded-[2px] transition-transform duration-[var(--duration-fast)] ${
+            checked
+              ? 'translate-x-[18px] bg-[var(--accent-fg)]'
+              : 'translate-x-[2px] bg-[var(--text-secondary)]'
           }`}
         />
       </button>

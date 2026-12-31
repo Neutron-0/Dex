@@ -146,7 +146,11 @@ export const MessageComposer: React.FC<MessageComposerProps> = ({
           disabled={!value.trim() || isExecuting}
           aria-label="Send message"
           title="Send message (Enter)"
-          className="w-7 h-7 rounded-[4px] bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] flex items-center justify-center transition-colors duration-[var(--duration-fast)] disabled:opacity-35 disabled:cursor-not-allowed cursor-pointer shrink-0"
+          className={`w-7 h-7 rounded-[4px] flex items-center justify-center transition-colors duration-[var(--duration-fast)] shrink-0 ${
+            !value.trim() || isExecuting
+              ? 'bg-[var(--bg-elevated)] text-[var(--text-muted)] cursor-not-allowed'
+              : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)] cursor-pointer'
+          }`}
         >
           <ArrowUp className="w-4 h-4" />
         </button>

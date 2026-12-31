@@ -171,12 +171,15 @@ export const MeetingsView: React.FC = () => {
               />
               <span>All participants have consented to local recording.</span>
             </label>
+            <p className="text-[12px] text-[var(--text-muted)]">
+              Disabled: WASAPI loopback audio capture is not yet implemented live.
+            </p>
             {status.recording ? (
               <Button size="sm" variant="danger" leftIcon={<Square className="w-3.5 h-3.5" />} onClick={() => void handleStop()}>
                 Stop Meeting
               </Button>
             ) : (
-              <Button size="sm" variant="primary" disabled={!consentChecked} leftIcon={<Mic className="w-3.5 h-3.5" />} onClick={() => void handleStart()}>
+              <Button size="sm" variant="primary" disabled leftIcon={<Mic className="w-3.5 h-3.5" />} onClick={() => void handleStart()}>
                 Start Recording
               </Button>
             )}
@@ -188,7 +191,7 @@ export const MeetingsView: React.FC = () => {
               Transcribe Audio / Video File
             </h3>
             <p className="text-xs text-[var(--text-muted)]">
-              Supports WAV, MP3, FLAC, OGG, M4A, and MP4 locally.
+              Supports PCM16 WAV fixtures locally. MP3/FLAC/OGG/M4A/MP4 demuxing is not yet implemented live.
             </p>
             <div className="flex gap-2">
               <Input
