@@ -8,7 +8,7 @@ import {
   MicOff,
   Maximize2,
   Settings,
-  Sparkles,
+  Zap,
   Minus,
   Square,
   Bot,
@@ -566,7 +566,7 @@ export const FloatingWidget: React.FC = () => {
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
           className="max-h-[88px] flex items-end justify-center w-full px-2 mb-1.5"
         >
-          <div className="relative max-w-[244px] px-3 py-2 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/95 border border-[var(--accent-border)] shadow-[var(--shadow-md)] backdrop-blur-md text-xs text-[var(--text-primary)] text-center leading-snug">
+          <div className="relative max-w-[244px] px-3 py-2 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/95 border border-[var(--accent-border)] shadow-[var(--shadow-md)] text-xs text-[var(--text-primary)] text-center leading-snug">
             <span className="line-clamp-3 overflow-y-auto block">{bubbleText}</span>
             <div className="absolute -bottom-1 left-1/2 -translate-x-1/2 w-2 h-2 bg-[var(--bg-surface)] border-r border-b border-[var(--accent-border)] rotate-45" />
           </div>
@@ -601,7 +601,7 @@ export const FloatingWidget: React.FC = () => {
             }}
           />
         ) : (
-          <div className="absolute w-28 h-28 rounded-full bg-violet-600/25 blur-xl pointer-events-none group-hover:bg-violet-600/40 transition-colors" />
+          <div className="absolute w-28 h-28 rounded-full bg-[var(--accent-soft)] blur-xl pointer-events-none group-hover:bg-[var(--accent-soft)] transition-colors" />
         )}
 
         {/* Mascot Canvas */}
@@ -624,7 +624,7 @@ export const FloatingWidget: React.FC = () => {
         <div
           data-tauri-drag-region="false"
           style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-          className="absolute inset-x-1.5 bottom-12 z-30 rounded-2xl bg-[#111220]/95 border border-orange-500/40 shadow-2xl backdrop-blur-md p-2"
+          className="absolute inset-x-1.5 bottom-12 z-30 rounded-2xl bg-[var(--bg-elevated)] border border-orange-500/40 shadow-2xl p-2"
           onPointerDown={(e) => e.stopPropagation()}
         >
           <div className="flex items-center justify-between px-1 pb-1.5">
@@ -638,7 +638,7 @@ export const FloatingWidget: React.FC = () => {
                 }}
                 title="Toggle mini variant for live state"
                 className={`px-1.5 py-0.5 rounded-md text-[9px] font-medium ${
-                  miniCat ? 'bg-violet-600/50 text-violet-100' : 'bg-[#24263a] text-gray-400'
+                  miniCat ? 'bg-[var(--accent-soft)] text-[var(--accent)]' : 'bg-[var(--bg-hover)] text-gray-400'
                 }`}
               >
                 Mini
@@ -650,7 +650,7 @@ export const FloatingWidget: React.FC = () => {
                   clearOverride();
                   setShowAnimPicker(false);
                 }}
-                className="px-1.5 py-0.5 rounded-md text-[9px] font-medium bg-[#24263a] text-gray-300 hover:text-white"
+                className="px-1.5 py-0.5 rounded-md text-[9px] font-medium bg-[var(--bg-hover)] text-gray-300 hover:text-white"
               >
                 Live
               </button>
@@ -684,7 +684,7 @@ export const FloatingWidget: React.FC = () => {
       <div
         data-tauri-drag-region="false"
         style={{ WebkitAppRegion: 'no-drag' } as React.CSSProperties}
-        className={`mt-1 flex items-center gap-1 px-2 py-1 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/95 border border-[var(--border-subtle)] shadow-[var(--shadow-md)] backdrop-blur-md transition-all duration-200 focus-within:opacity-100 focus-within:translate-y-0 focus-within:pointer-events-auto ${
+        className={`mt-1 flex items-center gap-1 px-2 py-1 rounded-[var(--radius-lg)] bg-[var(--bg-surface)]/95 border border-[var(--border-subtle)] shadow-[var(--shadow-md)] transition-all duration-200 focus-within:opacity-100 focus-within:translate-y-0 focus-within:pointer-events-auto ${
           (isHovered || isListening || isBusy || isExecActive) && !isDraggingPet
             ? 'opacity-100 translate-y-0 pointer-events-auto'
             : 'opacity-0 translate-y-2 pointer-events-none'
@@ -760,7 +760,7 @@ export const FloatingWidget: React.FC = () => {
               : 'bg-[var(--accent)] hover:bg-[var(--accent-hover)] text-[var(--accent-fg)]'
           }`}
         >
-          {isListening ? <MicOff className="w-3.5 h-3.5" /> : isBusy ? <Sparkles className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+          {isListening ? <MicOff className="w-3.5 h-3.5" /> : isBusy ? <Zap className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
         </button>
 
         {/* Open Dashboard Button */}

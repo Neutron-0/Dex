@@ -1,11 +1,9 @@
-// Automations View (Routines & Scheduled Tasks)
-// User-friendly presentation of routines, voice triggers, and recurring tasks.
+// Automations View — single list combining routines and scheduled tasks.
 
 import React, { useCallback, useEffect, useState } from 'react';
-import { CalendarClock, Pause, Play, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { CalendarClock, Pause, Play, Plus, Trash2, Zap } from 'lucide-react';
 import { safeInvoke } from '../../services/tauriBridge';
 import {
-  Badge,
   Button,
   EmptyState,
   ErrorBanner,
@@ -13,6 +11,7 @@ import {
   Input,
   SectionHeading,
   Select,
+  StatusDot,
 } from '../../components/ui';
 
 export interface RoutineItem {
@@ -39,27 +38,23 @@ export interface ScheduledTaskItem {
 function formatFrequency(secs: number): string {
   if (secs < 60) return `Every ${secs}s`;
   const mins = Math.round(secs / 60);
-  if (mins < 60) return `Every ${mins} min${mins === 1 ? '' : 's'}`;
+  if (mins < 60) return `Every ${mins} min`;
   const hrs = Math.round(mins / 60);
-  if (hrs < 24) return `Every ${hrs} hour${hrs === 1 ? '' : 's'}`;
-  const days = Math.round(hrs / 24);
-  return `Every ${days} day${days === 1 ? '' : 's'}`;
+  if (hrs < 24) return `Every ${hrs} hr`;
+  return `Every ${Math.round(hrs / 24)} d`;
 }
 
 export const SchedulerView: React.FC = () => {
   const [tasks, setTasks] = useState<ScheduledTaskItem[]>([]);
   const [routines, setRoutines] = useState<RoutineItem[]>([]);
-  const [showNewSchedule, setShowNewSchedule] = useState(false);
-  const [showNewRoutine, setShowNewRoutine] = useState(false);
+  const [showForm, setShowForm] = useState(false);
 
+  const [kind, setKind] = useState<'routine' | 'schedule'>('routine');
   const [name, setName] = useState('');
   const [goal, setGoal] = useState('');
+  const [triggerType, setTriggerType] = useState<'manual' | 'phrase' | 'startup'>('manual');
+  const [triggerValue, setTriggerValue] = useState('');
   const [intervalMins, setIntervalMins] = useState(60);
-
-  const [rName, setRName] = useState('');
-  const [rTriggerType, setRTriggerType] = useState<'manual' | 'phrase' | 'startup'>('manual');
-  const [rTriggerValue, setRTriggerValue] = useState('');
-  const [rGoal, setRGoal] = useState('');
 
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -84,23 +79,41 @@ export const SchedulerView: React.FC = () => {
     void refresh();
   }, [refresh]);
 
-  const handleSaveRoutine = async (e: React.FormEvent) => {
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!rName.trim() || !rGoal.trim()) return;
+    if (!name.trim() || !goal.trim()) return;
     try {
-      const saved = await safeInvoke<RoutineItem>('save_routine', {
-        id: null,
-        name: rName.trim(),
-        triggerType: rTriggerType,
-        triggerValue: rTriggerValue.trim(),
-        goal: rGoal.trim(),
-      });
-      setRoutines((prev) => [...prev.filter((r) => r.id !== saved.id), saved]);
-      setRName('');
-      setRTriggerValue('');
-      setRGoal('');
-      setShowNewRoutine(false);
+      if (kind === 'routine') {
+        const saved = await safeInvoke<RoutineItem>('save_routine', {
+          id: null,
+          name: name.trim(),
+          triggerType,
+          triggerValue: triggerValue.trim(),
+          goal: goal.trim(),
+        });
+        setRoutines((prev) => [...prev.filter((r) => r.id !== saved.id), saved]);
+      } else {
+        const saved = await safeInvoke<ScheduledTaskItem>('create_scheduled_task', {
+          name: name.trim(),
+          goal: goal.trim(),
+          intervalSecs: Math.max(60, Math.round(intervalMins * 60)),
+        });
+        setTasks((prev) => [...prev, saved]);
+      }
+      setName('');
+      setGoal('');
+      setTriggerValue('');
+      setShowForm(false);
       setError(null);
+    } catch (err) {
+      setError(String(err));
+    }
+  };
+
+  const handleRunRoutine = async (id: string) => {
+    try {
+      await safeInvoke('run_routine', { id });
+      await refresh();
     } catch (e) {
       setError(String(e));
     }
@@ -108,48 +121,19 @@ export const SchedulerView: React.FC = () => {
 
   const handleDeleteRoutine = async (id: string) => {
     try {
-      await safeInvoke<boolean>('delete_routine', { id });
+      await safeInvoke('delete_routine', { id });
       setRoutines((prev) => prev.filter((r) => r.id !== id));
     } catch (e) {
       setError(String(e));
     }
   };
 
-  const handleRunRoutine = async (id: string) => {
+  const handleToggleTask = async (task: ScheduledTaskItem) => {
     try {
-      await safeInvoke<string>('run_routine', { id });
-      void refresh();
-    } catch (e) {
-      setError(String(e));
-    }
-  };
-
-  const handleCreateSchedule = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!name.trim() || !goal.trim()) return;
-    try {
-      const created = await safeInvoke<ScheduledTaskItem>('create_scheduled_task', {
-        name: name.trim(),
-        goal: goal.trim(),
-        intervalSecs: Math.max(1, intervalMins) * 60,
-      });
-      setTasks((prev) => [...prev, created]);
-      setName('');
-      setGoal('');
-      setShowNewSchedule(false);
-      setError(null);
-    } catch (e) {
-      setError(String(e));
-    }
-  };
-
-  const handleToggle = async (task: ScheduledTaskItem) => {
-    try {
-      const updated = await safeInvoke<ScheduledTaskItem>('toggle_scheduled_task', {
-        id: task.id,
-        enabled: !task.enabled,
-      });
-      setTasks((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      await safeInvoke('toggle_scheduled_task', { id: task.id, enabled: !task.enabled });
+      setTasks((prev) =>
+        prev.map((t) => (t.id === task.id ? { ...t, enabled: !t.enabled } : t))
+      );
     } catch (e) {
       setError(String(e));
     }
@@ -157,109 +141,79 @@ export const SchedulerView: React.FC = () => {
 
   const handleDeleteTask = async (id: string) => {
     try {
-      await safeInvoke<boolean>('delete_scheduled_task', { id });
+      await safeInvoke('delete_scheduled_task', { id });
       setTasks((prev) => prev.filter((t) => t.id !== id));
     } catch (e) {
       setError(String(e));
     }
   };
 
+  const totalCount = routines.length + tasks.length;
+
   return (
-    <div className="h-full overflow-y-auto px-6 py-6">
-      <div className="max-w-4xl mx-auto space-y-8">
+    <div className="h-full overflow-y-auto px-6 py-4">
+      <div className="max-w-4xl mx-auto space-y-4">
         <SectionHeading
           title="Automations"
-          description="Create one-click routines, voice-triggered workflows, and recurring scheduled tasks."
           action={
-            <div className="flex items-center gap-2">
-              <Button
-                variant="primary"
-                size="sm"
-                leftIcon={<Plus className="w-3.5 h-3.5" />}
-                onClick={() => setShowNewRoutine((v) => !v)}
-              >
-                New Routine
-              </Button>
-              <Button
-                variant="secondary"
-                size="sm"
-                leftIcon={<Plus className="w-3.5 h-3.5" />}
-                onClick={() => setShowNewSchedule((v) => !v)}
-              >
-                New Schedule
-              </Button>
-            </div>
+            <Button
+              variant="primary"
+              size="sm"
+              leftIcon={<Plus className="w-3.5 h-3.5" />}
+              onClick={() => setShowForm((v) => !v)}
+            >
+              New automation
+            </Button>
           }
         />
 
         {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
-        {showNewRoutine && (
+        {showForm && (
           <form
-            onSubmit={handleSaveRoutine}
-            className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3"
+            onSubmit={handleSave}
+            className="p-4 rounded-[8px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3"
           >
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">Create Routine</h3>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label="Routine name"
-                placeholder="Morning Workspace"
-                value={rName}
-                onChange={(e) => setRName(e.target.value)}
-                required
-              />
               <Select
-                label="Trigger"
-                value={rTriggerType}
-                onChange={(e) => setRTriggerType(e.target.value as 'manual' | 'phrase' | 'startup')}
+                label="Type"
+                value={kind}
+                onChange={(e) => setKind(e.target.value as 'routine' | 'schedule')}
               >
-                <option value="manual">Run manually</option>
-                <option value="phrase">When I say a phrase</option>
-                <option value="startup">When Dex starts</option>
+                <option value="routine">Routine (manual, phrase, startup)</option>
+                <option value="schedule">Schedule (recurring interval)</option>
               </Select>
-            </div>
-            {rTriggerType === 'phrase' && (
               <Input
-                label="Trigger phrase"
-                placeholder="e.g. Start my morning"
-                value={rTriggerValue}
-                onChange={(e) => setRTriggerValue(e.target.value)}
-              />
-            )}
-            <Input
-              label="What should Dex do?"
-              placeholder="Open my notes, check system health, and summarize today's tasks"
-              value={rGoal}
-              onChange={(e) => setRGoal(e.target.value)}
-              required
-            />
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setShowNewRoutine(false)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" size="sm">
-                Save Routine
-              </Button>
-            </div>
-          </form>
-        )}
-
-        {showNewSchedule && (
-          <form
-            onSubmit={handleCreateSchedule}
-            className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-3"
-          >
-            <h3 className="text-sm font-semibold text-[var(--text-primary)]">
-              Create Scheduled Task
-            </h3>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <Input
-                label="Task name"
-                placeholder="Hourly System Check"
+                label="Name"
+                placeholder={kind === 'routine' ? 'Morning check-in' : 'Hourly system check'}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 required
               />
+            </div>
+
+            {kind === 'routine' ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Select
+                  label="Trigger"
+                  value={triggerType}
+                  onChange={(e) => setTriggerType(e.target.value as 'manual' | 'phrase' | 'startup')}
+                >
+                  <option value="manual">Run manually</option>
+                  <option value="phrase">Voice phrase</option>
+                  <option value="startup">On startup</option>
+                </Select>
+                {triggerType === 'phrase' && (
+                  <Input
+                    label="Spoken phrase"
+                    placeholder="start my morning"
+                    value={triggerValue}
+                    onChange={(e) => setTriggerValue(e.target.value)}
+                    required
+                  />
+                )}
+              </div>
+            ) : (
               <Input
                 label="Repeat every (minutes)"
                 type="number"
@@ -268,176 +222,106 @@ export const SchedulerView: React.FC = () => {
                 onChange={(e) => setIntervalMins(Number(e.target.value) || 60)}
                 required
               />
-            </div>
+            )}
+
             <Input
-              label="What should Dex do?"
-              placeholder="Check disk space and alert me if below 15 GB"
+              label="Action"
+              placeholder="Check system health and list open windows"
               value={goal}
               onChange={(e) => setGoal(e.target.value)}
               required
             />
+
             <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setShowNewSchedule(false)}>
+              <Button variant="ghost" size="sm" onClick={() => setShowForm(false)}>
                 Cancel
               </Button>
               <Button type="submit" variant="primary" size="sm">
-                Create Schedule
+                Save
               </Button>
             </div>
           </form>
         )}
 
-        {/* Routines */}
-        <section className="space-y-3">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
-            Routines ({routines.length})
-          </h3>
-          {loading ? (
-            <p className="text-xs text-[var(--text-muted)]">Loading automations…</p>
-          ) : routines.length === 0 ? (
-            <EmptyState
-              icon={<Sparkles className="w-5 h-5" />}
-              title="No routines yet"
-              description="Save multi-step tasks as routines you can run with one click or a voice phrase."
-              action={
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setRName('Morning Check-in');
-                    setRTriggerType('manual');
-                    setRGoal('Check system health and list open windows');
-                    setShowNewRoutine(true);
-                  }}
-                >
-                  Use "Morning Check-in" template
-                </Button>
-              }
-            />
-          ) : (
-            <div className="space-y-2">
-              {routines.map((r) => (
-                <div
-                  key={r.id}
-                  className="flex items-center justify-between gap-4 p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
-                        {r.name}
-                      </span>
-                      <Badge tone="neutral">
-                        {r.trigger_type === 'phrase'
-                          ? `Phrase: "${r.trigger_value}"`
-                          : r.trigger_type === 'startup'
-                            ? 'On startup'
-                            : 'Manual'}
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-[var(--text-secondary)] mt-1 truncate">{r.goal}</p>
-                    <p className="text-[11px] text-[var(--text-muted)] mt-1">
-                      Ran {r.run_count} time{r.run_count === 1 ? '' : 's'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      leftIcon={<Play className="w-3.5 h-3.5" />}
-                      onClick={() => void handleRunRoutine(r.id)}
-                    >
-                      Run
-                    </Button>
-                    <IconButton
-                      aria-label={`Delete routine ${r.name}`}
-                      size="sm"
-                      onClick={() => void handleDeleteRoutine(r.id)}
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-[var(--error)]" />
-                    </IconButton>
+        {loading ? (
+          <p className="text-[12px] text-[var(--text-muted)]">Loading automations...</p>
+        ) : totalCount === 0 ? (
+          <EmptyState
+            icon={<CalendarClock className="w-5 h-5" />}
+            title="No automations yet"
+            action={
+              <Button size="sm" variant="primary" onClick={() => setShowForm(true)}>
+                New automation
+              </Button>
+            }
+          />
+        ) : (
+          <div
+            role="list"
+            aria-label="Automations"
+            className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]"
+          >
+            {routines.map((r) => (
+              <div
+                key={`routine:${r.id}`}
+                role="listitem"
+                className="flex items-center gap-3 px-2 py-2.5 hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <Zap className="w-4 h-4 text-[var(--text-muted)] shrink-0" />
+                <div className="flex-1 min-w-0">
+                  <div className="text-[14px] text-[var(--text-primary)] truncate">{r.name}</div>
+                  <div className="text-[12px] text-[var(--text-muted)] truncate">
+                    Routine · {r.trigger_type === 'phrase' ? `“${r.trigger_value}”` : r.trigger_type} · {r.goal}
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+                <IconButton
+                  size="sm"
+                  aria-label={`Run ${r.name}`}
+                  onClick={() => void handleRunRoutine(r.id)}
+                >
+                  <Play className="w-3.5 h-3.5" />
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  aria-label={`Delete ${r.name}`}
+                  onClick={() => void handleDeleteRoutine(r.id)}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </IconButton>
+              </div>
+            ))}
 
-        {/* Scheduled Tasks */}
-        <section className="space-y-3">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
-            <CalendarClock className="w-4 h-4 text-[var(--accent)]" />
-            Scheduled Tasks ({tasks.length})
-          </h3>
-          {tasks.length === 0 ? (
-            <EmptyState
-              icon={<CalendarClock className="w-5 h-5" />}
-              title="No scheduled tasks"
-              description="Schedule recurring check-ins or background tasks to run automatically."
-              action={
-                <Button
-                  size="sm"
-                  variant="secondary"
-                  onClick={() => {
-                    setName('Hourly System Check');
-                    setIntervalMins(60);
-                    setGoal('Check CPU, memory, and disk space');
-                    setShowNewSchedule(true);
-                  }}
-                >
-                  Use "Hourly System Check" template
-                </Button>
-              }
-            />
-          ) : (
-            <div className="space-y-2">
-              {tasks.map((t) => (
-                <div
-                  key={t.id}
-                  className="flex items-center justify-between gap-4 p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)]"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-[14px] font-medium text-[var(--text-primary)] truncate">
-                        {t.name}
-                      </span>
-                      <Badge tone={t.enabled ? 'success' : 'neutral'}>
-                        {t.enabled ? 'Active' : 'Paused'}
-                      </Badge>
-                      <Badge tone="accent">{formatFrequency(t.interval_secs)}</Badge>
-                    </div>
-                    <p className="text-xs text-[var(--text-secondary)] mt-1 truncate">{t.goal}</p>
-                    <p className="text-[11px] text-[var(--text-muted)] mt-1">
-                      {t.last_run_ms
-                        ? `Last ran ${new Date(t.last_run_ms).toLocaleString()}`
-                        : 'Never run yet'}
-                      {t.enabled && t.next_run_ms
-                        ? ` · Next: ${new Date(t.next_run_ms).toLocaleString()}`
-                        : ''}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-1.5 shrink-0">
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      leftIcon={t.enabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
-                      onClick={() => void handleToggle(t)}
-                    >
-                      {t.enabled ? 'Pause' : 'Resume'}
-                    </Button>
-                    <IconButton
-                      aria-label={`Delete task ${t.name}`}
-                      size="sm"
-                      onClick={() => void handleDeleteTask(t.id)}
-                    >
-                      <Trash2 className="w-3.5 h-3.5 text-[var(--error)]" />
-                    </IconButton>
+            {tasks.map((t) => (
+              <div
+                key={`task:${t.id}`}
+                role="listitem"
+                className="flex items-center gap-3 px-2 py-2.5 hover:bg-[var(--bg-hover)] transition-colors"
+              >
+                <StatusDot tone={t.enabled ? 'success' : 'neutral'} />
+                <div className="flex-1 min-w-0">
+                  <div className="text-[14px] text-[var(--text-primary)] truncate">{t.name}</div>
+                  <div className="text-[12px] text-[var(--text-muted)] truncate">
+                    Schedule · {formatFrequency(t.interval_secs)} · {t.goal}
                   </div>
                 </div>
-              ))}
-            </div>
-          )}
-        </section>
+                <IconButton
+                  size="sm"
+                  aria-label={t.enabled ? `Pause ${t.name}` : `Resume ${t.name}`}
+                  onClick={() => void handleToggleTask(t)}
+                >
+                  {t.enabled ? <Pause className="w-3.5 h-3.5" /> : <Play className="w-3.5 h-3.5" />}
+                </IconButton>
+                <IconButton
+                  size="sm"
+                  aria-label={`Delete ${t.name}`}
+                  onClick={() => void handleDeleteTask(t.id)}
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </IconButton>
+              </div>
+            ))}
+          </div>
+        )}
       </div>
     </div>
   );

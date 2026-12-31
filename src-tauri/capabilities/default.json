@@ -2,7 +2,7 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
   "description": "Default capability for Dex main window",
-  "windows": ["main", "widget", "overlay"],
+  "windows": ["main", "widget", "overlay", "summon"],
   "permissions": [
     "core:default",
     "core:window:allow-start-dragging",
@@ -10,6 +10,7 @@
     "core:window:allow-show",
     "core:window:allow-hide",
     "core:window:allow-minimize",
+    "core:window:allow-set-focus",
     "shell:allow-open",
     "global-shortcut:default",
     "updater:default",

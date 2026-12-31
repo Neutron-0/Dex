@@ -11,6 +11,7 @@ import { usePetStore } from './stores/petStore';
 import { useVoiceStore } from './stores/voiceStore';
 import { useOnboardingStore } from './stores/onboardingStore';
 import { useProactiveStore } from './stores/proactiveStore';
+import { useThemeStore } from './stores/themeStore';
 import { ExecutionEvent } from './types/execution';
 import { dismissPetBootSurface } from './features/widget/petBootSurface';
 
@@ -18,6 +19,7 @@ const AppLayout = lazy(() => import('./layout/AppLayout').then((m) => ({ default
 const DictationHUD = lazy(() => import('./features/voice/DictationHUD').then((m) => ({ default: m.DictationHUD })));
 const FloatingWidget = lazy(() => import('./features/widget/FloatingWidget').then((m) => ({ default: m.FloatingWidget })));
 const SomOverlay = lazy(() => import('./features/som/SomOverlay').then((m) => ({ default: m.SomOverlay })));
+const SummonWindow = lazy(() => import('./features/summon/SummonWindow').then((m) => ({ default: m.SummonWindow })));
 
 export const App: React.FC = () => {
   const [windowLabel, setWindowLabel] = useState<string>('widget');
@@ -29,6 +31,9 @@ export const App: React.FC = () => {
   const processPetEvent = usePetStore((s) => s.processEvent);
   const fetchStatus = useOnboardingStore((s) => s.fetchStatus);
   const fetchPetState = useProactiveStore((s) => s.fetchPetState);
+  const initThemeListener = useThemeStore((s) => s.initThemeListener);
+
+  useEffect(() => initThemeListener(), [initThemeListener]);
 
   // Window Identity Detection (Floating Widget vs Full Dashboard)
   useEffect(() => {
@@ -86,18 +91,23 @@ export const App: React.FC = () => {
   useEffect(() => {
     const initializeApp = async () => {
       try {
-        // Fetch all initial data in parallel
         await Promise.all([
-          fetchStatus(),      // Onboarding status
-          fetchPetState(),    // Pet presence state
+          fetchStatus(),
+          fetchPetState(),
         ]);
       } catch (error) {
         console.error('Failed to initialize app:', error);
-        // Don't fail app startup if individual fetches fail
+      }
+      if (import.meta.env.DEV && typeof window !== 'undefined') {
+        const preview = new URLSearchParams(window.location.search).get('preview');
+        if (preview) {
+          const { applyDevPreviewState } = await import('./services/previewFixtures.dev');
+          applyDevPreviewState(preview);
+        }
       }
     };
 
-    initializeApp();
+    void initializeApp();
   }, [fetchStatus, fetchPetState]);
 
   useEffect(() => {
@@ -281,13 +291,21 @@ export const App: React.FC = () => {
     );
   }
 
-  // SomOverlay mounts only in the dedicated overlay window (above): in
-  // main it rendered screen coordinates inside the dashboard viewport and
-  // its window sync could hide the main window itself.
+  if (windowLabel === 'summon') {
+    return (
+      <Suspense fallback={null}>
+        <SummonWindow />
+      </Suspense>
+    );
+  }
+
+  // SomOverlay mounts only in the dedicated overlay window (above).
+  // DictationHUD must not mount inside `main` because AppLayout already
+  // renders the shared ActivityLine in its header, and a fixed bottom-right
+  // overlay covers the Chat composer Send button.
   return (
     <Suspense fallback={null}>
       <AppLayout />
-      <DictationHUD />
     </Suspense>
   );
 };

@@ -66,7 +66,7 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
           checked={policy.allow_audio_capture}
           onChange={(e) => applyPatch({ allow_audio_capture: e.target.checked })}
           disabled={!policyLoaded}
-          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500"
+          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)]"
         />
         <div className="flex-1 text-xs">
           <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
@@ -85,7 +85,7 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
           checked={policy.allow_window_inspection}
           onChange={(e) => applyPatch({ allow_window_inspection: e.target.checked })}
           disabled={!policyLoaded}
-          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500"
+          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)]"
         />
         <div className="flex-1 text-xs">
           <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
@@ -104,7 +104,7 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
           checked={policy.allow_agent_observation}
           onChange={(e) => applyPatch({ allow_agent_observation: e.target.checked })}
           disabled={!policyLoaded}
-          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500"
+          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)]"
         />
         <div className="flex-1 text-xs">
           <div className="font-semibold text-[var(--text-primary)] flex items-center gap-1.5">
@@ -123,7 +123,7 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
           checked={policy.allow_screen_capture}
           onChange={(e) => applyPatch({ allow_screen_capture: e.target.checked })}
           disabled={!policyLoaded}
-          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500"
+          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)]"
         />
         <div className="flex-1 text-xs">
           <div className="font-semibold text-[var(--text-primary)]">
@@ -141,7 +141,7 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
           checked={policy.allow_bridge_actuation ?? false}
           onChange={(e) => applyPatch({ allow_bridge_actuation: e.target.checked })}
           disabled={!policyLoaded}
-          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500"
+          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)]"
         />
         <div className="flex-1 text-xs">
           <div className="font-semibold text-[var(--text-primary)]">
@@ -161,7 +161,7 @@ export const PrivacySettingsSection: React.FC<PrivacySettingsSectionProps> = ({
           checked={policy.local_only_mode}
           onChange={(e) => applyPatch({ local_only_mode: e.target.checked })}
           disabled={!policyLoaded}
-          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-violet-500"
+          className="mt-0.5 rounded border-gray-700 bg-[var(--bg-app)] text-[var(--accent)]"
         />
         <div className="flex-1 text-xs">
           <div className="font-semibold text-[var(--success)] flex items-center gap-1.5">

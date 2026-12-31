@@ -7,7 +7,6 @@ import {
   Shield,
   Zap,
   RotateCcw,
-  Sparkles,
   Check,
 } from 'lucide-react';
 import type { AttentionMode } from '../../types/attention';
@@ -33,7 +32,7 @@ export const AttentionDiagnostics: React.FC = () => {
     {
       id: 'focused',
       label: 'Focused',
-      icon: <Zap className="w-4 h-4 text-violet-400" />,
+      icon: <Zap className="w-4 h-4 text-[var(--accent)]" />,
       desc: 'Surfaces only errors, approvals, and subtle pet gestures',
     },
     {
@@ -51,11 +50,11 @@ export const AttentionDiagnostics: React.FC = () => {
   ];
 
   return (
-    <div className="flex flex-col h-full bg-[#0e0f17] text-gray-200">
+    <div className="flex flex-col h-full bg-[var(--bg-app)] text-gray-200">
       {/* Header */}
-      <div className="px-6 py-4 border-b border-[#1e2030] flex items-center justify-between bg-[#11121c]">
+      <div className="px-6 py-4 border-b border-[var(--border-subtle)] flex items-center justify-between bg-[var(--bg-elevated)]">
         <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-xl bg-violet-500/10 border border-violet-500/30 flex items-center justify-center text-violet-400">
+          <div className="w-8 h-8 rounded-xl bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
             <Activity className="w-4 h-4" />
           </div>
           <div>
@@ -69,7 +68,7 @@ export const AttentionDiagnostics: React.FC = () => {
         <button
           onClick={() => void fetchDiagnostics()}
           disabled={isLoading}
-          className="p-2 rounded-xl bg-[#181928] hover:bg-[#23263b] text-gray-400 hover:text-gray-200 border border-[#2c2f48] text-xs transition-colors"
+          className="p-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-hover)] text-gray-400 hover:text-gray-200 border border-[var(--border-subtle)] text-xs transition-colors"
           title="Refresh Diagnostics"
         >
           <RotateCcw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
@@ -100,17 +99,17 @@ export const AttentionDiagnostics: React.FC = () => {
                   }}
                   className={`flex items-start gap-3 p-3.5 rounded-2xl border text-left transition-all ${
                     active
-                      ? 'bg-violet-500/15 border-violet-500/40 shadow-lg shadow-violet-900/20'
-                      : 'bg-[#151622] border-[#24263a] hover:border-[#353852]'
+                      ? 'bg-[var(--accent-soft)] border-[var(--accent-border)] shadow-lg shadow-[var(--accent)]'
+                      : 'bg-[var(--bg-surface)] border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
                   }`}
                 >
-                  <div className="p-2 rounded-xl bg-[#1c1e2d] border border-[#2c2f45] shrink-0">
+                  <div className="p-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] shrink-0">
                     {m.icon}
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-semibold text-gray-200">{m.label}</span>
-                      {active && <Check className="w-3.5 h-3.5 text-violet-400" />}
+                      {active && <Check className="w-3.5 h-3.5 text-[var(--accent)]" />}
                     </div>
                     <p className="text-[11px] text-gray-400 mt-0.5">{m.desc}</p>
                   </div>
@@ -122,7 +121,7 @@ export const AttentionDiagnostics: React.FC = () => {
 
         {/* Telemetry Cards */}
         <div className="grid grid-cols-2 gap-4">
-          <div className="p-4 rounded-2xl bg-[#151622] border border-[#24263a]">
+          <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
             <span className="text-[11px] text-gray-400 font-medium">
               Total Activities Processed
             </span>
@@ -134,11 +133,11 @@ export const AttentionDiagnostics: React.FC = () => {
             </p>
           </div>
 
-          <div className="p-4 rounded-2xl bg-[#151622] border border-[#24263a]">
+          <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)]">
             <span className="text-[11px] text-gray-400 font-medium">
               Notifications Suppressed
             </span>
-            <div className="text-2xl font-bold font-mono text-violet-400 mt-1">
+            <div className="text-2xl font-bold font-mono text-[var(--accent)] mt-1">
               {diagnostics?.total_notifications_suppressed ?? 0}
             </div>
             <p className="text-[10px] text-gray-500 mt-1">
@@ -155,14 +154,14 @@ export const AttentionDiagnostics: React.FC = () => {
 
           <div className="space-y-2">
             {!diagnostics || diagnostics.recent_decisions.length === 0 ? (
-              <div className="p-6 rounded-2xl bg-[#151622] border border-[#24263a] text-center text-gray-500 text-xs">
+              <div className="p-6 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-center text-gray-500 text-xs">
                 No decisions evaluated yet.
               </div>
             ) : (
               diagnostics.recent_decisions.map((dec, idx) => (
                 <div
                   key={idx}
-                  className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[#151622] border border-[#24263a] text-xs"
+                  className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] text-xs"
                 >
                   <div className="space-y-1">
                     <div className="flex items-center gap-2">

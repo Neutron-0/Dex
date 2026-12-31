@@ -151,7 +151,7 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
         target: stepNodeId,
         type: 'smoothstep',
         animated: step.status === 'executing',
-        style: { stroke: '#8b5cf6', strokeWidth: 2 },
+        style: { stroke: 'var(--accent)', strokeWidth: 2 },
       });
 
       prevNodeId = stepNodeId;
@@ -381,7 +381,7 @@ export const useGraphStore = create<GraphStoreState>((set, get) => ({
               source: lastNode?.id || 'input-node',
               target: resultNodeId,
               type: 'smoothstep',
-              style: { stroke: '#10b981', strokeWidth: 2 },
+              style: { stroke: 'var(--state-ok)', strokeWidth: 2 },
             },
           ];
           const { nodes: layoutedNodes, edges: layoutedEdges } = getLayoutedElements(newNodes, newEdges);

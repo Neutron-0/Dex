@@ -21,16 +21,16 @@ export const StepCard: React.FC<StepCardProps> = ({
   const [expanded, setExpanded] = useState(false);
 
   return (
-    <div className="rounded-xl bg-[#141522]/80 border border-[#26283b] overflow-hidden my-1.5 transition-all text-xs">
+    <div className="rounded-xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden my-1.5 transition-all text-xs">
       <button
         type="button"
         aria-expanded={expanded}
         onClick={() => setExpanded(!expanded)}
-        className="flex w-full items-center justify-between p-2.5 cursor-pointer hover:bg-[#1c1d2e] transition-colors text-left"
+        className="flex w-full items-center justify-between p-2.5 cursor-pointer hover:bg-[var(--bg-elevated)] transition-colors text-left"
       >
         <div className="flex items-center gap-2 overflow-hidden">
           {status === 'executing' ? (
-            <Loader2 className="w-3.5 h-3.5 animate-spin text-violet-400 shrink-0" />
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-[var(--accent)] shrink-0" />
           ) : status === 'success' ? (
             <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           ) : status === 'failed' ? (
@@ -45,7 +45,7 @@ export const StepCard: React.FC<StepCardProps> = ({
 
         <div className="flex items-center gap-2 shrink-0">
           {toolName && (
-            <span className="flex items-center gap-1 text-[10px] text-violet-300 bg-violet-950/50 px-2 py-0.5 rounded-md border border-violet-800/40">
+            <span className="flex items-center gap-1 text-[10px] text-[var(--accent)] bg-[var(--accent-soft)] px-2 py-0.5 rounded-md border border-[var(--accent-border)]">
               <Terminal className="w-2.5 h-2.5" />
               {toolName}
             </span>
@@ -55,7 +55,7 @@ export const StepCard: React.FC<StepCardProps> = ({
       </button>
 
       {expanded && observation && (
-        <div className="p-3 bg-[#0d0e17] border-t border-[#26283b] font-mono text-[11px] text-emerald-300/90 whitespace-pre-wrap break-all max-h-48 overflow-y-auto">
+        <div className="p-3 bg-[var(--bg-app)] border-t border-[var(--border-subtle)] font-mono text-[11px] text-emerald-300/90 whitespace-pre-wrap break-all max-h-48 overflow-y-auto">
           {observation}
         </div>
       )}

@@ -16,6 +16,7 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
 pub const MAIN_LABEL: &str = "main";
+pub const SUMMON_LABEL: &str = "summon";
 
 fn sanitize_tab(tab: Option<&str>) -> Option<&str> {
     tab.map(str::trim).filter(|t| {
@@ -142,5 +143,69 @@ pub fn toggle_main_window(app: &AppHandle) -> bool {
                 raise(&win)
             }
         }
+    }
+}
+
+/// Return the always-on-top Summon bar window, creating it (hidden) on first use.
+pub fn ensure_summon_window(app: &AppHandle) -> Option<WebviewWindow> {
+    if let Some(win) = app.get_webview_window(SUMMON_LABEL) {
+        return Some(win);
+    }
+    let _guard = create_lock().lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(win) = app.get_webview_window(SUMMON_LABEL) {
+        return Some(win);
+    }
+
+    let built = WebviewWindowBuilder::new(
+        app,
+        SUMMON_LABEL,
+        WebviewUrl::App("index.html?window=summon".into()),
+    )
+    .title("Dex")
+    .inner_size(620.0, 420.0)
+    .min_inner_size(520.0, 300.0)
+    .decorations(false)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(true)
+    .center()
+    .visible(false)
+    .build();
+
+    match built {
+        Ok(win) => {
+            log::info!(target: "window", "summon bar window created on demand (hidden)");
+            Some(win)
+        }
+        Err(err) => {
+            log::error!(target: "window", "failed to create summon bar window: {err}");
+            app.get_webview_window(SUMMON_LABEL)
+        }
+    }
+}
+
+/// Toggle the always-on-top Summon bar window.
+pub fn toggle_summon_window(app: &AppHandle) -> bool {
+    match app.get_webview_window(SUMMON_LABEL) {
+        None => match ensure_summon_window(app) {
+            Some(win) => raise(&win),
+            None => false,
+        },
+        Some(win) => {
+            if win.is_visible().unwrap_or(false) {
+                let _ = win.hide();
+                false
+            } else {
+                raise(&win)
+            }
+        }
+    }
+}
+
+/// Hide the Summon bar window if open.
+pub fn hide_summon_window(app: &AppHandle) {
+    if let Some(win) = app.get_webview_window(SUMMON_LABEL) {
+        let _ = win.hide();
     }
 }

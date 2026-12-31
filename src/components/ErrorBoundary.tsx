@@ -45,7 +45,7 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
   render(): ReactNode {
     if (this.state.hasError) {
       return (
-        <div className="flex flex-col items-center justify-center h-full w-full p-8 text-center bg-[#0d0e15] select-none">
+        <div className="flex flex-col items-center justify-center h-full w-full p-8 text-center bg-[var(--bg-app)] select-none">
           <div className="p-4 rounded-2xl bg-rose-500/10 border border-rose-500/20 text-rose-400 mb-4 shadow-lg">
             <AlertTriangle className="w-8 h-8 mx-auto" />
           </div>
@@ -59,21 +59,21 @@ export class ErrorBoundary extends Component<ErrorBoundaryProps, ErrorBoundarySt
           <div className="flex items-center gap-3">
             <button
               onClick={this.handleReset}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-semibold shadow-lg shadow-violet-600/30 transition-all cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--accent-soft)] text-white text-xs font-semibold shadow-lg shadow-[var(--accent)] transition-all cursor-pointer"
             >
               <RefreshCw className="w-3.5 h-3.5" />
               <span>Retry View</span>
             </button>
             <button
               onClick={() => window.location.reload()}
-              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[#1a1b2b] hover:bg-[#25273d] text-gray-300 text-xs font-medium border border-[#2b2d42] transition-colors cursor-pointer"
+              className="flex items-center gap-2 px-4 py-2 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] text-gray-300 text-xs font-medium border border-[var(--border-subtle)] transition-colors cursor-pointer"
             >
               <span>Reload App</span>
             </button>
           </div>
 
           {process.env.NODE_ENV !== 'production' && this.state.errorInfo && (
-            <details className="mt-6 text-left max-w-lg w-full bg-[#121320] border border-[#23253a] rounded-xl p-3 text-[10px] font-mono text-gray-400 overflow-x-auto">
+            <details className="mt-6 text-left max-w-lg w-full bg-[var(--bg-elevated)] border border-[var(--border-subtle)] rounded-xl p-3 text-[10px] font-mono text-gray-400 overflow-x-auto">
               <summary className="cursor-pointer text-gray-300 font-semibold mb-1">
                 Component Stack Trace
               </summary>

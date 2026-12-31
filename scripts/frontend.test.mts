@@ -503,8 +503,8 @@ test('useThemeStore switches themes, accents, density, and sidebar collapse', as
   assert.equal(useThemeStore.getState().themeMode, 'light');
   assert.equal(useThemeStore.getState().resolvedTheme, 'light');
 
-  useThemeStore.getState().setAccent('blue');
-  assert.equal(useThemeStore.getState().accent, 'blue');
+  useThemeStore.getState().setAccent('teal');
+  assert.equal(useThemeStore.getState().accent, 'teal');
 
   useThemeStore.getState().setDensity('compact');
   assert.equal(useThemeStore.getState().density, 'compact');
@@ -514,7 +514,7 @@ test('useThemeStore switches themes, accents, density, and sidebar collapse', as
 
   useThemeStore.getState().resetAppearance();
   assert.equal(useThemeStore.getState().themeMode, 'system');
-  assert.equal(useThemeStore.getState().accent, 'indigo');
+  assert.equal(useThemeStore.getState().accent, 'blue');
   assert.equal(useThemeStore.getState().sidebarCollapsed, false);
 });
 

@@ -11,7 +11,7 @@ import {
   Trash2,
   CheckCircle2,
   Clock,
-  Sparkles,
+  Zap,
   ShieldCheck,
 } from 'lucide-react';
 import { useContextStore } from '../../stores/contextStore';
@@ -60,7 +60,7 @@ export const ContextInspectorView: React.FC = () => {
   };
 
   return (
-    <div className="flex flex-col h-full bg-[#0e0f17] text-gray-200 p-6 space-y-6 overflow-y-auto">
+    <div className="flex flex-col h-full bg-[var(--bg-app)] text-gray-200 p-6 space-y-6 overflow-y-auto">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -76,7 +76,7 @@ export const ContextInspectorView: React.FC = () => {
         <button
           onClick={() => void invalidate()}
           disabled={isLoading}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#1c1d2e] hover:bg-[#272940] text-gray-300 text-xs font-medium border border-[#2c2f48] transition-colors"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-elevated)] hover:bg-[var(--bg-elevated)] text-gray-300 text-xs font-medium border border-[var(--border-subtle)] transition-colors"
         >
           <RefreshCw className={`w-3.5 h-3.5 text-cyan-400 ${isLoading ? 'animate-spin' : ''}`} />
           <span>Refresh Context</span>
@@ -97,7 +97,7 @@ export const ContextInspectorView: React.FC = () => {
           </div>
         )}
         {/* Active Application Ground Truth */}
-        <div className="p-5 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4">
+        <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
               <AppWindow className="w-4 h-4 text-cyan-400" />
@@ -119,14 +119,14 @@ export const ContextInspectorView: React.FC = () => {
           </div>
 
           <div className="space-y-3 text-xs">
-            <div className="p-3.5 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] space-y-1.5">
+            <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
               <div className="text-[11px] text-gray-400">Process Name</div>
               <div className="font-mono font-bold text-gray-100 text-sm">
                 {snapshot?.foreground_app?.process_name || 'None / Restricted'}
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] space-y-1.5">
+            <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
               <div className="text-[11px] text-gray-400">Window Title</div>
               <div className="text-gray-200 font-medium truncate">
                 {snapshot?.window_title || 'None / Query Denied by PrivacyGate'}
@@ -143,30 +143,30 @@ export const ContextInspectorView: React.FC = () => {
         </div>
 
         {/* Detected Workspace Root */}
-        <div className="p-5 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4">
+        <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
-              <FolderGit2 className="w-4 h-4 text-violet-400" />
+              <FolderGit2 className="w-4 h-4 text-[var(--accent)]" />
               <span>Project & Workspace Context</span>
             </div>
             {snapshot?.workspace?.is_git_repo && (
-              <span className="text-[10px] px-2 py-0.5 rounded-md bg-violet-500/15 text-violet-300 border border-violet-500/30">
+              <span className="text-[10px] px-2 py-0.5 rounded-md bg-[var(--accent-soft)] text-[var(--accent)] border border-[var(--accent-border)]">
                 Git Repository
               </span>
             )}
           </div>
 
           <div className="space-y-3 text-xs">
-            <div className="p-3.5 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] space-y-1.5">
+            <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
               <div className="text-[11px] text-gray-400">Project Directory</div>
               <div className="font-mono font-bold text-gray-100 truncate">
                 {snapshot?.workspace?.root_path || 'No local repository detected'}
               </div>
             </div>
 
-            <div className="p-3.5 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] space-y-1.5">
+            <div className="p-3.5 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] space-y-1.5">
               <div className="text-[11px] text-gray-400">Active Git Branch</div>
-              <div className="font-mono font-semibold text-violet-300">
+              <div className="font-mono font-semibold text-[var(--accent)]">
                 {snapshot?.workspace?.git_branch || 'main / detached'}
               </div>
             </div>
@@ -175,7 +175,7 @@ export const ContextInspectorView: React.FC = () => {
       </div>
 
       {/* App Style Casing Mappings */}
-      <div className="p-5 rounded-2xl bg-[#141522] border border-[#24263a] space-y-4 max-w-5xl">
+      <div className="p-5 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4 max-w-5xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
             <Code2 className="w-4 h-4 text-emerald-400" />
@@ -195,13 +195,13 @@ export const ContextInspectorView: React.FC = () => {
             value={newProcess}
             onChange={(e) => setNewProcess(e.target.value)}
             placeholder="Process name (e.g. idea64.exe, nvim.exe)"
-            className="flex-1 px-3 py-2 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 font-mono focus:outline-none focus:border-violet-500"
+            className="flex-1 px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-gray-200 font-mono focus:outline-none focus:border-[var(--accent-border)]"
           />
           <select
             disabled={!profileLoaded}
             value={newCasing}
             onChange={(e) => setNewCasing(e.target.value)}
-            className="px-3 py-2 rounded-xl bg-[#1c1d2e] border border-[#2d2f47] text-gray-200 font-mono focus:outline-none focus:border-violet-500"
+            className="px-3 py-2 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-gray-200 font-mono focus:outline-none focus:border-[var(--accent-border)]"
           >
             <option value="camel_case">camelCase</option>
             <option value="snake_case">snake_case</option>
@@ -212,7 +212,7 @@ export const ContextInspectorView: React.FC = () => {
           <button
             type="submit"
             disabled={!profileLoaded}
-            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-violet-600 hover:bg-violet-500 text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            className="flex items-center gap-1 px-3 py-2 rounded-xl bg-[var(--accent-soft)] hover:bg-[var(--accent-soft)] text-white font-medium transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>Add</span>
@@ -224,11 +224,11 @@ export const ContextInspectorView: React.FC = () => {
           {profile?.app_mappings.map((mapping) => (
             <div
               key={mapping.process_name}
-              className="flex items-center justify-between p-3 rounded-xl bg-[#1a1b2b] border border-[#2c2f48] text-xs font-mono"
+              className="flex items-center justify-between p-3 rounded-xl bg-[var(--bg-elevated)] border border-[var(--border-subtle)] text-xs font-mono"
             >
               <div className="truncate pr-2">
                 <span className="text-gray-200 font-semibold">{mapping.process_name}</span>
-                <span className="text-violet-400 block text-[10px]">{mapping.dev_case_mode}</span>
+                <span className="text-[var(--accent)] block text-[10px]">{mapping.dev_case_mode}</span>
               </div>
               <button
                 type="button"
@@ -246,7 +246,7 @@ export const ContextInspectorView: React.FC = () => {
       </div>
 
       {/* Privacy Gate Signal Transparency */}
-      <div className="p-4 rounded-2xl bg-[#141522] border border-[#24263a] space-y-2 max-w-5xl">
+      <div className="p-4 rounded-2xl bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2 max-w-5xl">
         <div className="flex items-center gap-2 text-xs font-semibold text-gray-200">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
           <span>Privacy Gate Signal Status for Context Ingestion</span>

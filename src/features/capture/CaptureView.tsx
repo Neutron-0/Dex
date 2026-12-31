@@ -154,13 +154,13 @@ export const CaptureView: React.FC = () => {
     startRef.current = pt;
     setDrawing(true);
     if (editorTool === 'pen') {
-      ctx.strokeStyle = '#7c6cf0';
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim();
       ctx.lineWidth = 3;
       ctx.beginPath();
       ctx.moveTo(pt.x, pt.y);
     } else if (editorTool === 'text') {
       const label = annotationText.trim() || 'Note';
-      ctx.fillStyle = '#f59e0b';
+      ctx.fillStyle = getComputedStyle(document.documentElement).getPropertyValue('--state-approval').trim();
       ctx.font = 'bold 16px sans-serif';
       ctx.fillText(label, pt.x, pt.y);
       setDrawing(false);
@@ -184,11 +184,11 @@ export const CaptureView: React.FC = () => {
     if (!ctx || !start) return;
     const pt = getCoords(e);
     if (editorTool === 'box') {
-      ctx.strokeStyle = '#ef4444';
+      ctx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--state-error').trim();
       ctx.lineWidth = 3;
       ctx.strokeRect(start.x, start.y, pt.x - start.x, pt.y - start.y);
     } else if (editorTool === 'redact') {
-      ctx.fillStyle = '#000000';
+      ctx.fillStyle = 'black';
       ctx.fillRect(start.x, start.y, pt.x - start.x, pt.y - start.y);
     }
     startRef.current = null;
@@ -330,13 +330,17 @@ export const CaptureView: React.FC = () => {
               <ScanText className="w-4 h-4 text-[var(--accent)]" />
               Copy Text From Screen (OCR)
             </h3>
+            <p className="text-[12px] text-[var(--text-muted)]">
+              Disabled: Windows.Media.Ocr engine is not yet implemented live.
+            </p>
             <div className="flex gap-2">
               <Input
                 placeholder="Path to captured PNG…"
                 value={ocrPath}
+                disabled
                 onChange={(e) => setOcrPath(e.target.value)}
               />
-              <Button size="sm" variant="secondary" onClick={() => void handleOcr()}>
+              <Button size="sm" variant="secondary" disabled onClick={() => void handleOcr()}>
                 Extract
               </Button>
             </div>

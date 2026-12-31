@@ -30,32 +30,31 @@ export const ActivityTimeline: React.FC = () => {
     <div className="h-full overflow-y-auto px-6 py-6">
       <div className="max-w-4xl mx-auto space-y-6">
         <SectionHeading
-          title="Activity"
-          description="Recent assistant events, voice actions, and completed task runs."
+          title="History"
           action={
             <div className="flex items-center gap-2">
-              <div className="inline-flex h-8 items-center rounded-[var(--radius-sm)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-0.5">
+              <div className="inline-flex h-8 items-center rounded-[4px] bg-[var(--bg-surface)] border border-[var(--border-subtle)] p-0.5">
                 <button
                   type="button"
                   onClick={() => setViewMode('feed')}
-                  className={`h-full px-3 rounded-[4px] text-xs font-medium cursor-pointer transition-colors ${
+                  className={`h-full px-3 rounded-[4px] text-[12px] cursor-pointer transition-colors ${
                     viewMode === 'feed'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      ? 'bg-[var(--bg-hover)] text-[var(--text-primary)] font-semibold'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  Activity Feed
+                  Events
                 </button>
                 <button
                   type="button"
                   onClick={() => setViewMode('runs')}
-                  className={`h-full px-3 rounded-[4px] text-xs font-medium cursor-pointer transition-colors ${
+                  className={`h-full px-3 rounded-[4px] text-[12px] cursor-pointer transition-colors ${
                     viewMode === 'runs'
-                      ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                      ? 'bg-[var(--bg-hover)] text-[var(--text-primary)] font-semibold'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  Task Runs
+                  Task runs
                 </button>
               </div>
               {viewMode === 'feed' && (
@@ -72,7 +71,7 @@ export const ActivityTimeline: React.FC = () => {
                   {activities.length > 0 && (
                     <Button
                       size="sm"
-                      variant="danger"
+                      variant="secondary"
                       className="h-8"
                       leftIcon={<Trash2 className="w-3.5 h-3.5" />}
                       onClick={() => void clearTimeline()}
@@ -101,18 +100,18 @@ export const ActivityTimeline: React.FC = () => {
                 description="When Dex runs tasks, completes dictation, or triggers automations, events appear here."
               />
             ) : (
-              <div className="space-y-2">
+              <div className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
                 {activities.map((item) => {
                   const isExpanded = expandedId === item.id;
                   return (
                     <div
                       key={item.id}
-                      className="rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] overflow-hidden"
+                      className="bg-transparent"
                     >
                       <button
                         type="button"
                         onClick={() => setExpandedId(isExpanded ? null : item.id)}
-                        className="w-full flex items-center justify-between gap-3 px-4 py-3 text-left hover:bg-[var(--bg-hover)]/40 transition-colors cursor-pointer"
+                        className="w-full flex items-center justify-between gap-3 px-2 py-2.5 text-left hover:bg-[var(--bg-hover)] transition-colors cursor-pointer"
                       >
                         <div className="flex items-start gap-3 min-w-0">
                           <span className="mt-0.5 shrink-0">

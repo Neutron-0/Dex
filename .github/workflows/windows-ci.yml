@@ -63,5 +63,11 @@ jobs:
       - name: Install frontend dependencies
         run: npm ci
 
+      - name: Check IPC contract, navigation reachability, and design rules
+        run: |
+          npm run test:ipc
+          npm run test:nav
+          npm run check:design
+
       - name: Run full Dex Windows verification suite
         run: npm run verify

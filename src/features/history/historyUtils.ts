@@ -49,6 +49,6 @@ export function statusTone(status: string): string {
     case 'paused':
       return 'bg-sky-600/20 text-sky-300 border-sky-500/40';
     default:
-      return 'bg-violet-600/20 text-violet-300 border-violet-500/40';
+      return 'bg-[var(--accent-soft)] text-[var(--accent)] border-[var(--accent-border)]';
   }
 }

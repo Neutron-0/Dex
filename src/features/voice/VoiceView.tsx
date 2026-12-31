@@ -17,7 +17,7 @@ import {
   MicOff,
   Plus,
   ShieldCheck,
-  Sparkles,
+  Zap,
   Square,
   Trash2,
   Volume2,
@@ -391,7 +391,7 @@ export const VoiceView: React.FC = () => {
         </div>
         <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
           <div
-            className="h-full bg-[var(--accent)] transition-all duration-150"
+            className="h-full bg-[var(--accent-soft)] transition-all duration-150"
             style={{ width: `${pct ?? 15}%` }}
           />
         </div>
@@ -400,11 +400,10 @@ export const VoiceView: React.FC = () => {
   };
 
   return (
-    <div className="h-full overflow-y-auto px-6 py-6">
-      <div className="max-w-4xl mx-auto space-y-8">
+    <div className="h-full overflow-y-auto px-6 py-4">
+      <div className="max-w-4xl mx-auto space-y-6">
         <SectionHeading
           title="Voice & Dictation"
-          description="Use Voice Assistant (F9) to talk directly with Dex, or Smart Dictation (F8) to speak text into any Windows application."
           action={
             voiceState !== 'idle' ? (
               <Button
@@ -476,8 +475,8 @@ export const VoiceView: React.FC = () => {
           <section className="p-5 rounded-[var(--radius-xl)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-center gap-2.5">
-                <span className="w-9 h-9 rounded-[var(--radius-md)] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
-                  <Bot className="w-4 h-4" />
+                <span className="w-8 h-8 rounded-[4px] bg-[var(--accent-soft)] border border-[var(--accent-border)] flex items-center justify-center text-[var(--accent)]">
+                  <Mic className="w-4 h-4" />
                 </span>
                 <div>
                   <h3 className="text-sm font-semibold text-[var(--text-primary)]">Voice Assistant</h3>
@@ -499,7 +498,7 @@ export const VoiceView: React.FC = () => {
                 </div>
                 <div className="w-full h-1.5 rounded-full bg-[var(--bg-elevated)] overflow-hidden">
                   <div
-                    className="h-full bg-[var(--accent)] transition-all duration-75"
+                    className="h-full bg-[var(--accent-soft)] transition-all duration-75"
                     style={{ width: `${Math.max(4, audioLevel * 100)}%` }}
                   />
                 </div>
@@ -610,39 +609,28 @@ export const VoiceView: React.FC = () => {
           </section>
         </div>
 
-        {/* Local Speech Models (explicit confirmation, progress, cancel, SHA-256) */}
-        <section className="space-y-3">
-          <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
-            <Download className="w-4 h-4 text-[var(--accent)]" />
-            Local Speech & Cleanup Models
+        {/* Local Speech Models (plain rows, no SHA hashes in main UI) */}
+        <section className="space-y-2">
+          <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
+            Speech models
           </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                    {parakeetStatus?.display_name || 'Parakeet Speech Recognition'}
-                  </div>
-                  <div className="text-xs text-[var(--text-muted)]">
-                    {parakeetStatus
-                      ? `${parakeetStatus.size_mb} MB · ${parakeetStatus.license} · ${parakeetStatus.active_backend}`
-                      : 'Checking status…'}
-                  </div>
+          <div className="divide-y divide-[var(--border-subtle)] border-t border-b border-[var(--border-subtle)]">
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3 px-1">
+              <div className="min-w-0 flex-1">
+                <div className="text-[14px] text-[var(--text-primary)]">
+                  {parakeetStatus?.display_name || 'Parakeet Speech Recognition'}
                 </div>
-                <Badge tone={parakeetStatus?.installed ? 'success' : 'warning'}>
-                  {parakeetStatus?.installed ? (parakeetStatus.loaded ? 'Loaded' : 'Installed') : 'Not installed'}
-                </Badge>
+                <div className="text-[12px] text-[var(--text-muted)]">
+                  {parakeetStatus
+                    ? `${parakeetStatus.size_mb} MB · ${parakeetStatus.license} · ${parakeetStatus.installed ? (parakeetStatus.loaded ? 'Loaded' : 'Installed') : 'Not installed'}`
+                    : 'Checking status...'}
+                </div>
+                {renderProgress(parakeetProgress)}
               </div>
-              {parakeetStatus && (
-                <div className="text-[11px] font-mono text-[var(--text-muted)] break-all">
-                  SHA-256: {parakeetStatus.sha256.slice(0, 24)}…
-                </div>
-              )}
-              {renderProgress(parakeetProgress)}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="flex items-center gap-2 shrink-0">
                 {downloadingModel === 'parakeet' ? (
                   <Button size="sm" variant="danger" onClick={() => void handleCancelDownload('parakeet')}>
-                    Cancel download
+                    Cancel
                   </Button>
                 ) : (
                   <Button
@@ -662,43 +650,33 @@ export const VoiceView: React.FC = () => {
                       })
                     }
                   >
-                    {parakeetStatus?.installed ? 'Verify / Re-download' : 'Download model'}
+                    {parakeetStatus?.installed ? 'Verify' : 'Download'}
                   </Button>
                 )}
                 {parakeetStatus?.loaded && (
                   <Button size="sm" variant="ghost" onClick={() => void handleUnloadParakeet()}>
-                    Unload from RAM
+                    Unload
                   </Button>
                 )}
               </div>
             </div>
 
-            <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] space-y-2.5">
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-[13px] font-semibold text-[var(--text-primary)]">
-                    CleanupTaggerV3.1 (ONNX)
-                  </div>
-                  <div className="text-xs text-[var(--text-muted)]">
-                    {cleanupStatus
-                      ? `${cleanupStatus.size_mb} MB · ${cleanupStatus.license}`
-                      : 'Checking status…'}
-                  </div>
+            <div className="flex flex-wrap items-center justify-between gap-3 py-3 px-1">
+              <div className="min-w-0 flex-1">
+                <div className="text-[14px] text-[var(--text-primary)]">
+                  CleanupTaggerV3.1 (ONNX)
                 </div>
-                <Badge tone={cleanupStatus?.installed ? 'success' : 'warning'}>
-                  {cleanupStatus?.installed ? 'Installed' : 'Not installed'}
-                </Badge>
+                <div className="text-[12px] text-[var(--text-muted)]">
+                  {cleanupStatus
+                    ? `${cleanupStatus.size_mb} MB · ${cleanupStatus.license} · ${cleanupStatus.installed ? 'Installed' : 'Not installed'}`
+                    : 'Checking status...'}
+                </div>
+                {renderProgress(cleanupProgress)}
               </div>
-              {cleanupStatus && (
-                <div className="text-[11px] font-mono text-[var(--text-muted)] break-all">
-                  SHA-256: {cleanupStatus.sha256.slice(0, 24)}…
-                </div>
-              )}
-              {renderProgress(cleanupProgress)}
-              <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="flex items-center gap-2 shrink-0">
                 {downloadingModel === 'cleanup' ? (
                   <Button size="sm" variant="danger" onClick={() => void handleCancelDownload('cleanup')}>
-                    Cancel download
+                    Cancel
                   </Button>
                 ) : (
                   <Button
@@ -717,7 +695,7 @@ export const VoiceView: React.FC = () => {
                       })
                     }
                   >
-                    {cleanupStatus?.installed ? 'Verify / Re-download' : 'Download model'}
+                    {cleanupStatus?.installed ? 'Verify' : 'Download'}
                   </Button>
                 )}
               </div>
@@ -835,7 +813,7 @@ export const VoiceView: React.FC = () => {
         {/* Writing Profile, Polish, Trigger & Microphone */}
         <section className="space-y-3">
           <h3 className="text-sm font-semibold text-[var(--text-primary)] flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[var(--accent)]" />
+            <Zap className="w-4 h-4 text-[var(--accent)]" />
             Dictation Formatting, Polish & Behavior
           </h3>
           <div className="p-4 rounded-[var(--radius-lg)] bg-[var(--bg-surface)] border border-[var(--border-subtle)] divide-y divide-[var(--border-subtle)]">
