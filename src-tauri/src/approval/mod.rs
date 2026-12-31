@@ -8,7 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::fs::OpenOptions;
 use std::io::Write;
 use std::path::PathBuf;
@@ -57,22 +57,28 @@ struct PendingEntry {
     tx: oneshot::Sender<ApprovalDecision>,
 }
 
+struct ApprovalState {
+    pending: HashMap<String, PendingEntry>,
+    order: VecDeque<String>,
+}
+
 pub struct ApprovalService {
-    pending: Mutex<HashMap<String, PendingEntry>>,
+    state: Mutex<ApprovalState>,
 }
 
 static APPROVAL_SERVICE: OnceLock<ApprovalService> = OnceLock::new();
 
 impl ApprovalService {
     pub fn shared() -> &'static Self {
-        APPROVAL_SERVICE.get_or_init(|| Self {
-            pending: Mutex::new(HashMap::new()),
-        })
+        APPROVAL_SERVICE.get_or_init(Self::new_isolated)
     }
 
     pub fn new_isolated() -> Self {
         Self {
-            pending: Mutex::new(HashMap::new()),
+            state: Mutex::new(ApprovalState {
+                pending: HashMap::new(),
+                order: VecDeque::new(),
+            }),
         }
     }
 
@@ -148,15 +154,22 @@ impl ApprovalService {
     /// Register a one-time approval request and return a receiver for the first valid answer.
     pub fn register(&self, req: ApprovalRequest) -> oneshot::Receiver<ApprovalDecision> {
         let (tx, rx) = oneshot::channel();
-        let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        guard.insert(req.request_id.clone(), PendingEntry { request: req, tx });
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let id = req.request_id.clone();
+        guard.order.retain(|x| x != &id);
+        guard.order.push_back(id.clone());
+        guard.pending.insert(id, PendingEntry { request: req, tx });
         rx
     }
 
-    /// List currently pending approval requests (for UI / diagnostics).
+    /// List currently pending approval requests in FIFO order (for UI / diagnostics).
     pub fn list_pending(&self) -> Vec<ApprovalRequest> {
-        let guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        guard.values().map(|e| e.request.clone()).collect()
+        let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        guard
+            .order
+            .iter()
+            .filter_map(|id| guard.pending.get(id).map(|e| e.request.clone()))
+            .collect()
     }
 
     /// Resolve a pending one-time request. First valid answer wins; unknown or
@@ -167,8 +180,8 @@ impl ApprovalService {
         channel: ApprovalChannel,
         approved: bool,
     ) -> Result<ApprovalDecision, String> {
-        let mut guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-        let Some(entry) = guard.get(request_id) else {
+        let mut guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = guard.pending.get(request_id) else {
             return Err(format!(
                 "Approval request '{request_id}' not found or already resolved"
             ));
@@ -181,7 +194,8 @@ impl ApprovalService {
             ));
         }
 
-        let entry = guard.remove(request_id).expect("checked above");
+        guard.order.retain(|x| x != request_id);
+        let entry = guard.pending.remove(request_id).expect("checked above");
         let decision = ApprovalDecision {
             request_id: request_id.to_string(),
             approved,
@@ -199,15 +213,15 @@ impl ApprovalService {
         Ok(decision)
     }
 
-    /// Attempt to resolve the active pending request using a spoken transcript
-    /// via `WakeWordEngine::parse_voice_approval`.
+    /// Attempt to resolve the oldest pending request deterministically (FIFO)
+    /// using a spoken transcript via `WakeWordEngine::parse_voice_approval`.
     pub fn resolve_voice_transcript(&self, transcript: &str) -> Result<Option<ApprovalDecision>, String> {
         let Some(approved) = WakeWordEngine::parse_voice_approval(transcript) else {
             return Ok(None);
         };
         let target_id = {
-            let guard = self.pending.lock().unwrap_or_else(|e| e.into_inner());
-            guard.keys().next().cloned()
+            let guard = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            guard.order.iter().find(|id| guard.pending.contains_key(*id)).cloned()
         };
         let Some(req_id) = target_id else {
             return Ok(None);
@@ -302,5 +316,34 @@ mod tests {
         let res = svc.resolve_voice_transcript("yes go ahead").unwrap().unwrap();
         assert!(res.approved);
         assert_eq!(res.channel, ApprovalChannel::Voice);
+    }
+
+    #[test]
+    fn fifo_voice_order_and_timeout_means_no() {
+        let svc = ApprovalService::new_isolated();
+        let make = |id: &str, tool: &str| ApprovalRequest {
+            request_id: id.to_string(),
+            execution_id: "exec-fifo".to_string(),
+            step_id: id.to_string(),
+            tool_name: tool.to_string(),
+            target: id.to_string(),
+            action_summary: tool.to_string(),
+            risk: ApprovalRisk::Low,
+        };
+        let mut rx1 = svc.register(make("first", "launch_app"));
+        let mut rx2 = svc.register(make("second", "launch_app"));
+
+        // First voice reply resolves "first" (oldest), not arbitrary HashMap order.
+        let d1 = svc.resolve_voice_transcript("yes").unwrap().unwrap();
+        assert_eq!(d1.request_id, "first");
+        assert!(d1.approved);
+        assert!(rx1.try_recv().unwrap().approved);
+
+        // Timeout channel always resolves to approved = false.
+        let d2 = svc.resolve("second", ApprovalChannel::Timeout, false).unwrap();
+        assert!(!d2.approved);
+        assert_eq!(d2.channel, ApprovalChannel::Timeout);
+        assert!(!rx2.try_recv().unwrap().approved);
+        assert!(svc.list_pending().is_empty());
     }
 }

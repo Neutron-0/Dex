@@ -440,6 +440,117 @@ impl LlmClient {
         let resp_json: Value = read_json_capped(resp).await?;
         Ok(parse_holo_tool_response(&resp_json))
     }
+
+    /// Stream chat completions via SSE (`stream: true`) with cancellation support.
+    /// Calls `on_delta` for each streamed text fragment and returns the assembled text.
+    /// Falls back cleanly if the server returns a non-streaming JSON completion.
+    pub async fn stream_chat_with_callback<F>(
+        &self,
+        messages: &[Value],
+        cancel_flag: &std::sync::atomic::AtomicBool,
+        mut on_delta: F,
+    ) -> Result<String, String>
+    where
+        F: FnMut(&str),
+    {
+        use futures_util::StreamExt;
+        use std::sync::atomic::Ordering;
+
+        let base_url = self.resolve_base_url();
+        if !crate::utils::is_local_url(&base_url) {
+            return Err(format!(
+                "Refusing non-local LLM endpoint '{base_url}': Dex only connects to local llama-server on 127.0.0.1."
+            ));
+        }
+
+        let gate = crate::privacy::PrivacyGate::shared();
+        let payload_sample = messages
+            .iter()
+            .filter_map(|m| m["content"].as_str())
+            .collect::<Vec<_>>()
+            .join("\n");
+        gate.validate_egress(&payload_sample, &base_url)
+            .map_err(|e| format!("Privacy policy blocked LLM request: {e}"))?;
+
+        let url = format!("{base_url}/chat/completions");
+        let body = json!({
+            "model": self.resolve_model(),
+            "messages": messages,
+            "temperature": 0.2,
+            "max_tokens": 2048,
+            "stream": true
+        });
+
+        let client = crate::utils::shared_http_client();
+        let resp = client
+            .post(&url)
+            .json(&body)
+            .send()
+            .await
+            .map_err(|e| format!("Local llama-server stream request to {url} failed: {e}"))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_body = read_error_capped(resp).await;
+            return Err(format!("Local llama-server returned HTTP {status}: {err_body}"));
+        }
+
+        let is_sse = resp
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|v| v.to_str().ok())
+            .map(|s| s.to_ascii_lowercase().contains("text/event-stream"))
+            .unwrap_or(false);
+
+        if !is_sse {
+            let resp_json: Value = read_json_capped(resp).await?;
+            if let Some(text) = resp_json["choices"][0]["message"]["content"].as_str() {
+                on_delta(text);
+                return Ok(text.to_string());
+            }
+            return Err("Failed to extract content from non-streaming response".to_string());
+        }
+
+        let mut stream = resp.bytes_stream();
+        let mut buffer = String::new();
+        let mut assembled = String::new();
+
+        while let Some(chunk_res) = stream.next().await {
+            if cancel_flag.load(Ordering::SeqCst) {
+                return Err("Stream cancelled by user".to_string());
+            }
+            let bytes = chunk_res.map_err(|e| format!("SSE stream read error: {e}"))?;
+            buffer.push_str(&String::from_utf8_lossy(&bytes));
+
+            while let Some(nl_idx) = buffer.find('\n') {
+                let line = buffer[..nl_idx].trim().to_string();
+                buffer.drain(..=nl_idx);
+                if line.is_empty() || line.starts_with(':') {
+                    continue;
+                }
+                let Some(data) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                let data = data.trim();
+                if data == "[DONE]" {
+                    return Ok(assembled);
+                }
+                if let Ok(parsed) = serde_json::from_str::<Value>(data) {
+                    if let Some(delta) = parsed["choices"][0]["delta"]["content"].as_str() {
+                        if !delta.is_empty() {
+                            assembled.push_str(delta);
+                            on_delta(delta);
+                        }
+                    }
+                }
+            }
+        }
+
+        if cancel_flag.load(Ordering::SeqCst) {
+            return Err("Stream cancelled by user".to_string());
+        }
+        Ok(assembled)
+    }
 }
 
 fn split_think_block(raw: &str) -> (String, String) {
@@ -611,44 +722,96 @@ pub fn parse_holo_tool_response(resp_json: &Value) -> LlmToolResponse {
 
 /// Validate parsed tool arguments against a tool's JSON `input_schema`.
 pub fn validate_tool_arguments(schema: &Value, args: &Value) -> Result<(), String> {
-    let obj = args
-        .as_object()
-        .ok_or_else(|| "Tool arguments must be a JSON object".to_string())?;
+    validate_value_against_schema(schema, args, "")
+}
 
-    if let Some(required) = schema.get("required").and_then(|r| r.as_array()) {
-        for req in required {
-            if let Some(key) = req.as_str() {
-                match obj.get(key) {
-                    None | Some(Value::Null) => {
-                        return Err(format!("Missing required parameter '{key}'"));
-                    }
-                    _ => {}
-                }
+fn validate_value_against_schema(schema: &Value, val: &Value, path: &str) -> Result<(), String> {
+    let label = if path.is_empty() { "Tool arguments" } else { path };
+
+    if let Some(expected_type) = schema.get("type").and_then(|t| t.as_str()) {
+        let valid = match expected_type {
+            "string" => val.is_string(),
+            "integer" => val.is_i64() || val.is_u64(),
+            "number" => val.is_number(),
+            "boolean" => val.is_boolean(),
+            "array" => val.is_array(),
+            "object" => val.is_object(),
+            "null" => val.is_null(),
+            _ => true,
+        };
+        if !valid {
+            return Err(format!("{label} expected type '{expected_type}', got {val}"));
+        }
+    }
+
+    if let Some(allowed) = schema.get("enum").and_then(|e| e.as_array()) {
+        if !allowed.iter().any(|candidate| candidate == val) {
+            return Err(format!("{label} must be one of {allowed:?}, got {val}"));
+        }
+    }
+
+    if let Some(s) = val.as_str() {
+        let len = s.chars().count();
+        if let Some(min_len) = schema.get("minLength").and_then(|v| v.as_u64()) {
+            if (len as u64) < min_len {
+                return Err(format!("{label} length {len} is less than minLength {min_len}"));
+            }
+        }
+        if let Some(max_len) = schema.get("maxLength").and_then(|v| v.as_u64()) {
+            if (len as u64) > max_len {
+                return Err(format!("{label} length {len} exceeds maxLength {max_len}"));
             }
         }
     }
 
-    if let Some(props) = schema.get("properties").and_then(|p| p.as_object()) {
-        for (key, val) in obj {
-            if val.is_null() {
-                continue;
+    if let Some(num) = val.as_f64() {
+        if let Some(min) = schema.get("minimum").and_then(|v| v.as_f64()) {
+            if num < min {
+                return Err(format!("{label} value {num} is less than minimum {min}"));
             }
-            if let Some(prop_schema) = props.get(key) {
-                if let Some(expected_type) = prop_schema.get("type").and_then(|t| t.as_str()) {
-                    let valid = match expected_type {
-                        "string" => val.is_string(),
-                        "integer" => val.is_i64() || val.is_u64(),
-                        "number" => val.is_number(),
-                        "boolean" => val.is_boolean(),
-                        "array" => val.is_array(),
-                        "object" => val.is_object(),
-                        _ => true,
-                    };
-                    if !valid {
-                        return Err(format!(
-                            "Parameter '{key}' expected type '{expected_type}', got {val}"
-                        ));
+        }
+        if let Some(max) = schema.get("maximum").and_then(|v| v.as_f64()) {
+            if num > max {
+                return Err(format!("{label} value {num} exceeds maximum {max}"));
+            }
+        }
+    }
+
+    if let Some(arr) = val.as_array() {
+        if let Some(item_schema) = schema.get("items") {
+            for (idx, item) in arr.iter().enumerate() {
+                let item_path = format!("{label}[{idx}]");
+                validate_value_against_schema(item_schema, item, &item_path)?;
+            }
+        }
+    }
+
+    if let Some(obj) = val.as_object() {
+        if let Some(required) = schema.get("required").and_then(|r| r.as_array()) {
+            for req in required {
+                if let Some(key) = req.as_str() {
+                    match obj.get(key) {
+                        None | Some(Value::Null) => {
+                            return Err(format!("Missing required parameter '{key}'"));
+                        }
+                        _ => {}
                     }
+                }
+            }
+        }
+
+        if let Some(props) = schema.get("properties").and_then(|p| p.as_object()) {
+            for (key, prop_val) in obj {
+                if prop_val.is_null() {
+                    continue;
+                }
+                if let Some(prop_schema) = props.get(key) {
+                    let next_path = if path.is_empty() {
+                        format!("Parameter '{key}'")
+                    } else {
+                        format!("{path}.{key}")
+                    };
+                    validate_value_against_schema(prop_schema, prop_val, &next_path)?;
                 }
             }
         }
@@ -762,5 +925,127 @@ mod tests {
         assert!(validate_tool_arguments(&schema, &json!({})).is_err());
         assert!(validate_tool_arguments(&schema, &json!({ "app_name": 123 })).is_err());
         assert!(validate_tool_arguments(&schema, &json!({ "app_name": "Notepad", "wait_ms": "fast" })).is_err());
+
+        let rich_schema = json!({
+            "type": "object",
+            "required": ["mode", "tags"],
+            "properties": {
+                "mode": { "type": "string", "enum": ["fast", "safe"] },
+                "retries": { "type": "integer", "minimum": 1, "maximum": 3 },
+                "label": { "type": "string", "minLength": 2, "maxLength": 5 },
+                "tags": { "type": "array", "items": { "type": "string" } },
+                "meta": {
+                    "type": "object",
+                    "required": ["owner"],
+                    "properties": { "owner": { "type": "string" } }
+                }
+            }
+        });
+        assert!(validate_tool_arguments(&rich_schema, &json!({
+            "mode": "safe",
+            "retries": 2,
+            "label": "ok",
+            "tags": ["a", "b"],
+            "meta": { "owner": "dex" }
+        })).is_ok());
+        assert!(validate_tool_arguments(&rich_schema, &json!({ "mode": "invalid", "tags": [] })).is_err());
+        assert!(validate_tool_arguments(&rich_schema, &json!({ "mode": "fast", "retries": 9, "tags": [] })).is_err());
+        assert!(validate_tool_arguments(&rich_schema, &json!({ "mode": "fast", "label": "x", "tags": [] })).is_err());
+        assert!(validate_tool_arguments(&rich_schema, &json!({ "mode": "fast", "tags": [123] })).is_err());
+        assert!(validate_tool_arguments(&rich_schema, &json!({ "mode": "fast", "tags": [], "meta": {} })).is_err());
+    }
+
+    #[tokio::test]
+    async fn stream_and_tool_call_against_fake_model_server() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        use std::sync::atomic::AtomicBool;
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else { break };
+                let mut buf = [0u8; 8192];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                if n == 0 { continue; }
+                let req = String::from_utf8_lossy(&buf[..n]);
+                if req.contains("\"stream\":true") {
+                    let body = concat!(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"Hello \"}}]}\n\n",
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"Dex\"}}]}\n\n",
+                        "data: [DONE]\n\n"
+                    );
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                } else {
+                    let body = json!({
+                        "choices": [{
+                            "message": {
+                                "content": "",
+                                "tool_calls": [{
+                                    "id": "call_fake_1",
+                                    "type": "function",
+                                    "function": { "name": "get_system_stats", "arguments": "{}" }
+                                }]
+                            }
+                        }]
+                    }).to_string();
+                    let resp = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(resp.as_bytes()).await;
+                }
+            }
+        });
+
+        let client = LlmClient::new(
+            "llama-server".to_string(),
+            "Holo3.1-4B".to_string(),
+            String::new(),
+            format!("http://{addr}/v1"),
+        );
+
+        let cancel = AtomicBool::new(false);
+        let mut chunks = Vec::new();
+        let assembled = client
+            .stream_chat_with_callback(
+                &[json!({ "role": "user", "content": "Say hi" })],
+                &cancel,
+                |d| chunks.push(d.to_string()),
+            )
+            .await
+            .unwrap();
+        assert_eq!(assembled, "Hello Dex");
+        assert_eq!(chunks, vec!["Hello ", "Dex"]);
+
+        let pre_cancel = AtomicBool::new(true);
+        let cancel_err = client
+            .stream_chat_with_callback(
+                &[json!({ "role": "user", "content": "Say hi" })],
+                &pre_cancel,
+                |_| {},
+            )
+            .await
+            .unwrap_err();
+        assert!(cancel_err.to_lowercase().contains("cancel"));
+
+        match client
+            .complete_with_tools(
+                &[json!({ "role": "user", "content": "Check stats" })],
+                &[json!({ "type": "function", "function": { "name": "get_system_stats", "parameters": { "type": "object" } } })],
+            )
+            .await
+            .unwrap()
+        {
+            LlmToolResponse::ToolCall { name, .. } => assert_eq!(name, "get_system_stats"),
+            other => panic!("Expected ToolCall from fake server, got {other:?}"),
+        }
     }
 }

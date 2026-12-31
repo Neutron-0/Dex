@@ -613,10 +613,9 @@ impl Tool for CodingAgentTool {
                 let stdout_pipe = child.stdout.take();
                 let stderr_pipe = child.stderr.take();
                 let agent_label = agent.to_string();
-                let stream_fut = async move {
+                let stdout_task = tokio::spawn(async move {
                     use tokio::io::{AsyncBufReadExt, BufReader};
                     let mut out_lines = Vec::new();
-                    let mut err_lines = Vec::new();
                     if let Some(so) = stdout_pipe {
                         let mut lines = BufReader::new(so).lines();
                         while let Ok(Some(line)) = lines.next_line().await {
@@ -624,30 +623,44 @@ impl Tool for CodingAgentTool {
                             out_lines.push(line);
                         }
                     }
+                    out_lines.join("\n")
+                });
+                let stderr_task = tokio::spawn(async move {
+                    use tokio::io::{AsyncBufReadExt, BufReader};
+                    let mut err_lines = Vec::new();
                     if let Some(se) = stderr_pipe {
                         let mut lines = BufReader::new(se).lines();
                         while let Ok(Some(line)) = lines.next_line().await {
                             err_lines.push(line);
                         }
                     }
-                    let status = child.wait().await;
-                    (status, out_lines.join("\n"), err_lines.join("\n"))
-                };
+                    err_lines.join("\n")
+                });
 
-                let (cli_exit, cli_stdout, cli_stderr) = match tokio::time::timeout(
+                let cli_status = match tokio::time::timeout(
                     std::time::Duration::from_secs(timeout_secs),
-                    stream_fut,
+                    child.wait(),
                 )
                 .await
                 {
-                    Ok((Ok(st), so, se)) => (st.code(), so, se),
-                    Ok((Err(e), so, se)) => (None, so, format!("{se}\nwait failed: {e}")),
+                    Ok(res) => res,
                     Err(_) => {
+                        // Kill hung CLI process so it does not leak in the worktree.
+                        let _ = child.kill().await;
+                        let _ = child.wait().await;
+                        stdout_task.abort();
+                        stderr_task.abort();
                         return Err(ToolError::ExecutionFailed(format!(
-                            "CLI '{agent}' hung and timed out after {timeout_secs}s in {}",
+                            "CLI '{agent}' hung and timed out after {timeout_secs}s in {} (process terminated)",
                             worktree_dir.display()
                         )));
                     }
+                };
+                let cli_stdout = stdout_task.await.unwrap_or_default();
+                let cli_stderr_raw = stderr_task.await.unwrap_or_default();
+                let (cli_exit, cli_stderr) = match cli_status {
+                    Ok(st) => (st.code(), cli_stderr_raw),
+                    Err(e) => (None, format!("{cli_stderr_raw}\nwait failed: {e}")),
                 };
 
                 if let Some(failure_reason) =

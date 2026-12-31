@@ -536,14 +536,14 @@ impl AgentTurnLoop {
 
                             // Remote Telegram approval for risky actions when configured.
                             let current_settings = crate::state::settings::load_settings();
-                            if crate::telegram::is_configured(&current_settings) {
+                            let tg_abort = if crate::telegram::is_configured(&current_settings) {
                                 let tg_token = current_settings.telegram_bot_token.clone();
                                 let tg_chat_id = current_settings.telegram_chat_id.clone();
                                 let tg_exec_id = self.execution_id.clone();
                                 let tg_step_id = step_id.clone();
                                 let tg_tool = tool_name.clone();
                                 let tg_intent = format!("{} -> {}", step.intent, target);
-                                tokio::spawn(async move {
+                                Some(tokio::spawn(async move {
                                     if let Ok(approved) = crate::telegram::request_approval(
                                         &tg_token,
                                         &tg_chat_id,
@@ -561,8 +561,10 @@ impl AgentTurnLoop {
                                             approved,
                                         );
                                     }
-                                });
-                            }
+                                }).abort_handle())
+                            } else {
+                                None
+                            };
 
                             let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(300);
                             loop {
@@ -608,6 +610,9 @@ impl AgentTurnLoop {
                                         break;
                                     }
                                     None => {
+                                        if let Some(handle) = tg_abort.as_ref() {
+                                            handle.abort();
+                                        }
                                         // Execution cancelled
                                         execution.status = ExecutionStatus::Cancelled;
                                         return Err("Execution cancelled while waiting for approval".to_string());
@@ -616,6 +621,9 @@ impl AgentTurnLoop {
                                         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
                                     }
                                 }
+                            }
+                            if let Some(handle) = tg_abort {
+                                handle.abort();
                             }
                         } else {
                             approval_denied = Some(format!(
@@ -784,12 +792,14 @@ impl AgentTurnLoop {
                         truncated_observation
                     };
 
-                    // Detect repeated identical state across actuation steps
+                    // Detect repeated identical state across successful actuation steps
+                    // (repeated errors are tracked by `consecutive_failures >= 3` above).
                     let obs_hash = fnv1a_hash(&observation_text);
-                    let is_act_tool = !matches!(
-                        tool_name.as_str(),
-                        "read_file" | "list_directory" | "search_files" | "get_active_context" | "list_windows" | "dump_window_accessibility_tree" | "recall" | "list_memories"
-                    );
+                    let is_act_tool = !last_tool_failed
+                        && !matches!(
+                            tool_name.as_str(),
+                            "read_file" | "list_directory" | "search_files" | "get_active_context" | "list_windows" | "dump_window_accessibility_tree" | "recall" | "list_memories"
+                        );
                     if is_act_tool && last_observation_hash == Some(obs_hash) {
                         identical_state_count = identical_state_count.saturating_add(1);
                         if identical_state_count >= 2 {
@@ -1243,5 +1253,120 @@ mod tests {
         assert!(!detector.record_and_check("web_search", &args));
         // 3rd time matches threshold
         assert!(detector.record_and_check("web_search", &args));
+    }
+
+    struct CountingTool {
+        id: &'static str,
+        should_fail: bool,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::tools::registry::Tool for CountingTool {
+        fn id(&self) -> &'static str {
+            self.id
+        }
+        fn name(&self) -> &'static str {
+            self.id
+        }
+        fn description(&self) -> &'static str {
+            "Fake test tool"
+        }
+        fn category(&self) -> crate::tools::registry::ToolCategory {
+            crate::tools::registry::ToolCategory::System
+        }
+        fn input_schema(&self) -> Value {
+            json!({
+                "type": "object",
+                "properties": { "seq": { "type": "integer" } }
+            })
+        }
+        async fn execute(&self, args: Value) -> Result<crate::tools::registry::ToolOutput, crate::tools::registry::ToolError> {
+            if self.should_fail {
+                Err(crate::tools::registry::ToolError::ExecutionFailed("simulated failure".into()))
+            } else {
+                Ok(crate::tools::registry::ToolOutput::text(format!("ok: {args}")))
+            }
+        }
+    }
+
+    async fn spawn_scripted_model_server(responses: Vec<Value>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::TcpListener;
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let queue = Arc::new(tokio::sync::Mutex::new(std::collections::VecDeque::from(responses)));
+        tokio::spawn(async move {
+            loop {
+                let Ok((mut stream, _)) = listener.accept().await else { break };
+                let mut buf = [0u8; 16384];
+                let n = stream.read(&mut buf).await.unwrap_or(0);
+                if n == 0 { continue; }
+                let next = queue
+                    .lock()
+                    .await
+                    .pop_front()
+                    .unwrap_or_else(|| json!({ "choices": [{ "message": { "content": "done" } }] }));
+                let body = next.to_string();
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(resp.as_bytes()).await;
+            }
+        });
+        format!("http://{addr}/v1")
+    }
+
+    #[tokio::test]
+    async fn agent_loop_runs_tool_and_finalizes_against_fake_model_server() {
+        let base_url = spawn_scripted_model_server(vec![
+            json!({
+                "choices": [{
+                    "message": {
+                        "content": "",
+                        "tool_calls": [{
+                            "id": "call_1",
+                            "type": "function",
+                            "function": { "name": "get_system_stats", "arguments": "{\"seq\":1}" }
+                        }]
+                    }
+                }]
+            }),
+            json!({
+                "choices": [{
+                    "message": { "content": "Verified result: ok." }
+                }]
+            }),
+        ]).await;
+
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(CountingTool { id: "get_system_stats", should_fail: false }));
+        let (tx, _rx) = tokio::sync::broadcast::channel(32);
+        let llm = LlmClient::new("llama-server".into(), "Holo3.1-4B".into(), String::new(), base_url);
+        let mut exec = Execution::new("exec_fake_ok".into(), "Run get_system_stats".into());
+        let loop_runner = AgentTurnLoop::new(exec.id.clone(), exec.goal.clone(), Arc::new(registry), llm, tx);
+        let ans = loop_runner.run(&mut exec).await.unwrap();
+        assert!(ans.contains("Verified result: ok."), "unexpected answer: {ans}");
+        assert!(exec.steps.iter().any(|s| s.tool_name.as_deref() == Some("get_system_stats") && s.status == StepStatus::Success));
+    }
+
+    #[tokio::test]
+    async fn agent_loop_stops_after_three_consecutive_failures() {
+        let base_url = spawn_scripted_model_server(vec![
+            json!({ "choices": [{ "message": { "content": "", "tool_calls": [{ "id": "c1", "type": "function", "function": { "name": "get_system_stats", "arguments": "{\"seq\":1}" } }] } }] }),
+            json!({ "choices": [{ "message": { "content": "", "tool_calls": [{ "id": "c2", "type": "function", "function": { "name": "get_system_stats", "arguments": "{\"seq\":2}" } }] } }] }),
+            json!({ "choices": [{ "message": { "content": "", "tool_calls": [{ "id": "c3", "type": "function", "function": { "name": "get_system_stats", "arguments": "{\"seq\":3}" } }] } }] }),
+        ]).await;
+
+        let mut registry = ToolRegistry::new();
+        registry.register(Arc::new(CountingTool { id: "get_system_stats", should_fail: true }));
+        let (tx, _rx) = tokio::sync::broadcast::channel(32);
+        let llm = LlmClient::new("llama-server".into(), "Holo3.1-4B".into(), String::new(), base_url);
+        let mut exec = Execution::new("exec_fake_fail".into(), "Trigger failures".into());
+        let loop_runner = AgentTurnLoop::new(exec.id.clone(), exec.goal.clone(), Arc::new(registry), llm, tx);
+        let err = loop_runner.run(&mut exec).await.unwrap_err();
+        assert!(err.contains("3 consecutive failed attempts"), "unexpected err: {err}");
+        assert_eq!(exec.status, ExecutionStatus::Failed);
     }
 }
